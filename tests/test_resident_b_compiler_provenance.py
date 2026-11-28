@@ -1,177 +1,443 @@
-"""Source-only acceptance: reviewed original reader and fail-closed operation trace."""
+"""Contract-level fixtures for original compiler trace, not native authority."""
 import copy
 import json
+import os
+import pprint
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from tools import trace_resident_b_compiler_provenance as provenance
+from tools import trace_resident_b_compiler_provenance as trace
+from zog.image_build.metadata import identity, load_packages
+from zog.image_build.filesystem import inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 SELECTOR = ROOT / "project/host/resident-b-compiler-provenance-successor-v1.json"
+OID = "historical.Original-Operation_17"
+PIPE = "c" * 32
+GEN = trace.GENERATION
+ATTEMPT = "application-image-facilities-oct11-assembly"
+SOURCE = {"repository": "zog144/image-build", "revision": "d" * 40}
+PARENT = "e" * 64
 
 
-def test_reviewed_reader_blob_identity_retained_without_regenerating_issuance():
-    from zog.image_build import compiler_base_acceptance as ca
-    assert provenance.checked_reader() is ca
-    assert provenance.git_blob(Path(ca.__file__).read_bytes()) == (
+def _write(root, relative, value):
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")))
+    return path
+
+
+def _read(root, relative):
+    return json.loads((root / relative).read_text())
+
+
+def test_reviewed_reader_is_byte_identical():
+    from zog.image_build import compiler_base_acceptance as reader
+    assert trace.checked_reader() is reader
+    assert trace.git_blob(Path(reader.__file__).read_bytes()) == (
         "3eb562bbf2460fb95af0780a079cb2b058650f80")
-    assert ca.SCHEMA == "image-build-compiler-base-acceptance-v1"
-    assert ca.BINDING == "image-build-compiler-base-binding-v1"
 
 
-def test_successor_selection_is_held_and_does_not_forge_original_operation():
-    value = json.loads(SELECTOR.read_text())
-    assert value["status"] == "HISTORICAL_OPERATION_UNRESOLVED_NATIVE_HOLD"
-    assert value["original"]["authenticated_project_id"] is None
-    assert value["original"]["authenticated_operation_id"] is None
-    assert value["original"]["signed_receipt_reopened_by_this_source"] is False
-    assert value["activation"]["native_build_permitted"] is False
-    assert value["activation"]["original_operation_replay_permitted"] is False
-    assert value["activation"]["original_records_mutable"] is False
+def test_successor_holds_original_provenance():
+    record = json.loads(SELECTOR.read_text())
+    assert record["original"]["authenticated_project_id"] is None
+    assert record["original"]["authenticated_operation_id"] is None
+    assert record["activation"]["native_build_permitted"] is False
+    assert record["activation"]["original_operation_replay_permitted"] is False
 
 
 @pytest.fixture
-def original(tmp_path):
-    state = tmp_path / "state"
-    state.mkdir()
-    host, project, attempt = "fixture-host", "zog-compiler-view", "application-image-facilities-oct11-assembly"
-    digest = "sha256:" + "a" * 64
+def sample(tmp_path):
+    """Real source parser/recipe/pin/inventory, full original result contract."""
+    state = tmp_path / "project" / "state"
+    state.mkdir(parents=True)
+    pointer = {
+        "schema": 1,
+        "host_id": "fixture-host",
+        "project_id": "fixture-project",
+        "generation": GEN,
+        "build_id": "attempt:" + ATTEMPT,
+        "prepared": "sha256:" + "1" * 64,
+        "inputs": "sha256:" + "2" * 64,
+        "record": "sha256:" + "3" * 64,
+        "result": "sha256:" + "4" * 64,
+        "output": "sha256:" + "5" * 64,
+    }
     binding = {
         "schema": "image-build-compiler-base-binding-v1",
         "status": "independent-compiler-capability-observed-not-job-authorization",
-        "generation_id": provenance.GENERATION,
-        "acceptance_receipt_sha256": provenance.RECEIPT,
-        "generation_record_sha256": digest,
-        "project_id": project,
-        "host_id": host,
+        "generation_id": GEN, "acceptance_receipt_sha256": trace.RECEIPT,
+        "generation_record_sha256": pointer["record"],
+        "project_id": pointer["project_id"], "host_id": pointer["host_id"],
     }
-    manifest = {"build_record": {
-        "host_id": host, "project_id": project,
-        "generation": provenance.GENERATION, "record": digest,
-        "build_id": "attempt:" + attempt,
-    }, "inputs": {"provenance": {"host_id": host, "project_id": project}}}
-    return state, manifest, binding, attempt
+    manifest = {
+        "kind": "image", "build_record": pointer,
+        "inputs": {"provenance": {
+            "host_id": pointer["host_id"], "project_id": pointer["project_id"],
+            "pin": {}, "retry_of": {}, "generation_contract": "rootfs-v1"}},
+        "outputs": [],
+    }
+    _write(state, "image-build/attempts/" + ATTEMPT + "/assembly/generation.json", pointer)
+    _write(state, "image-build/attempts/" + ATTEMPT + "/status.json",
+           {"status": "complete", "generation": GEN, "pipeline_id": PIPE})
+    # Real image-build package and pin loaders inspect literal files, not
+    # caller-provided invented fingerprints. Source files are synthetic bytes.
+    snaproot = state / "image-build/recipe-snapshots/snapshots"
+    preparation = tmp_path / "snapshot-preparation" / "package"
+    package = preparation / "unit"
+    package.mkdir(parents=True)
+    sources = [{"url": "recipe:unit", "sha256": "f" * 64,
+                "destination": "unit", "archive": False}]
+    (package / "sources.py").write_text(repr(sources))
+    (package / "dependencies.py").write_text(repr({"build": [], "runtime": []}))
+    (package / "build.py").write_text(
+        repr({"build": [["true"]], "install": [["true"]]}))
+    (package / "produce-manifest.py").write_text(repr(["usr/bin/unit"]))
+    pin = {"schema": 1, "date": "2026-10-01", "monthly_identity": "a" * 64,
+           "packages": {"unit": {"sources": sources}}}
+    (preparation / "commit-pin.py").write_text(
+        "# Frozen test pin\n" + pprint.pformat(pin) + "\n")
+    packages = load_packages(preparation)
+    manifest_snap = {
+        "schema": 1, "contract": "image-build-recipe-snapshot-v1",
+        "snapshot": "",
+        "source": SOURCE, "pin_date": pin["date"],
+        "monthly_identity": "sha256:" + pin["monthly_identity"],
+        "entries": [{"id": "unit", "project": "unit", "recipe": "unit/stages/final"}],
+        "packages": {name: item.fingerprint for name, item in packages.items()},
+        "inventory": inventory(preparation),
+    }
+    snapid = "sha256:" + identity({
+        k: v for k, v in manifest_snap.items() if k != "snapshot"})
+    manifest_snap["snapshot"] = snapid
+    snapdir = snaproot / snapid[7:]
+    snapdir.mkdir(parents=True)
+    shutil.copytree(preparation, snapdir / "package")
+    _write(snapdir, "manifest.json", manifest_snap)
+    folder = state / "image-build/pipelines" / PIPE
+    folder.mkdir(parents=True)
+    shutil.copytree(preparation, folder / "package")
+    owner = {
+        "contract": "image-build-remote-operation-v1",
+        "operation_id": OID,
+        "source_repository": SOURCE["repository"],
+        "source_revision": SOURCE["revision"],
+        "recipe_snapshot": snapid,
+    }
+    policy = {"test": "synthetic-no-authority"}
+    rec = {
+        "schema": 1, "pipeline_id": PIPE, "operation": "image",
+        "status": "complete", "generation": GEN, "attempts": {"image": ATTEMPT},
+        "owner": owner, "selection": str(state / "image-build/generations" / PARENT),
+        "arguments": {"targets": ["unit"]},
+        "recipes": inventory(preparation),
+        "source_pins": identity(pin), "policy": policy,
+    }
+    _write(state, "image-build/pipelines/" + PIPE + "/pipeline.json", rec)
+    request = {
+        "schema": "image-build-remote-operation-v1",
+        "operation_id": OID, "operation": "pipeline.submit", "source": SOURCE,
+        "arguments": {
+            "mode": "image", "selection": PARENT, "targets": ["unit"],
+            "recipe_snapshot": snapid,
+        },
+    }
+    binding_data = {"pipeline_id": PIPE, "recipe_snapshot": snapid}
+    evidence = {
+        "contract": "image-build-remote-execution-evidence-v1",
+        "pipeline_id": PIPE, "pipeline_operation": "image",
+        "pipeline_status": "complete", "pipeline_record_sha256": None,
+        "pipeline_owner": owner, "recipe_snapshot": snapid,
+        "source_pins": rec["source_pins"],
+        "selection_generation": PARENT,
+        "policy_identity": "sha256:" + identity(policy),
+        "attempt_ids": [ATTEMPT], "controller_jobs": [],
+        "output_generation": GEN, "observation_snapshot": None,
+    }
+    result = {
+        "schema": "image-build-remote-result-v1",
+        "operation_id": OID, "operation_type": "pipeline.submit",
+        "source_repository": SOURCE["repository"],
+        "source_revision": SOURCE["revision"],
+        "recipe_identity": snapid, "pipeline_id": PIPE,
+        "attempt_ids": [ATTEMPT], "selected_generation": GEN,
+        "package": None, "stage": None, "phase": None,
+        "status": "completed", "terminal_outcome": "success",
+        "failure": None, "controller_jobs": [], "log_locators": [],
+        "artifacts": {
+            "recipe_snapshot": snapid,
+            "generation_manifest":
+                "image-build/generations/" + GEN + "/manifest.json",
+            "generation_inventory_digest": "sha256:" + identity(manifest["outputs"]),
+            "execution_evidence": evidence,
+        },
+        "provenance": {"build_record": pointer},
+        "uncertainty": False, "missing_evidence": [],
+        "allowed_next_operations": ["pipeline.inspect"], "predecessor": None,
+    }
+    opdir = "image-build/remote-operations/" + OID
+    _write(state, opdir + "/request.json", request)
+    _write(state, opdir + "/binding.json", binding_data)
+    _write(state, opdir + "/result.json", result)
+    return SimpleNamespace(
+        state=state, project=state.parent, pointer=pointer,
+        manifest=manifest, binding=binding, record=rec,
+        request=request, frozen=binding_data, result=result,
+        opdir=opdir, snapdir=snapdir, package=preparation,
+        snapshot_id=snapid,
+    )
 
 
-def _write(state, path, record):
-    target = state / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(record, sort_keys=True, separators=(",", ":")))
+def _trace(item):
+    return trace.trace_records(
+        state=item.state, manifest=item.manifest, binding=item.binding)
 
 
-def _operation_records(state, attempt, *, operation_id="b" * 32, pipeline_id="c" * 32):
-    source = {"repository": "zog144/image-build", "revision": "d" * 40}
-    owner = {"contract": "image-build-remote-operation-request-v1",
-             "operation_id": operation_id,
-             "source_repository": source["repository"],
-             "source_revision": source["revision"]}
-    # Contract copies the exact persisted request schema; this is synthetic
-    # linkage, not an assertion about the historical Oct 11 producer.
-    request = {"schema": owner["contract"], "operation_id": operation_id,
-               "operation": "pipeline.submit", "source": source,
-               "arguments": {"mode": "image"}}
-    record = {"pipeline_id": pipeline_id, "status": "complete", "operation": "image",
-              "generation": provenance.GENERATION,
-              "attempts": {"image": attempt}, "owner": owner}
-    result = {"operation_id": operation_id, "operation_type": "pipeline.submit",
-              "pipeline_id": pipeline_id, "status": "completed",
-              "terminal_outcome": "success", "uncertainty": False}
-    _write(state, "image-build/pipelines/" + pipeline_id + "/pipeline.json", record)
-    _write(state, "image-build/remote-operations/" + operation_id + "/request.json", request)
-    _write(state, "image-build/remote-operations/" + operation_id + "/binding.json", {"pipeline_id": pipeline_id})
-    _write(state, "image-build/remote-operations/" + operation_id + "/result.json", result)
-    return record, request, result
+def test_real_contract_shape_links_only_original_successful_submit(sample):
+    r = _trace(sample)
+    assert r["status"] == "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
+    assert r["operation_id"] == OID
+    assert r["pipeline_id"] == PIPE
+    assert r["source_revision"] == SOURCE["revision"]
+    assert r["recipe_snapshot"] == sample.snapshot_id
+    assert r["authenticated_operation"] is True
+    assert r["native_build_permitted"] is False
+    assert r["read_only_record_sha256"]
+    assert all(str(name).startswith("image-build/")
+               for name in r["read_only_record_sha256"])
 
 
-def test_build_record_attempt_never_becomes_fabricated_remote_operation(original):
-    state, manifest, binding, attempt = original
-    record = provenance.trace_records(state=state, manifest=manifest, binding=binding)
-    assert record["assembly_attempt"] == attempt
-    assert record["operation_id"] is None
-    assert record["authenticated_operation"] is False
-    assert record["status"] == "HISTORICAL_OPERATION_UNRESOLVED"
-    assert not record["native_build_permitted"]
+def test_no_pipeline_never_infers_operation_from_assembly(sample):
+    shutil.rmtree(sample.state / "image-build/pipelines")
+    r = _trace(sample)
+    assert r["status"] == "HISTORICAL_OPERATION_UNRESOLVED"
+    assert r["operation_id"] is None
+    assert r["authenticated_operation"] is False
 
 
-def test_unowned_historical_pipeline_remains_unresolved(original):
-    state, manifest, binding, attempt = original
-    p, _, _ = _operation_records(state, attempt)
-    p.pop("owner")
-    _write(state, "image-build/pipelines/" + p["pipeline_id"] + "/pipeline.json", p)
-    record = provenance.trace_records(state=state, manifest=manifest, binding=binding)
-    assert record["pipeline_id"] == p["pipeline_id"]
-    assert record["operation_id"] is None
-    assert record["status"] == "HISTORICAL_OPERATION_UNRESOLVED"
+@pytest.mark.parametrize("field,value", [
+    ("schema", "image-build-remote-operation-request-v1"),
+    ("operation", "pipeline.inspect"),
+    ("source", {"repository": "foreign", "revision": "d" * 40}),
+    ("arguments", {"mode": "image"}),
+])
+def test_wrong_remote_request_contract_never_authenticates(sample, field, value):
+    request = copy.deepcopy(sample.request)
+    request[field] = value
+    _write(sample.state, sample.opdir + "/request.json", request)
+    r = _trace(sample)
+    assert r["operation_id"] is None
+    assert r["status"] in ("HISTORICAL_CONTRADICTION_HOLD",
+                            "HISTORICAL_OPERATION_UNRESOLVED")
 
 
-def test_uniquely_linked_original_operation_is_read_only_and_unprivileged(original):
-    state, manifest, binding, attempt = original
-    p, _, _ = _operation_records(state, attempt)
-    result = provenance.trace_records(state=state, manifest=manifest, binding=binding)
-    assert result["operation_id"] == "b" * 32
-    assert result["pipeline_id"] == p["pipeline_id"]
-    assert result["status"] == "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
-    assert result["authenticated_operation"] is True
-    assert result["native_build_permitted"] is False
-    assert result["service_activation_permitted"] is False
-    # No path under the original evidence tree is created or rewritten.
-    assert len(list((state / "image-build/remote-operations").rglob("*.json"))) == 3
+@pytest.mark.parametrize("mutation", [
+    "missing_evidence", "missing_field", "wrong_schema", "foreign_generation",
+    "foreign_record", "foreign_source", "missing_attempt", "failure",
+    "uncertainty", "wrong_recipe", "wrong_pin", "wrong_selection",
+    "wrong_target", "wrong_execution_owner", "wrong_execution_policy",
+    "publication_gap",
+])
+def test_incomplete_or_conflicting_terminal_evidence_has_no_operation(sample, mutation):
+    result = copy.deepcopy(sample.result)
+    rec = copy.deepcopy(sample.record)
+    if mutation == "missing_evidence":
+        result["missing_evidence"] = [{"kind": "generation", "locator": GEN}]
+    elif mutation == "missing_field":
+        result.pop("missing_evidence")
+    elif mutation == "wrong_schema":
+        result["schema"] = "foreign-remote-result"
+    elif mutation == "foreign_generation":
+        result["selected_generation"] = "a" * 64
+    elif mutation == "foreign_record":
+        result["provenance"]["build_record"]["record"] = "sha256:" + "b" * 64
+    elif mutation == "foreign_source":
+        result["source_revision"] = "f" * 40
+    elif mutation == "missing_attempt":
+        result["attempt_ids"] = []
+    elif mutation == "failure":
+        result["failure"] = {"type": "failure"}
+    elif mutation == "uncertainty":
+        result["uncertainty"] = True
+    elif mutation == "wrong_recipe":
+        result["recipe_identity"] = "sha256:" + "f" * 64
+    elif mutation == "wrong_pin":
+        rec["source_pins"] = "e" * 64
+    elif mutation == "wrong_selection":
+        rec["selection"] = str(sample.state / "image-build/generations" / ("f" * 64))
+    elif mutation == "wrong_target":
+        rec["arguments"]["targets"] = ["unreviewed"]
+    elif mutation == "wrong_execution_owner":
+        result["artifacts"]["execution_evidence"]["pipeline_owner"]["operation_id"] = "wrong"
+    elif mutation == "wrong_execution_policy":
+        result["artifacts"]["execution_evidence"]["policy_identity"] = "sha256:" + "f" * 64
+    else:
+        sample.manifest["publication_recovery"] = {"operation": "recovery"}
+    _write(sample.state, sample.opdir + "/result.json", result)
+    _write(sample.state, "image-build/pipelines/" + PIPE + "/pipeline.json", rec)
+    answer = _trace(sample)
+    assert answer["operation_id"] is None, mutation
+    assert not answer["authenticated_operation"], mutation
 
 
-@pytest.mark.parametrize("malformed", ["changed-request", "changed-binding", "changed-outcome",
-                                      "changed-project", "changed-pointer", "changed-attempt"])
-def test_conflicting_source_identity_fails_closed(original, malformed):
-    state, manifest, binding, attempt = original
-    pipeline, request, result = _operation_records(state, attempt)
-    if malformed == "changed-request":
-        request["source"]["revision"] = "f" * 40
-        _write(state, "image-build/remote-operations/" + "b"*32 + "/request.json", request)
-    elif malformed == "changed-binding":
-        _write(state, "image-build/remote-operations/" + "b"*32 + "/binding.json",
-               {"pipeline_id": "e" * 32})
-    elif malformed == "changed-outcome":
-        result["terminal_outcome"] = "unknown"
-        _write(state, "image-build/remote-operations/" + "b"*32 + "/result.json", result)
-    elif malformed == "changed-project":
-        binding["project_id"] = "wrong-project"
-    elif malformed == "changed-pointer":
-        manifest["build_record"]["record"] = "sha256:" + "f" * 64
-    elif malformed == "changed-attempt":
-        _write(state, "image-build/attempts/" + attempt + "/assembly/generation.json",
-               {"generation": provenance.GENERATION, "record": "sha256:" + "f" * 64,
-                "build_id": "attempt:" + attempt})
-    with pytest.raises(provenance.ProvenanceHold):
-        provenance.trace_records(state=state, manifest=manifest, binding=binding)
+def test_wrong_role_and_foreign_assembly_link(sample):
+    rec = copy.deepcopy(sample.record)
+    rec["attempts"] = {"bootstrap": ATTEMPT}
+    _write(sample.state, "image-build/pipelines/" + PIPE + "/pipeline.json", rec)
+    answer = _trace(sample)
+    assert answer["operation_id"] is None
 
 
-def test_missing_remote_terminal_result_does_not_infer_operation(original):
-    state, manifest, binding, attempt = original
-    _operation_records(state, attempt)
-    (state / "image-build/remote-operations/" / ("b" * 32) / "result.json").unlink()
-    result = provenance.trace_records(state=state, manifest=manifest, binding=binding)
-    assert result["status"] == "HISTORICAL_OPERATION_UNRESOLVED"
-    assert result["operation_id"] is None
+def test_competing_pipeline_with_same_generation_but_other_attempt_blocks(sample):
+    rec = copy.deepcopy(sample.record)
+    rec["pipeline_id"] = "a" * 32
+    rec["attempts"] = {"image": "another-assembly"}
+    rec["owner"]["operation_id"] = "other"
+    _write(sample.state, "image-build/pipelines/" + rec["pipeline_id"] + "/pipeline.json", rec)
+    answer = _trace(sample)
+    assert answer["status"] == "HISTORICAL_CONTRADICTION_HOLD"
+    assert answer["operation_id"] is None
 
 
-def test_duplicate_claim_to_same_assembly_is_not_disambiguated_by_sort_order(original):
-    state, manifest, binding, attempt = original
-    first, _, _ = _operation_records(state, attempt)
-    duplicate = copy.deepcopy(first)
-    duplicate["pipeline_id"] = "d" * 32
-    _write(state, "image-build/pipelines/" + duplicate["pipeline_id"] + "/pipeline.json", duplicate)
-    with pytest.raises(provenance.ProvenanceHold, match="multiple"):
-        provenance.trace_records(state=state, manifest=manifest, binding=binding)
+def test_same_remote_operation_on_other_generation_or_pipeline_blocks(sample):
+    rec = copy.deepcopy(sample.record)
+    rec["pipeline_id"] = "b" * 32
+    rec["attempts"] = {"image": "other-assembly"}
+    rec["generation"] = "f" * 64
+    _write(sample.state, "image-build/pipelines/" + rec["pipeline_id"] + "/pipeline.json", rec)
+    answer = _trace(sample)
+    assert answer["status"] == "HISTORICAL_CONTRADICTION_HOLD"
+    assert answer["operation_id"] is None
 
 
-def test_symlinked_or_duplicate_json_evidence_cannot_claim_original_operation(original):
-    state, manifest, binding, attempt = original
-    _operation_records(state, attempt)
-    request = state / "image-build/remote-operations/" / ("b" * 32) / "request.json"
+def test_competing_frozen_operation_binding_blocks(sample):
+    other = "another.Operation_2"
+    _write(sample.state, "image-build/remote-operations/" + other + "/binding.json",
+           {"pipeline_id": PIPE, "recipe_snapshot": sample.snapshot_id})
+    answer = _trace(sample)
+    assert answer["status"] == "HISTORICAL_CONTRADICTION_HOLD"
+    assert answer["operation_id"] is None
+
+
+def test_missing_original_result_not_repaired_from_current_generation(sample):
+    (sample.state / sample.opdir / "result.json").unlink()
+    answer = _trace(sample)
+    assert answer["status"] == "HISTORICAL_OPERATION_UNRESOLVED"
+    assert answer["operation_id"] is None
+
+
+def test_missing_or_tampered_assembly_pointer_never_authenticates(sample):
+    pointer_path = sample.state / "image-build/attempts" / ATTEMPT / "assembly/generation.json"
+    pointer_path.unlink()
+    assert _trace(sample)["operation_id"] is None
+    _write(sample.state, "image-build/attempts/" + ATTEMPT + "/assembly/generation.json",
+           dict(sample.pointer, record="sha256:" + "f" * 64))
+    assert _trace(sample)["operation_id"] is None
+
+
+def test_frozen_recipe_inventory_and_monthly_pin_tampering_refused(sample):
+    (sample.snapdir / "package" / "unit" / "build.py").write_text(
+        repr({"build": [["false"]], "install": [["true"]]}))
+    assert _trace(sample)["operation_id"] is None
+
+
+def test_wrong_signed_project_and_host_are_not_substituted(sample):
+    sample.binding["project_id"] = "foreign"
+    with pytest.raises(trace.ProvenanceHold):
+        _trace(sample)
+
+
+def test_duplicate_json_and_dangling_symlink_do_not_become_absent(sample):
+    request = sample.state / sample.opdir / "request.json"
     request.write_text('{"schema":"x","schema":"x"}')
-    with pytest.raises(provenance.ProvenanceHold, match="duplicate"):
-        provenance.trace_records(state=state, manifest=manifest, binding=binding)
+    with pytest.raises(trace.ProvenanceHold, match="duplicate"):
+        _trace(sample)
     request.unlink()
-    request.symlink_to("/etc/passwd")
-    with pytest.raises(provenance.ProvenanceHold):
-        provenance.trace_records(state=state, manifest=manifest, binding=binding)
+    request.symlink_to(sample.state / "nonexistent")
+    with pytest.raises(trace.ProvenanceHold, match="linked"):
+        _trace(sample)
+
+
+def test_path_replacement_or_read_race_refused(sample, monkeypatch):
+    original = trace.bounded_bytes
+    count = {"n": 0}
+    def changed(path):
+        raw = original(path)
+        if str(path).endswith("request.json"):
+            count["n"] += 1
+            if count["n"] > 2:
+                return raw + b" "  # changed across the trace
+        return raw
+    monkeypatch.setattr(trace, "bounded_bytes", changed)
+    with pytest.raises(trace.ProvenanceHold, match="changed"):
+        _trace(sample)
+
+
+def test_native_entry_refuses_writable_original_state_without_import_or_network(
+        sample, tmp_path, monkeypatch):
+    controller = tmp_path / "controller.json"
+    controller.write_text('{"project_root":"' + str(sample.project) + '"}')
+    policy = tmp_path / "policy.json"
+    policy.write_text("{}")
+    calls = []
+    monkeypatch.setattr(trace, "checked_reader", lambda: calls.append("reader"))
+    with pytest.raises(trace.ProvenanceHold, match="read-only"):
+        trace.native_trace(project=sample.project, state=sample.state,
+                           authority=policy, controller=controller)
+    assert calls == []
+
+
+def test_native_entry_synthetic_read_only_projection_no_job_execution(
+        sample, tmp_path, monkeypatch):
+    from zog.image_build import engine, generation_provenance, provenance
+    controller = tmp_path / "controller.json"
+    config = {
+        "project_root": str(sample.project), "socket_path": "/run/fake.sock",
+        "execution_user_id": 2001, "execution_group_id": 2001,
+        "startup_timeout_seconds": 2.0, "termination_grace_seconds": 2.0,
+        "resource_limits": {"thread-count-maximum": 32, "memory-maximum-bytes": 1024},
+    }
+    controller.write_text(json.dumps(config))
+    policy = tmp_path / "protected-policy.json"
+    policy.write_text("{}")
+    policy.chmod(0o600)
+    original_statvfs = trace.os.statvfs
+    monkeypatch.setattr(trace.os, "statvfs",
+                        lambda path: SimpleNamespace(f_flag=getattr(os, "ST_RDONLY", 1)))
+    real_stat = Path.stat
+    def fake_stat(path, *args, **kwargs):
+        info = real_stat(path, *args, **kwargs)
+        if Path(path) == policy:
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=0)
+        return info
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    selected = SimpleNamespace(manifest=sample.manifest, generation=GEN)
+    monkeypatch.setattr(engine, "read_selection", lambda path: selected)
+    dummy = SimpleNamespace(project_id=sample.binding["project_id"],
+                            _verify=lambda roots: {"records": {
+                                sample.pointer["record"]: {"gaps": ["original-gap"]}}},
+                            )
+    monkeypatch.setattr(provenance.Provenance, "open_read_only",
+                        classmethod(lambda cls, *args, **kwargs: dummy))
+    monkeypatch.setattr(generation_provenance, "verify", lambda p, selection: None)
+    called = []
+    fake_reader = SimpleNamespace(
+        native_authority=lambda path: ("policy", path),
+        resolve=lambda builder, selection, receipt: (
+            called.append(("resolve", builder.runner.execute.configuration(),
+                           receipt)) or sample.binding))
+    monkeypatch.setattr(trace, "checked_reader", lambda: fake_reader)
+    report = trace.native_trace(project=sample.project, state=sample.state,
+                                authority=policy, controller=controller)
+    assert report["status"] == "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
+    assert report["canonical_declared_gaps"] == ["original-gap"]
+    assert report["original_signed_receipt_authenticated"]
+    assert report["native_build_permitted"] is False
+    assert len(called) == 1
+    assert called[0][1] == config
+    assert called[0][2] == trace.RECEIPT
+    assert not (sample.state / "image-build" / "new-operation").exists()
+    monkeypatch.setattr(trace.os, "statvfs", original_statvfs)

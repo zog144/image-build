@@ -16,6 +16,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import sys
+import importlib.util
 from pathlib import Path
 import re
 import stat
@@ -55,41 +58,77 @@ def _pairs(items):
     return result
 
 
-def bounded_json(path):
+def _no_linked_ancestors(path):
     path = Path(path)
-    if path.is_symlink() or not path.is_file():
-        deny("original evidence file missing or linked: " + str(path))
-    before = path.stat()
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > MAX_RECORD:
-        deny("original evidence file not bounded and regular")
-    raw = path.read_bytes()
-    after = path.stat()
-    keys = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
-    if (len(raw) != before.st_size or any(getattr(before, k) != getattr(after, k) for k in keys)):
-        deny("original evidence changed during readback")
+    if not path.is_absolute() or ".." in path.parts:
+        deny("original evidence path must be absolute and nontraversing")
+    for parent in reversed((path, *path.parents)):
+        try:
+            mode = parent.lstat().st_mode
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(mode):
+            deny("original evidence path traverses a symlink: " + str(parent))
+    return True
+
+
+def bounded_bytes(path):
+    """Open the file itself with O_NOFOLLOW, then bind bytes to that inode."""
+    path = Path(path)
+    if not _no_linked_ancestors(path):
+        deny("original evidence not present: " + str(path))
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
     try:
-        return json.loads(raw, object_pairs_hook=_pairs,
+        fd = os.open(path, flags)
+        try:
+            before = os.fstat(fd)
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                    or before.st_size > MAX_RECORD):
+                deny("original evidence must be bounded, regular and unlinked")
+            raw = bytearray()
+            while len(raw) <= MAX_RECORD:
+                block = os.read(fd, min(32768, MAX_RECORD + 1 - len(raw)))
+                if not block:
+                    break
+                raw.extend(block)
+            after = os.fstat(fd)
+            path_status = path.lstat()
+            keys = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+            if (len(raw) != before.st_size
+                    or len(raw) > MAX_RECORD
+                    or any(getattr(before, k) != getattr(after, k)
+                           or getattr(before, k) != getattr(path_status, k)
+                           for k in keys)):
+                deny("original file identity or contents changed during read")
+            return bytes(raw)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise ProvenanceHold("original evidence unavailable: " + str(path)) from exc
+
+
+def bounded_json(path):
+    try:
+        return json.loads(bounded_bytes(path), object_pairs_hook=_pairs,
                           parse_constant=lambda _: deny("nonfinite retained evidence"))
     except ProvenanceHold:
-        raise  # preserve the specific duplicate-field refusal
+        raise
     except (ValueError, UnicodeDecodeError) as exc:
-        raise ProvenanceHold("Resident B original compiler provenance HOLD: invalid retained JSON") from exc
+        raise ProvenanceHold("invalid retained original JSON") from exc
 
 
 def _record_directory(state, relative):
     path = Path(state)
-    if path.is_symlink() or not path.is_dir():
-        deny("selected state directory unavailable or linked")
+    if not _no_linked_ancestors(path) or not path.is_dir():
+        deny("original state root is missing or linked")
     for piece in relative.split("/"):
-        if piece in ("", ".", ".."):
-            deny("invalid retained source directory path")
+        if not piece or piece in (".", ".."):
+            deny("invalid original retained directory component")
         path = path / piece
-        if path.is_symlink():
-            deny("protected source directory is linked: " + relative)
-        if not path.exists():
+        if not _no_linked_ancestors(path):
             return None
         if not path.is_dir():
-            deny("non-directory in original source hierarchy: " + relative)
+            deny("non-directory in original evidence hierarchy")
     return path
 
 
@@ -98,172 +137,198 @@ def _read_optional(state, relative):
     parent = _record_directory(state, "/".join(parts[:-1]))
     if parent is None:
         return None
-    return bounded_json(parent / parts[-1]) if (parent / parts[-1]).exists() else None
+    leaf = parent / parts[-1]
+    if leaf.is_symlink():
+        deny("retained evidence file is linked")
+    return bounded_json(leaf) if leaf.exists() else None
 
 
 def checked_reader():
-    """Source integrity is not an issuer policy: verify both separately."""
+    """Attest reviewed files BEFORE importing a potentially stale reader."""
+    spec = importlib.util.find_spec("zog.image_build")
+    if (spec is None or not spec.submodule_search_locations
+            or len(spec.submodule_search_locations) != 1):
+        deny("installed original reader package origin is ambiguous")
+    folder = Path(next(iter(spec.submodule_search_locations)))
+    if not _no_linked_ancestors(folder):
+        deny("installed original reader package path is linked")
+    expected = dict(REVIEWED_COMPANIONS,
+                    **{"compiler_base_acceptance.py": REVIEWED_READER_BLOB})
+    for filename, blob in expected.items():
+        if git_blob(bounded_bytes(folder / filename)) != blob:
+            deny("reviewed original reader source differs: " + filename)
+    sys.dont_write_bytecode = True
     from zog.image_build import compiler_base_acceptance as reader
-    folder = Path(reader.__file__).resolve().parent
-    if git_blob(Path(reader.__file__).read_bytes()) != REVIEWED_READER_BLOB:
-        deny("installed compiler-base reader differs from reviewed PR #20")
-    for filename, blob in REVIEWED_COMPANIONS.items():
-        path = folder / filename
-        if path.is_symlink() or not path.is_file() or git_blob(path.read_bytes()) != blob:
-            deny("installed compiler-base reader dependency differs: " + filename)
+    if Path(reader.__file__) != folder / "compiler_base_acceptance.py":
+        deny("executed reader origin differs from checked source")
+    for filename, blob in expected.items():
+        if git_blob(bounded_bytes(folder / filename)) != blob:
+            deny("original reader changed during import: " + filename)
     return reader
 
-
 def trace_records(*, state, manifest, binding):
-    """Trace an *already verified* receipt and Build Record to native records.
+    """No inferred operation: historical absence and contradictions return null."""
+    from tools import resident_b_original_operation_contract as contract
 
-    Returns an explicit unresolved operation, never an inferred value. The
-    caller must obtain binding via the signed protected reader, not user JSON.
-    """
     if (type(binding) is not dict
             or binding.get("schema") != "image-build-compiler-base-binding-v1"
-            or binding.get("status") != "independent-compiler-capability-observed-not-job-authorization"
+            or binding.get("status") !=
+                "independent-compiler-capability-observed-not-job-authorization"
             or binding.get("generation_id") != GENERATION
             or binding.get("acceptance_receipt_sha256") != RECEIPT):
-        deny("missing exactly selected signed compiler capability binding")
+        deny("original signed compiler capability is not proven")
+    if type(manifest) is not dict or type(manifest.get("inputs")) is not dict:
+        deny("original generation manifest is incomplete")
     pointer = manifest.get("build_record")
-    if (type(pointer) is not dict
-            or pointer.get("project_id") != binding.get("project_id")
-            or pointer.get("host_id") != binding.get("host_id")
-            or pointer.get("generation") != GENERATION
-            or pointer.get("record") != binding.get("generation_record_sha256")):
-        deny("signed compiler Project differs from original Build Record scope")
-    config = manifest.get("inputs", {}).get("provenance")
-    if (type(config) is not dict or config.get("host_id") != binding.get("host_id")
-            or config.get("project_id") != binding.get("project_id")):
-        deny("original generation lacks matching authoritative Project configuration")
-    attempt = pointer.get("build_id")
-    if type(attempt) is not str or not attempt.startswith("attempt:"):
-        deny("original assembly Build Record has no bounded attempt")
-    attempt = attempt[len("attempt:"):]
-    if not attempt or len(attempt) > 160 or "/" in attempt or ".." in attempt:
-        deny("original assembly attempt is invalid")
-    source_attempt = _read_optional(state, "image-build/attempts/" + attempt + "/assembly/generation.json")
-    if source_attempt is not None and (
-            source_attempt.get("generation") != GENERATION or
-            source_attempt.get("record") != pointer["record"] or
-            source_attempt.get("build_id") != pointer["build_id"]):
-        deny("retained assembly attempt changed the original Build Record")
-
-    root = _record_directory(state, "image-build/pipelines")
-    matches = []
-    if root is not None:
-        paths = list(root.iterdir())
-        if len(paths) > MAX_PIPELINES:
-            deny("unbounded original pipeline directory")
-        for entry in sorted(paths):
-            if entry.is_symlink() or not entry.is_dir() or not HEX32.fullmatch(entry.name):
-                deny("unreviewed original pipeline directory entry")
-            record = _read_optional(state, "image-build/pipelines/" + entry.name + "/pipeline.json")
-            if record is None:
-                deny("unreadable persisted pipeline identity")
-            if (record.get("generation") == GENERATION
-                    and attempt in (record.get("attempts") or {}).values()):
-                if (record.get("pipeline_id") != entry.name
-                        or record.get("status") != "complete"
-                        or record.get("operation") not in ("image", "bootstrap")):
-                    deny("generation-producing pipeline was not durably complete")
-                matches.append(record)
-
+    config = manifest["inputs"].get("provenance")
+    if (type(pointer) is not dict or
+            pointer.get("project_id") != binding.get("project_id") or
+            pointer.get("host_id") != binding.get("host_id") or
+            pointer.get("generation") != GENERATION or
+            pointer.get("record") != binding.get("generation_record_sha256") or
+            type(config) is not dict or
+            config.get("host_id") != binding.get("host_id") or
+            config.get("project_id") != binding.get("project_id")):
+        deny("signed Project/Host differs from original canonical scope")
     report = {
-        "schema": "zog-resident-b-original-compiler-provenance-trace-v1",
+        "schema": "zog-resident-b-original-compiler-provenance-trace-v2",
         "generation": GENERATION,
         "receipt_sha256": RECEIPT,
         "project_id": binding["project_id"],
         "build_record_project_id": pointer["project_id"],
         "build_record_sha256": pointer["record"],
-        "assembly_attempt": attempt,
-        "assembly_attempt_record_retained": source_attempt is not None,
+        "assembly_attempt": pointer.get("build_id"),
         "operation_id": None,
         "pipeline_id": None,
         "authenticated_operation": False,
         "native_build_permitted": False,
         "service_activation_permitted": False,
     }
-    if not matches:
-        return dict(report, status="HISTORICAL_OPERATION_UNRESOLVED",
-                    missing=["original generation-producing pipeline with same assembly attempt"])
-    if len(matches) != 1:
-        deny("multiple original pipelines claim the same Build Record assembly")
-    pipe = matches[0]
-    report["pipeline_id"] = pipe["pipeline_id"]
-    owner = pipe.get("owner")
-    if type(owner) is not dict or not HEX32.fullmatch(str(owner.get("operation_id", ""))):
-        return dict(report, status="HISTORICAL_OPERATION_UNRESOLVED",
-                    missing=["unique authenticated remote operation owner"])
-    oid = owner["operation_id"]
-    request = _read_optional(state, "image-build/remote-operations/" + oid + "/request.json")
-    frozen = _read_optional(state, "image-build/remote-operations/" + oid + "/binding.json")
-    outcome = _read_optional(state, "image-build/remote-operations/" + oid + "/result.json")
-    if any(record is None for record in (request, frozen, outcome)):
-        return dict(report, status="HISTORICAL_OPERATION_UNRESOLVED",
-                    missing=["retained request, binding and terminal result for original operation"])
-    if (request.get("operation_id") != oid
-            or request.get("operation") != "pipeline.submit"
-            or owner.get("contract") != request.get("schema")
-            or owner.get("source_repository") != request.get("source", {}).get("repository")
-            or owner.get("source_revision") != request.get("source", {}).get("revision")
-            or frozen.get("pipeline_id") != pipe["pipeline_id"]
-            or outcome.get("operation_id") != oid
-            or outcome.get("operation_type") != "pipeline.submit"
-            or outcome.get("pipeline_id") != pipe["pipeline_id"]
-            or outcome.get("status") != "completed"
-            or outcome.get("terminal_outcome") != "success"
-            or outcome.get("uncertainty") is not False):
-        deny("persisted remote operation cannot authenticate generation producer")
-    return dict(report, status="ORIGINAL_PROJECT_AND_OPERATION_LINKED",
-                operation_id=oid, authenticated_operation=True, missing=[])
+    observed = {}
+    def read(state, relative):
+        obj = _read_optional(state, relative)
+        if obj is not None:
+            path = Path(state) / relative
+            observed[relative] = "sha256:" + hashlib.sha256(
+                bounded_bytes(path)).hexdigest()
+        return obj
 
+    try:
+        result = contract.evaluate(Path(state), manifest, binding,
+                                   read, _record_directory)
+    except contract.Incomplete as exc:
+        report.update(status="HISTORICAL_OPERATION_UNRESOLVED",
+                      missing=[str(exc)])
+    except contract.Contradiction as exc:
+        report.update(status="HISTORICAL_CONTRADICTION_HOLD",
+                      missing=[str(exc)])
+    else:
+        report.update(result, status="ORIGINAL_PROJECT_AND_OPERATION_LINKED",
+                      authenticated_operation=True, missing=[])
+    # Detect a mutation between the first original read and the final decision;
+    # native execution additionally requires a mount made read-only beforehand.
+    for relative, old_hash in sorted(observed.items()):
+        path = Path(state) / relative
+        if "sha256:" + hashlib.sha256(bounded_bytes(path)).hexdigest() != old_hash:
+            deny("original historical file changed across entire trace")
+    report["read_only_record_sha256"] = observed
+    return report
 
 def native_trace(*, project, state, authority, controller):
-    """Read-only protected entry point; signer and original bytes are not CLI values."""
+    """Original receipt readback is permitted only on a protected read-only mount.
+
+    Caller MUST separately attest installed wheel/extension/interpreter bytes,
+    original Host/installation/STATE/Project identity and protected issuer.
+    This tool does not initialize BoxControl or launch/probe any child.
+    """
+    # Validate caller-provided paths before resolve() could hide a linked root.
+    project, state = Path(project).absolute(), Path(state).absolute()
+    authority, controller = Path(authority).absolute(), Path(controller).absolute()
+    for value in (project, state, authority, controller):
+        if not _no_linked_ancestors(value):
+            deny("original source or authority path unavailable")
+    if state != project / "state" or not state.is_dir():
+        deny("selected controller Project does not own selected STATE")
+    if not (os.statvfs(state).f_flag & getattr(os, "ST_RDONLY", 1)):
+        deny("original STATE must be mounted read-only for native trace")
+    policy_stat = authority.stat()
+    if (not stat.S_ISREG(policy_stat.st_mode) or
+            policy_stat.st_uid != 0 or
+            policy_stat.st_mode & 0o077):
+        deny("protected compiler issuer policy not private and root-owned")
+    controller_stat = controller.stat()
+    if (not stat.S_ISREG(controller_stat.st_mode) or
+            controller_stat.st_mode & 0o022):
+        deny("controller configuration is writable by untrusted users")
+    original_controller_bytes = bounded_bytes(controller)
+    original_authority_bytes = bounded_bytes(authority)
+    selected = bounded_json(controller)
+    if type(selected) is not dict or selected.get("project_root") != str(project):
+        deny("original controller configuration names a different Project")
+    # Do not call configured_runner(): its constructors are for executable jobs
+    # and must not be invoked during an historical read-only audit.
+    controller_fields = (
+        "project_root", "socket_path", "execution_user_id",
+        "execution_group_id", "startup_timeout_seconds",
+        "termination_grace_seconds", "resource_limits",
+    )
+    if any(field not in selected for field in controller_fields):
+        deny("original selected controller configuration incomplete")
+    measured_config = {field: selected[field] for field in controller_fields}
+    if "device_profile" in selected:
+        measured_config["device_profile"] = selected["device_profile"]
+    reader = checked_reader()
     from zog.image_build.engine import read_selection
-    from zog.image_build.configuration import configured_runner
     from zog.image_build.provenance import Provenance
     from zog.image_build.generation_provenance import verify as verify_record
-
-    reader = checked_reader()
-    project = Path(project).resolve(strict=True)
-    state = Path(state).resolve(strict=True)
-    if not project.is_dir() or not state.is_dir():
-        deny("original Project or STATE directory missing")
-    selected_controller = bounded_json(controller)
-    controller_project = selected_controller.get("project_root")
-    if (type(controller_project) is not str
-            or Path(controller_project).resolve(strict=True) != project):
-        deny("controller-selected Project differs from native Project argument")
     selection = read_selection(state / "image-build/generations" / GENERATION)
     config = selection.manifest.get("inputs", {}).get("provenance")
     if type(config) is not dict:
-        deny("original compiler lacks canonical Build Record owner configuration")
+        deny("original compiler lacks canonical provenance configuration")
     provenance = Provenance.open_read_only(
         state, host_id=config["host_id"], project_id=config["project_id"],
         pin=config["pin"], retry_of=config["retry_of"],
         generation_contract=config.get("generation_contract"),
     )
-    # This validates canonical records without generation index repair.
     verify_record(provenance, selection)
+    closure = provenance._verify([selection.manifest["build_record"]["record"]])
+    declared_gaps = sorted(set(gap for record in closure["records"].values()
+                                   for gap in record.get("gaps", [])))
+    # Signed receipt verifier needs the actual adapter's exact selected
+    # configuration bytes, not an independently fabricated job authorization.
+    # Reconstruct only its read-only configuration() projection. Work separately
+    # attests actual originally installed adapter/wheels and signer purpose.
+    execution = SimpleNamespace(configuration=lambda: measured_config)
     builder = SimpleNamespace(
-        state=state, runner=configured_runner(controller, state),
+        state=state, runner=SimpleNamespace(execute=execution),
         provenance=provenance,
         compiler_base_authority=reader.native_authority(str(authority)),
     )
     binding = reader.resolve(builder, selection, RECEIPT)
     if binding.get("project_id") != provenance.project_id:
-        deny("signed Project identity does not match canonical Build Record")
+        deny("original signed Project scope differs from canonical Build Record")
     report = trace_records(state=state, manifest=selection.manifest, binding=binding)
-    report["host_id"] = binding["host_id"]
-    report["installation_id"] = binding["installation_id"]
-    report["state_volume_id"] = binding["state_volume_id"]
-    report["original_signed_receipt_authenticated"] = True
-    report["original_build_record_verified"] = True
+    if (bounded_bytes(controller) != original_controller_bytes or
+            bounded_bytes(authority) != original_authority_bytes):
+        deny("original controller/issuer changed during protected readback")
+    report.update(
+        host_id=binding["host_id"],
+        installation_id=binding["installation_id"],
+        state_volume_id=binding["state_volume_id"],
+        controller_configuration_sha256="sha256:" +
+            hashlib.sha256(original_controller_bytes).hexdigest(),
+        protected_policy_sha256="sha256:" +
+            hashlib.sha256(original_authority_bytes).hexdigest(),
+        canonical_record_ids={
+            key: selection.manifest["build_record"][key]
+            for key in ("record", "prepared", "inputs", "result", "output")
+        },
+        canonical_declared_gaps=declared_gaps,
+        original_signed_receipt_authenticated=True,
+        original_build_record_verified=True,
+        native_build_permitted=False,
+    )
     return report
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
