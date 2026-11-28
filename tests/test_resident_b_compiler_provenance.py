@@ -397,8 +397,9 @@ def test_native_entry_refuses_writable_original_state_without_import_or_network(
     assert calls == []
 
 
+@pytest.mark.parametrize("canonical_failure", [None, "missing-closure", "tampered-artifact"])
 def test_native_entry_synthetic_read_only_projection_no_job_execution(
-        sample, tmp_path, monkeypatch):
+        sample, tmp_path, monkeypatch, canonical_failure):
     from zog.image_build import engine, generation_provenance, provenance
     controller = tmp_path / "controller.json"
     config = {
@@ -434,7 +435,13 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
                             )
     monkeypatch.setattr(provenance.Provenance, "open_read_only",
                         classmethod(lambda cls, *args, **kwargs: dummy))
-    monkeypatch.setattr(generation_provenance, "verify", lambda p, selection: None)
+    def verify_graph(p, selection):
+        if canonical_failure == "missing-closure":
+            raise ValueError("canonical generation references missing")
+    monkeypatch.setattr(generation_provenance, "verify", verify_graph)
+    if canonical_failure == "tampered-artifact":
+        dummy._verify = lambda roots: (_ for _ in ()).throw(
+            ValueError("canonical assembly artifact digest mismatch"))
     called = []
     fake_reader = SimpleNamespace(
         native_authority=lambda path: ("policy", path),
@@ -446,6 +453,12 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
     # pytest fixture under /tmp. The native path guard has its own negative
     # check below; only this synthetic execution tests the trace projection.
     monkeypatch.setattr(trace, "_protected_policy_directory", lambda path: None)
+    if canonical_failure is not None:
+        with pytest.raises(ValueError, match="canonical"):
+            trace.native_trace(project=sample.project, state=sample.state,
+                               authority=policy, controller=controller)
+        assert called == []  # No synthetic signed-authority resolver ran
+        return
     report = trace.native_trace(project=sample.project, state=sample.state,
                                 authority=policy, controller=controller)
     assert report["status"] == "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
@@ -487,6 +500,8 @@ def test_malformed_old_controller_config_does_not_construct_runtime():
                      "transport_timeout_seconds")
     }
     for changes in ({"execution_user_id": 0},
+                    {"project_root": "/foreign/project"},
+                    {"execution_timeout_seconds": float("nan")},
                     {"unexpected": "unreviewed"},
                     {"socket_path": "not-absolute"},
                     {"resource_limits": {"memory-maximum-bytes": 1048576}}):
