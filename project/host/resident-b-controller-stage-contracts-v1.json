@@ -42,7 +42,7 @@
     },
     {
       "id": "root-control",
-      "source_revision": "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
+      "source_revision": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
       "package_stage": "root-control-final",
       "proposed_path": "project/package/root-control/stages/final",
       "status": "CATALOGUE_ONLY_SOURCE_STAGE_AUTHORED",
@@ -71,7 +71,7 @@
         "protected group/UID/STATE install and privileged service activation pending",
         "independent rights and original source notices require native installed-byte verification"
       ],
-      "archive_sha256": "9f1d3ff7bca80bac7fd65e97473cda523f895d2a289638929bcd2cfaabc28876"
+      "archive_sha256": "94393da14a8608b21e7b18f56af90d1febaa46cbf3fc663c7446f73dcd8aab6f"
     }
   ],
   "rootfs_privacy": [

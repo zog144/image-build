@@ -30,9 +30,24 @@ def sources():
 def test_historical_wheel_cannot_be_substituted_for_corrected_pair():
     current = aggregate._check_selection(selected())
     historical = aggregate._check_selection(json.loads(aggregate.PIN.read_text()))
-    assert current["distribution"]["version"] == "0.1.1.dev20261127"
+    assert current["distribution"]["version"] == "0.1.1.dev20261128"
     assert historical["distribution"]["version"] == "0.1.1.dev20261117"
     assert current["native"]["aggregate_wheel_sha256"] is None
+    prior = json.loads(aggregate.PREVIOUS_SELECTED_PIN.read_text())
+    assert prior["schema"] == "zog-resident-b-aggregate-installed-source-pins-v2"
+    assert prior["distribution"]["version"] == "0.1.1.dev20261127"
+    assert prior["controllers"]["root-control"]["revision"] == (
+        "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb")
+    assert prior["controllers"]["root-control"]["files"][
+        "zog/root_control/build.py"]["git_blob"] == (
+        "61ef5752b2eab886867403ef00e4a67fa30ee13d")
+    aggregate._check_selection(prior)
+    assert current["schema"] == "zog-resident-b-aggregate-installed-source-pins-v3"
+    assert current["controllers"]["root-control"]["revision"] == (
+        "4d1e3c0e18f9474f328d13fadb0688d8a63898a4")
+    assert current["controllers"]["root-control"]["files"][
+        "zog/root_control/build.py"]["git_blob"] == (
+        "fcc16b5334371c72fdcbd3da496e0899578b5185")
     assert current["native"]["installed_accepted"] is False
     assert sum(len(row["files"]) for row in current["controllers"].values()) == 78
     assert all(current["controllers"][name]["revision"] != historical["controllers"][name]["revision"]
@@ -96,7 +111,7 @@ def test_corrected_module_bytes_wheel_record_and_no_native_promotion(tmp_path):
     root, pins = stage(tmp_path)
     report = aggregate.inspect_installed(root, pins=pins)
     assert report["status"] == "INSTALLED_BYTES_AND_RECORD_COHERENT_UNACCEPTED"
-    assert report["distribution"]["version"] == "0.1.1.dev20261127"
+    assert report["distribution"]["version"] == "0.1.1.dev20261128"
     assert len(report["controller_modules"]) == 78
     assert len(report["installed_members"]) == 84
     assert not report["source_authorized"]

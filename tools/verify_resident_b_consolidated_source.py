@@ -20,8 +20,8 @@ EXPECTED = {
         "one-shot",
     ),
     "root-control": (
-        "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
-        "9f1d3ff7bca80bac7fd65e97473cda523f895d2a289638929bcd2cfaabc28876",
+        "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
+        "94393da14a8608b21e7b18f56af90d1febaa46cbf3fc663c7446f73dcd8aab6f",
         "disabled-systemd-unit",
     ),
 }
@@ -72,11 +72,11 @@ def verify(*, selection=None):
         refuse("source lineage is duplicated, unrelated or substituted")
     aggregate = record["aggregate_installed"]
     if aggregate != {
-        "schema": "zog-resident-b-installed-aggregate-selection-v2",
+        "schema": "zog-resident-b-installed-aggregate-selection-v3",
         "status": "SOURCE_PINNED_NO_ACTUAL_AGGREGATE",
-        "source_pin_path": "project/host/resident-b-aggregate-installed-source-pins-v2.json",
+        "source_pin_path": "project/host/resident-b-aggregate-installed-source-pins-v3.json",
         "distribution": "zog",
-        "version": "0.1.1.dev20261127",
+        "version": "0.1.1.dev20261128",
         "target_interpreter": "/usr/bin/python3.12",
         "controller_modules_pin_count": 78,
         "aggregate_wheel_sha256": None,

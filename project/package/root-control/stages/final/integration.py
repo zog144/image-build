@@ -2,7 +2,7 @@
 {
   "schema": 1,
   "status": "SOURCE_DEFINED_NATIVE_NOT_ACCEPTED",
-  "source_revision": "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
+  "source_revision": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
   "installed_entrypoint": "usr/bin/root-control",
   "source_pyproject": "pyproject.toml",
   "runtime_python": "python-resident312-final",
