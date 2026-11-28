@@ -94,16 +94,29 @@ class BoxControlExecutionAdapter:
                     resource_limits=self.resource_limits)
 
     def release_resources(self, directory):
-        from zog.box_control.build_jobs import BuildJobs
-        from zog.box_control.durability import replace_json
+        from zog.box_control.locking import ProjectLock
         directory = Path(directory)
         resource_path = directory / 'controller-resources.json'
         if not resource_path.exists(): return
+        # Serialize the cancellation decision with the original registration
+        # attempt; an absence marker must fence later producer replay.
+        with ProjectLock(resource_path.with_suffix('.lock')):
+            return self._release_resources_locked(directory, resource_path)
+
+    def _release_resources_locked(self, directory, resource_path):
+        from zog.box_control.build_jobs import BuildJobs
+        from zog.box_control.durability import replace_json
         _require_inherited_peer()
         resource = _require_inherited_record(json.loads(resource_path.read_text()),
             {'resource_id', 'registration'}, 'build resource')
         released = directory / 'controller-released.json'
-        if released.exists(): return
+        receipt = {'resource_id': resource['resource_id'],
+                   'execution_contract': INHERITED_EXECUTION_CONTRACT}
+        if released.exists():
+            existing = json.loads(released.read_text())
+            if existing not in (receipt, dict(receipt, disposition='never-registered')):
+                raise ImageBuildError('release marker differs from original resource')
+            return
         checkpoints = sorted(directory.glob('*.controller.json'))
         if not checkpoints:
             # The producer persists controller-resources.json before register,
@@ -119,6 +132,16 @@ class BoxControlExecutionAdapter:
                 if pending != resource:
                     raise ImageBuildError(
                         'pending registration and build resource identities differ')
+            local = self.control.inspect_prejob_registration(
+                resource['resource_id'], registration=resource['registration'])
+            if local == {'resource_id': resource['resource_id'], 'state': 'absent'}:
+                # Both controllers independently established absence under
+                # their serialization boundaries. No registration or release
+                # mutation is necessary; do not fabricate a controller row.
+                replace_json(released, dict(receipt, disposition='never-registered'))
+                return
+            if local != {'resource_id': resource['resource_id'], 'state': 'present'}:
+                raise ImageBuildError('pre-job registration absence is unresolved')
             observed = self.control.inspect_build_root(resource['resource_id'])
             self._assert_registration_status(
                 observed, resource['resource_id'], resource['registration'])
@@ -255,8 +278,11 @@ class BoxControlExecutionAdapter:
         checkpoint = Path(checkpoint)
         resources_path = request.root.parent / 'controller-resources.json'
         pending_path = request.root.parent / 'registration-pending.json'
+        released_path = request.root.parent / 'controller-released.json'
 
         def reject_old_before_mutation():
+            if released_path.exists():
+                raise ImageBuildError('build resource already released; refusing execution replay')
             if checkpoint.exists():
                 _require_inherited_record(json.loads(checkpoint.read_text()),
                     {'binding', 'resource_id', 'request_id', 'job_id'}, 'build checkpoint')
@@ -286,6 +312,8 @@ class BoxControlExecutionAdapter:
             capture_request(checkpoint.with_name(checkpoint.name.removesuffix('.controller.json') + '.log'), request, config)
             # One shared registration across this package's sequential commands.
             with ProjectLock(resources_path.with_suffix('.lock')):
+                if released_path.exists():
+                    raise ImageBuildError('build resource already released; refusing execution replay')
                 registration = dict(prepared_root=str(request.root),source_directory=str(request.source),
                                     output_directory=str(request.output),input_manifest_id=manifest_id,
                                     )
