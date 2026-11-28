@@ -490,11 +490,11 @@ def test_duplicate_json_and_dangling_symlink_do_not_become_absent(sample):
 def test_path_replacement_or_read_race_refused(sample, monkeypatch):
     original = trace.bounded_bytes
     count = {"n": 0}
-    def changed(path):
-        raw = original(path)
+    def changed(path, **kwargs):
+        raw = original(path, **kwargs)
         if str(path).endswith("request.json"):
             count["n"] += 1
-            if count["n"] > 2:
+            if count["n"] > 1:
                 return raw + b" "  # changed across the trace
         return raw
     monkeypatch.setattr(trace, "bounded_bytes", changed)
