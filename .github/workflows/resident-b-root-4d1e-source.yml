@@ -1,0 +1,32 @@
+name: Resident B successor original controller tarballs (source-only)
+on:
+  push:
+    branches: [regular/resident-b-root-4d1e-controller-successor-20261128]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-archive-measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Independently measure upstream controller archives, metadata and notices
+        run: python tools/inspect_resident_b_consolidated_controller_archives.py
+      - name: Confirm candidate pinned successor archive hashes after selection published
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tools.inspect_resident_b_consolidated_controller_archives import inspect_all
+          path = Path("project/host/resident-b-aggregate-installed-source-pins-v3.json")
+          if path.is_file():
+              selected = json.loads(path.read_text())
+              for result in inspect_all():
+                  assert selected["controllers"][result["repository"].split("/")[-1]]["archive_sha256"] == result["archive_sha256"]
+          PY
