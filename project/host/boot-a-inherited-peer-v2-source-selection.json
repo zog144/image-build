@@ -352,7 +352,7 @@
   "required_root_successor": {
     "repository": "zog144/root-control",
     "issue": 48,
-    "revision": "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
+    "revision": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
     "contract": "zog-build-inherited-peer-v2",
     "must_verify_kernel_peer_credentials": true,
     "transient_unit_identity_server_derived": true,
@@ -413,7 +413,7 @@
   "retained_boot_a_file_count": 11,
   "root_control": {
     "repository": "zog144/root-control",
-    "revision": "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
+    "revision": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
     "source_prefix": "src/zog/root_control/",
     "files": {
       "__init__.py": {
@@ -425,7 +425,7 @@
         "mode": "100644"
       },
       "build.py": {
-        "git_blob": "61ef5752b2eab886867403ef00e4a67fa30ee13d",
+        "git_blob": "fcc16b5334371c72fdcbd3da496e0899578b5185",
         "mode": "100644"
       },
       "credentials.py": {

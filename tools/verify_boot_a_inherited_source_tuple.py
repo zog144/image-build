@@ -21,7 +21,7 @@ CONTRACT = "zog-build-inherited-peer-v2"
 IDENTITY = "inherit"
 REVISIONS = {
     "box_control": "b5903779e72ea852a125a268dcd35189339dc4ae",
-    "root_control": "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
+    "root_control": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
     "host_install_resident_accounts": "4fcccb441fec851530c412f619bc02699b8a87b1",
 }
 COUNTS = {"box_control": 52, "root_control": 26,

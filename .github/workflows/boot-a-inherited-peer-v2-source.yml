@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/root-control
-          ref: 35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb
+          ref: 4d1e3c0e18f9474f328d13fadb0688d8a63898a4
           path: companions/root-control-inherited
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -95,11 +95,11 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}/companions/box-control-inherited/box-control/src:${{ github.workspace }}/companions/root-control-inherited/src
         run: |
           cd companions/root-control-inherited
-          python -m pytest -q -rs tests/test_build_rpc_envelope.py
+          python -m pytest -q -rs tests/test_build_rpc_envelope.py tests/test_build_forget_recovery.py
           sudo --preserve-env=PYTHONPATH "$(which python)" -m pytest -q -rs \
             tests/test_selected_project_pair.py \
             tests/test_build_rpc_envelope.py::test_real_socket_client_registration_with_kernel_peer
       - name: Source-only boundaries
         if: always()
         run: |
-          echo "No native compiler, root-control peer launch, old checkpoint recovery, Host, immutable generation, SSM command or rootfs publication was performed. Root-control PR55 source is selected but native child identity on systemd252 is not yet attested." >> "$GITHUB_STEP_SUMMARY"
+          echo "No native compiler, root-control peer launch, old checkpoint recovery, Host, immutable generation, SSM command or rootfs publication was performed. Exact root-control 4d1e3c0e and box-control b5903779 pair selected; source forget-recovery tests pass, but native child identity and deletion recovery on systemd252 are not attested." >> "$GITHUB_STEP_SUMMARY"
