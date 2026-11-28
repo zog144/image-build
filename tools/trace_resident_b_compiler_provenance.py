@@ -145,6 +145,7 @@ def _read_optional(state, relative):
 
 def checked_reader():
     """Attest reviewed files BEFORE importing a potentially stale reader."""
+    sys.dont_write_bytecode = True  # before any package-resolution imports
     spec = importlib.util.find_spec("zog.image_build")
     if (spec is None or not spec.submodule_search_locations
             or len(spec.submodule_search_locations) != 1):
@@ -223,8 +224,16 @@ def trace_records(*, state, manifest, binding):
         report.update(status="HISTORICAL_CONTRADICTION_HOLD",
                       missing=[str(exc)])
     else:
-        report.update(result, status="ORIGINAL_PROJECT_AND_OPERATION_LINKED",
-                      authenticated_operation=True, missing=[])
+        # A caller-supplied dict resembling a signed binding is not proof of
+        # Ed25519 authenticity. The pure parser may report a *candidate* only.
+        # native_trace() promotes it after the real protected reader and
+        # canonical generation verification have both succeeded.
+        candidate = result.pop("operation_id")
+        report.update(result,
+                      status="ORIGINAL_OPERATION_STRUCTURE_LINKED_UNAUTHENTICATED",
+                      candidate_operation_id=candidate,
+                      operation_id=None, authenticated_operation=False,
+                      missing=[])
     # Detect a mutation between the first original read and the final decision;
     # native execution additionally requires a mount made read-only beforehand.
     for relative, old_hash in sorted(observed.items()):
@@ -233,6 +242,62 @@ def trace_records(*, state, manifest, binding):
             deny("original historical file changed across entire trace")
     report["read_only_record_sha256"] = observed
     return report
+
+def _protected_policy_directory(path):
+    """A private issuer file is insufficient under an untrusted parent."""
+    for parent in Path(path).parents:
+        mode = parent.lstat()
+        if (not stat.S_ISDIR(mode.st_mode)
+                or mode.st_uid != 0
+                or (stat.S_IMODE(mode.st_mode) & 0o022)):
+            deny("protected issuer parent directory is not root-owned and protected")
+
+
+def _selected_configuration(selected, project):
+    """Validate original explicit UID/GID adapter config without constructing it."""
+    import math
+    required = {
+        "project_root", "socket_path", "execution_user_id",
+        "execution_group_id", "startup_timeout_seconds",
+        "execution_timeout_seconds", "termination_grace_seconds",
+        "wait_timeout_seconds", "transport_timeout_seconds", "resource_limits",
+    }
+    if type(selected) is not dict or set(selected) - {"device_profile"} != required:
+        deny("original controller configuration has unknown/missing fields")
+    if (selected["project_root"] != str(project)
+            or not isinstance(selected["socket_path"], str)
+            or not Path(selected["socket_path"]).is_absolute()):
+        deny("original controller Project/socket identity differs")
+    for key in ("execution_user_id", "execution_group_id"):
+        value = selected[key]
+        if type(value) is not int or not 0 < value < 2**31:
+            deny("original explicit controller account identity is invalid")
+    for key in ("startup_timeout_seconds", "execution_timeout_seconds",
+                "termination_grace_seconds", "wait_timeout_seconds",
+                "transport_timeout_seconds"):
+        value = selected[key]
+        minimum = 0 if key == "wait_timeout_seconds" else 0.000001
+        if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= 604800:
+            deny("original controller timeout configuration is invalid")
+    limits = selected["resource_limits"]
+    if (type(limits) is not dict or
+            set(limits) - {"stack-maximum-bytes", "cpu-weight"} !=
+                {"thread-count-maximum", "memory-maximum-bytes"} or
+            any(type(value) is not int or not 0 < value < 2**63
+                for value in limits.values()) or
+            ("cpu-weight" in limits and not 1 <= limits["cpu-weight"] <= 10000)):
+        deny("original controller resource limits are invalid")
+    # Exactly the old adapter's configuration() projection, not a newly
+    # invented invocation or an inherited-peer v2 translation.
+    keys = (
+        "project_root", "socket_path", "execution_user_id",
+        "execution_group_id", "startup_timeout_seconds",
+        "termination_grace_seconds", "resource_limits",
+    )
+    return {**({"device_profile": selected["device_profile"]}
+               if "device_profile" in selected else {}),
+            **{key: selected[key] for key in keys}}
+
 
 def native_trace(*, project, state, authority, controller):
     """Original receipt readback is permitted only on a protected read-only mount.
@@ -251,32 +316,23 @@ def native_trace(*, project, state, authority, controller):
         deny("selected controller Project does not own selected STATE")
     if not (os.statvfs(state).f_flag & getattr(os, "ST_RDONLY", 1)):
         deny("original STATE must be mounted read-only for native trace")
+    _protected_policy_directory(authority)
     policy_stat = authority.stat()
     if (not stat.S_ISREG(policy_stat.st_mode) or
             policy_stat.st_uid != 0 or
             policy_stat.st_mode & 0o077):
         deny("protected compiler issuer policy not private and root-owned")
     controller_stat = controller.stat()
-    if (not stat.S_ISREG(controller_stat.st_mode) or
-            controller_stat.st_mode & 0o022):
-        deny("controller configuration is writable by untrusted users")
+    if (not stat.S_ISREG(controller_stat.st_mode)
+            or controller_stat.st_uid not in (0, project.stat().st_uid)
+            or controller_stat.st_mode & 0o022):
+        deny("controller configuration is not privately owned/protected")
     original_controller_bytes = bounded_bytes(controller)
     original_authority_bytes = bounded_bytes(authority)
     selected = bounded_json(controller)
-    if type(selected) is not dict or selected.get("project_root") != str(project):
-        deny("original controller configuration names a different Project")
-    # Do not call configured_runner(): its constructors are for executable jobs
-    # and must not be invoked during an historical read-only audit.
-    controller_fields = (
-        "project_root", "socket_path", "execution_user_id",
-        "execution_group_id", "startup_timeout_seconds",
-        "termination_grace_seconds", "resource_limits",
-    )
-    if any(field not in selected for field in controller_fields):
-        deny("original selected controller configuration incomplete")
-    measured_config = {field: selected[field] for field in controller_fields}
-    if "device_profile" in selected:
-        measured_config["device_profile"] = selected["device_profile"]
+    # Pure validation mirrors configured_runner() but does not construct a
+    # Project, BoxControl, transport or execution adapter (or write state).
+    measured_config = _selected_configuration(selected, project)
     reader = checked_reader()
     from zog.image_build.engine import read_selection
     from zog.image_build.provenance import Provenance
@@ -308,6 +364,12 @@ def native_trace(*, project, state, authority, controller):
     if binding.get("project_id") != provenance.project_id:
         deny("original signed Project scope differs from canonical Build Record")
     report = trace_records(state=state, manifest=selection.manifest, binding=binding)
+    if report["status"] == "ORIGINAL_OPERATION_STRUCTURE_LINKED_UNAUTHENTICATED":
+        # This is the ONLY path that may report an authenticated operation.
+        # It follows a protected Ed25519 receipt and verified Build Record.
+        report["operation_id"] = report.pop("candidate_operation_id")
+        report["status"] = "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
+        report["authenticated_operation"] = True
     if (bounded_bytes(controller) != original_controller_bytes or
             bounded_bytes(authority) != original_authority_bytes):
         deny("original controller/issuer changed during protected readback")

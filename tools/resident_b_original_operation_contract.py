@@ -87,6 +87,12 @@ def _original_package(state, pipeline, snapshot_id, source, read, directory):
     # inventory() is read-only. The frozen native entrypoint requires a protected
     # read-only mount, rejecting all symlinked ancestors and changing evidence.
     recorded = snapshot["inventory"]
+    # The original materializer copied source recipes with symlinks=False.
+    # A later symlink could redirect metadata imports outside this frozen
+    # repository while leaving a self-consistent but unsafe new inventory.
+    required(type(recorded) is list and not any(
+        type(item) is not dict or item.get("kind") == "symlink"
+        for item in recorded), "original frozen recipe inventory is unsafe")
     same(inventory(package), recorded, "snapshot package file bytes/modes")
     same(inventory(pipeline_pkg), recorded, "pipeline copied recipe bytes/modes")
     same(pipeline["recipes"], recorded, "original pipeline recipe copy inventory")

@@ -1,3 +1,9 @@
+## Authority separation after build-record re-review corrections
+
+`trace_records()` is an intentionally **unauthenticated structural inspector**. Even when all exact retained request, snapshot, role, pipeline and terminal fields agree, it returns `ORIGINAL_OPERATION_STRUCTURE_LINKED_UNAUTHENTICATED` with `operation_id=null`, `authenticated_operation=false` and only a `candidate_operation_id`. **Only** `native_trace()` can promote that candidate after verifying the original protected Ed25519 receipt, exact Host/installation/STATE/Project, controller configuration, and canonical Build Record closure. No synthetic test or caller-provided binding may authorize a remote operation.
+
+The old explicit UID/GID controller config is validated exactly, including timeout/resource-limit types, before constructing its read-only configuration hash projection. No controller, systemd transport or running environment is instantiated. The original STATE must be mounted read-only, the protected issuer file must be private/root-owned beneath protected root-owned ancestors, and descriptor reads reject linked parents/files and track complete original record hashes. A development fixture can mock these environmental authorities **only for CI**, not for Work evidence. If the installed original Project and protected issuer cannot satisfy those conditions, report a native admission blocker rather than weakening them. Complete installed wheel and interpreter attestations remain Work's independent responsibility.
+
 # Independent build-record review correction — 2026-11-28
 
 This is a **source-only correction** in response to [build-record's exact-head review](https://github.com/zog144/image-build/pull/34#pullrequestreview-6100275630). Historical operation provenance is **not known** and PR #24's original `project_id=null`, `authenticated=false` selection remains untouched. The three restored PR20 reader blobs stay byte-identical; no original protected record is rewritten.

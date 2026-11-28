@@ -204,12 +204,13 @@ def _trace(item):
 
 def test_real_contract_shape_links_only_original_successful_submit(sample):
     r = _trace(sample)
-    assert r["status"] == "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
-    assert r["operation_id"] == OID
+    assert r["status"] == "ORIGINAL_OPERATION_STRUCTURE_LINKED_UNAUTHENTICATED"
+    assert r["operation_id"] is None
+    assert r["candidate_operation_id"] == OID
     assert r["pipeline_id"] == PIPE
     assert r["source_revision"] == SOURCE["revision"]
     assert r["recipe_snapshot"] == sample.snapshot_id
-    assert r["authenticated_operation"] is True
+    assert r["authenticated_operation"] is False
     assert r["native_build_permitted"] is False
     assert r["read_only_record_sha256"]
     assert all(str(name).startswith("image-build/")
@@ -404,6 +405,9 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
         "project_root": str(sample.project), "socket_path": "/run/fake.sock",
         "execution_user_id": 2001, "execution_group_id": 2001,
         "startup_timeout_seconds": 2.0, "termination_grace_seconds": 2.0,
+        "execution_timeout_seconds": 50.0,
+        "transport_timeout_seconds": 3.0,
+        "wait_timeout_seconds": 1.0,
         "resource_limits": {"thread-count-maximum": 32, "memory-maximum-bytes": 1024},
     }
     controller.write_text(json.dumps(config))
@@ -438,6 +442,10 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
             called.append(("resolve", builder.runner.execute.configuration(),
                            receipt)) or sample.binding))
     monkeypatch.setattr(trace, "checked_reader", lambda: fake_reader)
+    # A real policy lives below protected root-owned ancestors, unlike a
+    # pytest fixture under /tmp. The native path guard has its own negative
+    # check below; only this synthetic execution tests the trace projection.
+    monkeypatch.setattr(trace, "_protected_policy_directory", lambda path: None)
     report = trace.native_trace(project=sample.project, state=sample.state,
                                 authority=policy, controller=controller)
     assert report["status"] == "ORIGINAL_PROJECT_AND_OPERATION_LINKED"
@@ -445,7 +453,43 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
     assert report["original_signed_receipt_authenticated"]
     assert report["native_build_permitted"] is False
     assert len(called) == 1
-    assert called[0][1] == config
+    assert called[0][1] == {
+        key: value for key, value in config.items()
+        if key not in ("execution_timeout_seconds", "transport_timeout_seconds",
+                       "wait_timeout_seconds")
+    }
     assert called[0][2] == trace.RECEIPT
     assert not (sample.state / "image-build" / "new-operation").exists()
     monkeypatch.setattr(trace.os, "statvfs", original_statvfs)
+
+
+def test_policy_directory_protection_rejects_user_writable_parent(tmp_path):
+    policy = tmp_path / "issuer.json"
+    policy.write_text("{}")
+    with pytest.raises(trace.ProvenanceHold, match="issuer parent directory"):
+        trace._protected_policy_directory(policy)
+
+
+def test_malformed_old_controller_config_does_not_construct_runtime():
+    config = {
+        "project_root": "/original/project",
+        "socket_path": "/run/original.sock",
+        "execution_user_id": 2001, "execution_group_id": 2001,
+        "startup_timeout_seconds": 2.0, "termination_grace_seconds": 1.0,
+        "execution_timeout_seconds": 10.0, "wait_timeout_seconds": 1.0,
+        "transport_timeout_seconds": 2.0,
+        "resource_limits": {"thread-count-maximum": 32,
+                            "memory-maximum-bytes": 1048576},
+    }
+    assert trace._selected_configuration(config, Path("/original/project")) == {
+        k: v for k, v in config.items()
+        if k not in ("execution_timeout_seconds", "wait_timeout_seconds",
+                     "transport_timeout_seconds")
+    }
+    for changes in ({"execution_user_id": 0},
+                    {"unexpected": "unreviewed"},
+                    {"socket_path": "not-absolute"},
+                    {"resource_limits": {"memory-maximum-bytes": 1048576}}):
+        candidate = dict(config, **changes)
+        with pytest.raises(trace.ProvenanceHold):
+            trace._selected_configuration(candidate, Path("/original/project"))
