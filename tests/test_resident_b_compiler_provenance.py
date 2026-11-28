@@ -101,6 +101,10 @@ def sample(tmp_path):
     (preparation / "commit-pin.py").write_text(
         "# Frozen test pin\n" + pprint.pformat(pin) + "\n")
     packages = load_packages(preparation)
+    manifest["inputs"].update(
+        kind="image", toolchain=PARENT, targets=["unit"],
+        recipes={"unit": packages["unit"].fingerprint},
+    )
     manifest_snap = {
         "schema": 1, "contract": "image-build-recipe-snapshot-v1",
         "snapshot": "",
@@ -410,7 +414,7 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
     real_stat = Path.stat
     def fake_stat(path, *args, **kwargs):
         info = real_stat(path, *args, **kwargs)
-        if Path(path) == policy:
+        if Path(path) == policy and kwargs.get("follow_symlinks", True) is not False:
             simulated = list(info)
             simulated[4] = 0  # synthetic root-owned protected issuer policy
             return os.stat_result(simulated)

@@ -192,8 +192,20 @@ def _request_and_pipeline(state, rec, manifest, binding, request, frozen, result
     same(rec.get("attempts"), {"image": manifest["build_record"]["build_id"][8:]},
          "image-producing assembly attempt role")
     packages = snapshot_packages(snapshot_id, source)
-    required(set(targets) <= set(packages) and
-             bool(order(packages, targets)), "selected targets outside frozen package graph")
+    available(type(manifest.get("inputs")) is dict and
+              all(key in manifest["inputs"] for key in
+                  ("kind", "toolchain", "targets", "recipes")),
+              "original generation does not retain the selected producer inputs")
+    same(manifest["inputs"]["kind"], "image", "original generation kind")
+    same(manifest["inputs"]["toolchain"], selection, "original image toolchain")
+    same(manifest["inputs"]["targets"], targets, "original image target selection")
+    ordered = order(packages, targets)
+    required(bool(ordered), "no original selected package order")
+    same(manifest["inputs"]["recipes"],
+         {name: packages[name].fingerprint for name in ordered},
+         "original generation frozen recipe graph")
+    required(set(targets) <= set(packages),
+             "selected targets outside frozen package graph")
     # Matching a published generation is not enough: a later independent
     # request can return the *already present* image. The selected image
     # assembly attempt must be a role-bound attempt in the original pipeline.
