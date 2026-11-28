@@ -150,7 +150,7 @@ jobs:
         run: |
           python -m pip install 'dbus-next==0.2.3'
           cd companions/resident-b-selected-root
-          PYTHONPATH=src:../resident-b-selected-box/box-control/src python -m pytest -q -rs \
+          PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/resident-b-selected-box/box-control/src:$PWD/src" python -m pytest -q -rs \
             tests/test_build_forget_recovery.py
       - name: Source-only acceptance boundary
         if: always()
