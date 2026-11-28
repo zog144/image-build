@@ -411,7 +411,9 @@ def test_native_entry_synthetic_read_only_projection_no_job_execution(
     def fake_stat(path, *args, **kwargs):
         info = real_stat(path, *args, **kwargs)
         if Path(path) == policy:
-            return SimpleNamespace(st_mode=info.st_mode, st_uid=0)
+            simulated = list(info)
+            simulated[4] = 0  # synthetic root-owned protected issuer policy
+            return os.stat_result(simulated)
         return info
     monkeypatch.setattr(Path, "stat", fake_stat)
     selected = SimpleNamespace(manifest=sample.manifest, generation=GEN)
