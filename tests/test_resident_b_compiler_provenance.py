@@ -72,6 +72,8 @@ def sample(tmp_path):
         "generation_id": GEN, "acceptance_receipt_sha256": trace.RECEIPT,
         "generation_record_sha256": pointer["record"],
         "project_id": pointer["project_id"], "host_id": pointer["host_id"],
+        "installation_id": "fixture-installation",
+        "state_volume_id": "fixture-state-volume",
     }
     manifest = {
         "kind": "image", "build_record": pointer,
