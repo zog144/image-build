@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ast
 from pathlib import Path
 import re
 
@@ -59,11 +60,53 @@ def digest(value):
     return "sha256:" + identity(value)
 
 
-def _original_package(state, pipeline, snapshot_id, source, read, directory):
+def _original_package(state, pipeline, manifest, snapshot_id, source, read, read_bytes, directory):
     from zog.image_build.filesystem import inventory
     from zog.image_build.metadata import load_packages, identity
     from zog.image_build.pins import validate as validate_pin
     from zog.image_build.recipe_snapshots import _manifest_identity, CONTRACT
+
+    # These are the original BUILD RECORD owner inputs. A pipeline can be
+    # perfectly self-consistent but belong to a foreign Host/Project or pin.
+    provenance = manifest.get("inputs", {}).get("provenance")
+    available(type(provenance) is dict, "canonical provenance configuration is absent")
+    required(set(provenance) == {
+        "schema", "host_id", "project_id", "pin", "retry_of",
+        "generation_contract",
+    } and provenance["schema"] == 2 and
+        provenance["generation_contract"] == "rootfs-v1",
+        "canonical rootfs provenance policy differs")
+    policy = pipeline.get("policy")
+    available(type(policy) is dict and "provenance" in policy,
+              "historical pipeline provenance policy unavailable")
+    same(policy["provenance"], provenance, "original pipeline provenance policy")
+    same(provenance["host_id"], manifest["build_record"]["host_id"],
+         "canonical pipeline Host")
+    same(provenance["project_id"], manifest["build_record"]["project_id"],
+         "canonical pipeline Project")
+    pinref = provenance["pin"]
+    available(type(pinref) is dict and set(pinref) == {
+        "month", "repository", "revision", "path", "digest"
+    }, "original source provenance pin reference unavailable")
+    required(type(pinref["digest"]) is str and SHA.fullmatch(pinref["digest"]) and
+             type(pinref["path"]) is str and bool(pinref["path"]),
+             "canonical original monthly pin digest/path invalid")
+    same(pinref["repository"], source["repository"], "pin capture repository")
+    same(pinref["revision"], source["revision"], "pin capture deployed source revision")
+    original_bytes = read_bytes(
+        state, "image-build/build-record/artifacts/" + pinref["digest"][7:],
+        limit=1024 * 1024)
+    available(original_bytes is not None, "original monthly pin bytes absent")
+    required("sha256:" + hashlib.sha256(original_bytes).hexdigest() ==
+             pinref["digest"], "canonical original pin content digest mismatch")
+    try:
+        original = ast.literal_eval(original_bytes.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError, TypeError, ValueError) as exc:
+        raise Contradiction("retained canonical monthly pin is invalid") from exc
+    required(type(original) is dict and original.get("schema") == 1 and
+             type(original.get("packages")) is dict,
+             "retained monthly pin schema invalid")
+    same(original.get("date"), pinref["month"], "canonical monthly pin date")
 
     available(type(snapshot_id) is str and SHA.fullmatch(snapshot_id),
               "original recipe_snapshot identity is absent")
@@ -106,6 +149,32 @@ def _original_package(state, pipeline, snapshot_id, source, read, directory):
     same("sha256:" + pin["monthly_identity"], snapshot["monthly_identity"],
          "recipe snapshot original monthly pin")
     same(pin["date"], snapshot["pin_date"], "recipe snapshot monthly date")
+    same(pin["date"], original["date"], "retained original pin date")
+    same(pin["monthly_identity"], identity(original), "original monthly pin bytes identity")
+    # Compare per-recipe upstream pin declarations to the bytes captured
+    # by Provenance.capture_pin(), not only candidate snapshot metadata.
+    for package_name, entry in pin["packages"].items():
+        available(type(entry) is dict and
+                  all(key in entry for key in ("project", "recipe", "sources")),
+                  "selected source pin entry incomplete")
+        project = original["packages"].get(entry["project"])
+        available(type(project) is dict, "upstream project absent from original pin")
+        policy = entry.get("pin_policy", "monthly-recipe")
+        if policy == "monthly-recipe":
+            available(type(project.get("recipes")) is dict and
+                      entry["recipe"] in project["recipes"],
+                      "original monthly recipe pin unavailable")
+            same(entry["sources"], project["recipes"][entry["recipe"]],
+                 "original monthly per-recipe source selection")
+        elif policy == "catalogue-source":
+            available(type(project.get("source")) is dict and
+                      type(entry["sources"]) is list and len(entry["sources"]) == 1,
+                      "original catalogue source pin unavailable")
+            same({key: entry["sources"][0].get(key) for key in ("url", "sha256")},
+                 project["source"], "original monthly catalogue source")
+        else:
+            raise Incomplete(
+                "supplemental or unsupported original pin requires separate immutable proof")
     return packages
 
 
@@ -284,8 +353,16 @@ def _request_and_pipeline(state, rec, manifest, binding, request, frozen, result
               type(execution.get("controller_jobs")) is list,
               "original controller job evidence missing")
     original_jobs = result["controller_jobs"]
-    projection = ("job_id", "attempt_id", "package", "stage", "phase",
-                  "command_index", "state", "outcome", "exit_code",
+    available(len(original_jobs) <= 24 and
+              len(execution["controller_jobs"]) <= 24,
+              "original producer controller job summary over original limit")
+    required(all(type(job) is dict and
+                 type(job.get("job_id")) is str and job["job_id"]
+                 and "request_id" in job
+                 for job in original_jobs),
+             "original producer job identifiers incomplete")
+    projection = ("job_id", "request_id", "attempt_id", "package", "stage",
+                  "phase", "command_index", "state", "outcome", "exit_code",
                   "signal", "journal_reference", "process_cleanup_complete")
     compact = [{key: job[key] for key in projection if key in job}
                for job in original_jobs]
@@ -295,7 +372,7 @@ def _request_and_pipeline(state, rec, manifest, binding, request, frozen, result
     return oid
 
 
-def evaluate(state, manifest, binding, read, directory):
+def evaluate(state, manifest, binding, read, read_bytes, directory):
     """Return conservative decision and candidate hashes; no writes, no jobs."""
     pointer = manifest["build_record"]
     attempt = pointer["build_id"][8:]
@@ -383,7 +460,8 @@ def evaluate(state, manifest, binding, read, directory):
               "original submitted request/binding/terminal result incomplete")
 
     def snapshot_verifier(snapshot_id, source):
-        return _original_package(state, rec, snapshot_id, source, read, directory)
+        return _original_package(state, rec, manifest, snapshot_id,
+                                 source, read, read_bytes, directory)
 
     op = _request_and_pipeline(state, rec, manifest, binding, request, frozen,
                                result, snapshot_verifier, read)
