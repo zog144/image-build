@@ -1,0 +1,132 @@
+name: Receiver Python 3.12 native inventory (diagnostic NO-GO)
+on:
+  push:
+    branches: [regular/receiver-python312-native-closure-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-contract:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Pin selected CPython and independently identified source predecessors
+        run: |
+          python tools/verify_python312_resident_candidate.py
+          python tools/verify_resident_b_runtime_split.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tools.inspect_receiver_python312_native import stage_inputs
+          selected = json.loads(Path("project/host/receiver-python312-runtime-source-selection-v1.json").read_text())
+          assert selected["status"] == "SOURCE_SELECTED_NATIVE_COMPILER_HOLD"
+          assert selected["interpreter"]["source_sha256"] == stage_inputs()["python-resident312"]["sources"][0]["sha256"]
+          assert selected["accepted_canonical_generation"] is None
+          assert selected["host_install_activation_authorized"] is False
+          assert selected["receiver_source"]["root-control"] == "7cea07336aacee09449597ac208ba5207ed2e51f"
+          PY
+      - name: Test static native inventory and negative cases without candidate execution
+        run: |
+          python -m pip install 'pytest==8.4.2'
+          python -m pytest -q -rs \
+            tests/test_receiver_python312_native_inventory.py \
+            tests/test_python312_resident_candidate.py \
+            tests/test_resident_b_runtime_split.py
+  disposable-runner-compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Record Ubuntu runner packages and compiler identity, not trusted as Zog inputs
+        run: |
+          mkdir -p "$RUNNER_TEMP/receiver-evidence"
+          uname -a > "$RUNNER_TEMP/receiver-evidence/runner-kernel.txt"
+          dpkg-query -W > "$RUNNER_TEMP/receiver-evidence/runner-packages.tsv"
+          gcc -v 2> "$RUNNER_TEMP/receiver-evidence/runner-gcc.txt"
+          sha256sum /usr/bin/x86_64-linux-gnu-readelf > "$RUNNER_TEMP/receiver-evidence/readelf.sha256"
+      - name: Download and authenticate selected PSF source archive checksum
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/receiver-build"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz \
+            --output "$RUNNER_TEMP/receiver-build/Python-3.12.16.tar.xz"
+          printf '%s  %s\n' \
+            'b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c' \
+            "$RUNNER_TEMP/receiver-build/Python-3.12.16.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/receiver-build/Python-3.12.16.tar.xz" \
+            -C "$RUNNER_TEMP/receiver-build"
+          cp project/package/python-resident312/stages/final/sources.py \
+            "$RUNNER_TEMP/receiver-evidence/source-selection.py"
+      - name: Build actual CPython source with runner libraries (untrusted diagnostic)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/receiver-build/Python-3.12.16"
+          ./configure --prefix=/usr --libdir=/usr/lib --with-platlibdir=lib \
+            --enable-shared --without-ensurepip --with-openssl=/usr \
+            --with-openssl-rpath=no --with-system-expat \
+            --enable-loadable-sqlite-extensions \
+            > "$RUNNER_TEMP/receiver-evidence/configure.log" 2>&1
+          make -j4 > "$RUNNER_TEMP/receiver-evidence/build.log" 2>&1
+          make DESTDIR="$RUNNER_TEMP/staged-runtime" altinstall \
+            > "$RUNNER_TEMP/receiver-evidence/install.log" 2>&1
+          test -x "$RUNNER_TEMP/staged-runtime/usr/bin/python3.12"
+          test -f "$RUNNER_TEMP/staged-runtime/usr/lib/libpython3.12.so.1.0"
+          test -f "$RUNNER_TEMP/staged-runtime/usr/lib/python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-gnu.so"
+          test -f "$RUNNER_TEMP/staged-runtime/usr/lib/python3.12/lib-dynload/_sqlite3.cpython-312-x86_64-linux-gnu.so"
+          test -f "$RUNNER_TEMP/staged-runtime/usr/lib/python3.12/lib-dynload/_hashlib.cpython-312-x86_64-linux-gnu.so"
+      - name: Measure complete staged filesystem and native loader references
+        run: |
+          set -euo pipefail
+          python tools/inspect_receiver_python312_native.py \
+            --rootfs "$RUNNER_TEMP/staged-runtime" \
+            --readelf /usr/bin/x86_64-linux-gnu-readelf \
+            --out "$RUNNER_TEMP/receiver-evidence/native-inventory.json"
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os
+          p = Path(os.environ["RUNNER_TEMP"]) / "receiver-evidence/native-inventory.json"
+          result = json.loads(p.read_text())
+          assert result["installation_authorized"] is False
+          assert result["accepted_compiler_generation"] is None
+          assert result["status"] == "MEASURED_UNAUTHENTICATED_NATIVE_HOLD"
+          assert len(result["elf"]) > 3
+          print("ZOG_RECEIVER_RUNNER_CANDIDATE", json.dumps({
+              "inventory_sha256": result["inventory_sha256"],
+              "file_count": sum(x["kind"] == "file" for x in result["filesystem"].values()),
+              "elf_count": len(result["elf"]),
+              "symlink_count": len(result["symlinks_observed"]),
+              "missing_required": len(result["missing_required"]),
+              "unresolved_elf": len(result["unresolved_elf"]),
+              "unreviewed_runtime": len(result["unreviewed_runtime"]),
+              "native_authorized": False,
+          }, sort_keys=True))
+          print("RECEIVER_CANDIDATE_REPORT_SHA256", hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
+      - name: Preserve diagnostic evidence, never release as an approved capsule
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: receiver-python312-ubuntu-runner-diagnostic
+          path: ${{ runner.temp }}/receiver-evidence/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Native prohibition
+        if: always()
+        run: |
+          echo 'UNTRUSTED UBUNTU RUNNER DIAGNOSTIC ONLY. Not selected Zog glibc/OpenSSL/SQLite, no immutable original compiler receipts or release-build wheel closure.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No production capsule, native install, runtime activation, source promotion or original operation replay authorized.' >> "$GITHUB_STEP_SUMMARY"
