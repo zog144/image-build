@@ -45,6 +45,12 @@ class RecordingController:
             "resource_id": arguments["resource_id"], "state": "ready",
         }
 
+    def inspect_prejob_registration(self, resource_id, *, registration):
+        # Existing #51 fixtures model a retained local resource. The new
+        # two-layer absence path is covered by a real Unix-socket test.
+        self.calls.append(("inspect-local-registration", {"resource_id": resource_id}))
+        return {"resource_id": resource_id, "state": "present"}
+
     def issue_build_request_id(self):
         self.calls.append(("issue", {}))
         return self.request_id
@@ -455,17 +461,17 @@ def test_failed_registration_before_first_job_cancels_only_with_controller_proof
         assert resource_path.read_bytes() == old_resource  # retained evidence
         assert not list(package.glob("*.controller.json"))
         assert [label for label, _ in control.calls] == [
-            "register", "inspect-registration", "release-registration",
+            "register", "inspect-local-registration", "inspect-registration", "release-registration",
         ]
         adapter.release_resources(package)  # idempotent, no second release
-        assert len(control.calls) == 3
+        assert len(control.calls) == 4
     else:
         with pytest.raises((ImageBuildError, RuntimeOperationError)):
             adapter.release_resources(package)
         assert not (package / "controller-released.json").exists()
         assert control.local_record is not None
         assert resource_path.read_bytes() == old_resource
-        expected = ["register", "inspect-registration"]
+        expected = ["register", "inspect-local-registration", "inspect-registration"]
         if inspection in ("incomplete-release", "wrong-release-resource"):
             expected.append("release-registration")
         assert [label for label, _ in control.calls] == expected
