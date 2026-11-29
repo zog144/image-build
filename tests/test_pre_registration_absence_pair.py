@@ -1,5 +1,6 @@
 """Task #53: real producer/client/daemon, no actual build or PID1 call."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import json
 import os
 import socket
@@ -153,3 +154,132 @@ def test_unproven_absence_holds_without_cleanup(pair, evidence):
         assert remote.is_dir()
     if evidence == "local-marker":
         assert store.marker.is_file()
+
+
+
+def test_marker_rename_then_parent_fsync_failure_requires_retry_barrier(
+    pair, monkeypatch,
+):
+    """#53: visible never-registered marker is NOT itself durable release.
+
+    Actual BoxControl absence and root-control SO_PEERCRED RPC are exercised
+    once. Simulate a crash at exactly the window after os.replace() and
+    before the parent-directory fsync, including one failed retry barrier.
+    """
+    from zog.box_control import durability
+    from zog.box_control.errors import PersistenceError
+
+    package, request, adapter, rid, original_resource = before_registration(pair)
+    marker = package / "controller-released.json"
+    sync = durability.synchronize_directory
+    failures = [2]
+    barriers = []
+
+    def fail_after_rename(path):
+        path = Path(path)
+        if path == package and marker.is_file():
+            barriers.append(path)
+            if failures[0]:
+                failures[0] -= 1
+                raise PersistenceError("injected after-rename directory fsync failure")
+        return sync(path)
+
+    monkeypatch.setattr(durability, "synchronize_directory", fail_after_rename)
+
+    with pytest.raises(PersistenceError, match="after-rename"):
+        adapter.release_resources(package)
+    assert json.loads(marker.read_text()) == {
+        "resource_id": rid,
+        "execution_contract": "zog-build-inherited-peer-v2",
+        "disposition": "never-registered",
+    }
+    assert package.joinpath("controller-resources.json").read_bytes() == original_resource
+    assert pair.calls == ["build_registration_absence"]
+    assert failures == [1]
+
+    # The matching marker is present but its directory barrier can STILL fail.
+    # There is no second RPC, registration, job, privileged release or cleanup.
+    with pytest.raises(PersistenceError, match="after-rename"):
+        adapter.release_resources(package)
+    assert pair.calls == ["build_registration_absence"]
+    assert failures == [0]
+
+    # Revisit the same exact marker and finally make the parent durable.
+    adapter.release_resources(package)
+    assert len(barriers) == 3
+    assert pair.calls == ["build_registration_absence"]
+    assert not list(package.glob("*.controller.json"))
+    assert not BuildJobs(pair.control).path("resource:" + rid).exists()
+    assert not pair.backend.resource_path(pair.control.project.path, rid).exists()
+    assert package.joinpath("controller-resources.json").read_bytes() == original_resource
+    with pytest.raises(ImageBuildError, match="refusing execution replay"):
+        adapter.execute_for_attempt(request, package / "compile.controller.json")
+
+
+def test_pipeline_retry_after_renamed_marker_waits_for_fsync_before_completion(
+    pair, monkeypatch,
+):
+    """Real pipeline traversal cannot finish while the marker barrier fails."""
+    from contextlib import nullcontext
+    from zog.box_control import durability
+    from zog.box_control.errors import PersistenceError
+    from zog.image_build.filesystem import write_json
+    from zog.image_build.pipeline import PipelineMixin
+
+    package, request, adapter, rid, original_resource = before_registration(pair)
+    state = pair.control.project.state_dir
+    pipeline_id = "d" * 32
+    pipeline_record = state / "image-build/pipelines" / pipeline_id / "pipeline.json"
+
+    class OriginalPipeline(PipelineMixin):
+        def __init__(self, state, adapter):
+            self.state = state
+            self.runner = SimpleNamespace(execute=adapter)
+
+        def locked(self):
+            return nullcontext()
+
+        def _policy(self):
+            return {"source-only": "real-socket-prejob-registration"}
+
+    pipeline = OriginalPipeline(state, adapter)
+    write_json(pipeline_record, {
+        "schema": 1, "pipeline_id": pipeline_id,
+        "policy": pipeline._policy(), "status": "pending",
+        "attempts": {"image": "fresh"},
+    })
+    marker = package / "controller-released.json"
+    sync = durability.synchronize_directory
+    failures = [1]
+    barriers = []
+
+    def post_rename_barrier(path):
+        path = Path(path)
+        if path == package and marker.is_file():
+            barriers.append(path)
+            if failures[0]:
+                failures[0] -= 1
+                raise PersistenceError("simulated post-rename directory barrier")
+        return sync(path)
+
+    monkeypatch.setattr(durability, "synchronize_directory", post_rename_barrier)
+    with pytest.raises(PersistenceError, match="post-rename"):
+        pipeline.release_pipeline(pipeline_id)
+    assert json.loads(pipeline_record.read_text())["status"] == "pending"
+    assert marker.is_file()  # visible but fsync unproved
+    assert not (state / "image-build/attempts/fresh/status.json").exists()
+    assert pair.calls == ["build_registration_absence"]
+    assert package.joinpath("controller-resources.json").read_bytes() == original_resource
+
+    result = pipeline.release_pipeline(pipeline_id)
+    assert result["status"] == "released"
+    assert result["released"] is True
+    assert len(barriers) == 2
+    assert json.loads(pipeline_record.read_text())["status"] == "released"
+    assert json.loads((state / "image-build/attempts/fresh/status.json").read_text())[
+        "status"] == "released"
+    assert (package / "retained-output.json").is_file()
+    assert package.joinpath("controller-resources.json").read_bytes() == original_resource
+    assert pair.calls == ["build_registration_absence"]
+    assert pipeline.release_pipeline(pipeline_id)["status"] == "released"
+    assert pair.calls == ["build_registration_absence"]

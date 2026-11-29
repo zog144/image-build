@@ -105,7 +105,7 @@ class BoxControlExecutionAdapter:
 
     def _release_resources_locked(self, directory, resource_path):
         from zog.box_control.build_jobs import BuildJobs
-        from zog.box_control.durability import replace_json
+        from zog.box_control.durability import replace_json, synchronize_directory
         _require_inherited_peer()
         resource = _require_inherited_record(json.loads(resource_path.read_text()),
             {'resource_id', 'registration'}, 'build resource')
@@ -116,6 +116,13 @@ class BoxControlExecutionAdapter:
             existing = json.loads(released.read_text())
             if existing not in (receipt, dict(receipt, disposition='never-registered')):
                 raise ImageBuildError('release marker differs from original resource')
+            # A previous replace_json() may have renamed this exact marker
+            # successfully and then failed its parent fsync. Visibility is
+            # not proof that the directory entry is durable. The same
+            # resource lock remains held across this retry barrier; if it
+            # fails again, cancellation must remain unresolved rather than
+            # issuing another registration/absence RPC or claiming release.
+            synchronize_directory(released.parent)
             return
         checkpoints = sorted(directory.glob('*.controller.json'))
         if not checkpoints:
