@@ -69,8 +69,44 @@ jobs:
       - name: Install both real wheels to disposable receiver prefix and audit installed ownership
         run: |
           mkdir -p "$RUNNER_TEMP/installed-controller-root"
-          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr --interpreter=/usr/bin/python3.12 "$RUNNER_TEMP"/box-wheels/*.whl
-          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr --interpreter=/usr/bin/python3.12 "$RUNNER_TEMP"/root-wheels/*.whl
+          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/box-wheels/*.whl
+          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/root-wheels/*.whl
+          # This genuine runner install has a runner-specific shebang. Verify
+          # that it is refused. A distinct, explicitly simulated source fixture
+          # normalizes only the script/RECORD to test native intended identity.
+          python - <<'PY'
+          import csv,io,hashlib,base64,os,pathlib
+          from tools import verify_resident_b_two_component_wheels as verify
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"installed-controller-root"
+          for name in ("box-control","root-control"):
+              script=root/"usr/bin"/name
+              print("ACTUAL_RUNNER_SCRIPT",name,script.read_bytes()[:500])
+          try:
+              verify.inspect_installed(root)
+          except verify.ContractHeld as exc:
+              print("EXPECTED_RUNNER_NATIVE_HOLD",str(exc))
+          else:
+              raise AssertionError("runner-specific wheel installation unexpectedly accepted")
+          for name,definition in verify.COMPONENTS.items():
+              script=root/"usr/bin"/name
+              payload=verify._launcher(definition["entrypoint"])
+              script.write_bytes(payload)
+              script.chmod(0o755)
+              record=root/verify.PREFIX/definition["dist_info"]/"RECORD"
+              rows=list(csv.reader(io.StringIO(record.read_text())))
+              digest="sha256="+base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).decode().rstrip("=")
+              target="../../../bin/"+name
+              for row in rows:
+                  if row[0]==target:
+                      row[1:]=[digest,str(len(payload))]
+                      break
+              else:
+                  raise AssertionError("genuine installer missing script RECORD row")
+              stream=io.StringIO()
+              csv.writer(stream,lineterminator="\\n").writerows(rows)
+              record.write_text(stream.getvalue().replace("\\n", "\n"))
+          print("CI_WRAPPER_NORMALIZATION_ONLY_NOT_NATIVE")
+          PY
           python tools/verify_resident_b_two_component_wheels.py \
             --box-source companions/resident-b-selected-box --root-source companions/resident-b-selected-root \
             --rootfs "$RUNNER_TEMP/installed-controller-root" > "$RUNNER_TEMP/observed.json"
