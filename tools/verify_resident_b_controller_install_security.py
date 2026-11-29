@@ -169,7 +169,7 @@ def verify(*, overrides=None, root_daemon=None, box_cli=None,
         if manifest["required"].count(path) != 1 or ctrl["executable"] != path:
             deny("controller executable path/manifest/installation binding differs: " + name)
         command = build["install"][0][-1]
-        for item in ("python3.12 -I -m installer --destdir=\"$DESTDIR\" dist/*.whl",
+        for item in ("python3.12 -I -m installer --no-compile-bytecode --destdir=\"$DESTDIR\" dist/*.whl",
                      'test -x "$DESTDIR/'+path+'"',
                      'test -s "$DESTDIR/usr/lib/python3.12/site-packages/zog/'+name.replace("-","_")+'/__init__.py"'):
             if item not in command:
