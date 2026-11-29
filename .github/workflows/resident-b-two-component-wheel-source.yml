@@ -1,0 +1,87 @@
+name: Resident B selected separate wheel contract (source-only)
+on:
+  push:
+    branches: [regular/resident-b-root-4d1e-controller-successor-20261128]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {repository: zog144/box-control, ref: b5903779e72ea852a125a268dcd35189339dc4ae, path: companions/resident-b-selected-box, persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {repository: zog144/root-control, ref: 4d1e3c0e18f9474f328d13fadb0688d8a63898a4, path: companions/resident-b-selected-root, persist-credentials: false}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with: {python-version: ${{ matrix.python }}}
+      - name: Exact source and negative ownership/dependency/RECORD fixtures
+        env: {REQUIRE_RESIDENT_AGGREGATE_SOURCES: "1"}
+        run: |
+          python -m pip install 'pytest==8.4.2' 'packaging==26.3'
+          python -m pytest -q -rs tests/test_resident_b_two_component_wheels.py tests/test_resident_b_controller_wheel_outputs.py tests/test_resident_b_runtime_split.py
+  actual-wheels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {repository: zog144/box-control, ref: b5903779e72ea852a125a268dcd35189339dc4ae, path: companions/resident-b-selected-box, persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {repository: zog144/root-control, ref: 4d1e3c0e18f9474f328d13fadb0688d8a63898a4, path: companions/resident-b-selected-root, persist-credentials: false}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with: {python-version: "3.12"}
+      - name: Pin build tools to selected recipe versions
+        run: |
+          python -m pip install 'setuptools==82.0.1' 'packaging==26.3' 'installer==1.0.1' 'wheel==0.48.0' 'build==1.4.0'
+      - name: Execute original configure cwd checks in extracted source custody with only runner interpreter substituted
+        run: |
+          python - <<'PY'
+          import ast,os,pathlib,shutil,subprocess,sys,sysconfig
+          source=pathlib.Path.cwd()
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"real-configure-original-cwd"
+          for name,src,prefix in (
+              ("box-control","companions/resident-b-selected-box","upstream/zog144-box-control-b590377"),
+              ("root-control","companions/resident-b-selected-root","upstream/zog144-root-control-4d1e3c0")):
+              destination=root/prefix
+              destination.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copytree(source/src,destination,ignore=shutil.ignore_patterns(".git","__pycache__"))
+              command=ast.literal_eval((source/"project/package"/name/"stages/final/build.py").read_text())["configure"][0]
+              adapted=command[-1].replace("/usr/bin/python3.12",sys.executable)
+              adapted=adapted.replace("/usr/lib/python3.12/site-packages/",sysconfig.get_path("purelib")+"/")
+              assert "p=pathlib.Path.cwd().resolve(strict=True)" in adapted
+              check=subprocess.run([*command[:-1],adapted],cwd=root,text=True,capture_output=True)
+              print(name,check.returncode,check.stdout,check.stderr[-1600:])
+              assert check.returncode==0
+          PY
+      - name: Build genuine original separate component wheels
+        run: |
+          python -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/box-wheels" companions/resident-b-selected-box/box-control
+          python -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/root-wheels" companions/resident-b-selected-root
+      - name: Install both real wheels to disposable receiver prefix and audit installed ownership
+        run: |
+          mkdir -p "$RUNNER_TEMP/installed-controller-root"
+          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr --interpreter=/usr/bin/python3.12 "$RUNNER_TEMP"/box-wheels/*.whl
+          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr --interpreter=/usr/bin/python3.12 "$RUNNER_TEMP"/root-wheels/*.whl
+          python tools/verify_resident_b_two_component_wheels.py \
+            --box-source companions/resident-b-selected-box --root-source companions/resident-b-selected-root \
+            --rootfs "$RUNNER_TEMP/installed-controller-root" > "$RUNNER_TEMP/observed.json"
+          python - <<'PY'
+          import json,os,pathlib
+          result=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"observed.json").read_text())
+          assert result["status"]=="SEPARATE_COMPONENT_BYTES_COHERENT_UNAUTHENTICATED"
+          assert not result["installation_accepted"]
+          print("REAL_WHEEL_RECEIPT_NATIVE_HOLD",
+                {k:v["RECORD_members"] for k,v in result["wheel_components"].items()})
+          PY
+          sha256sum "$RUNNER_TEMP"/box-wheels/*.whl "$RUNNER_TEMP"/root-wheels/*.whl
+      - name: Never promote disposable output to signed installed generation
+        if: always()
+        run: echo 'No compiler/installer authorization, historical receipt promotion, native effective imports, signed Host/STATE/APPLICATIONS, or service activation.' >> "$GITHUB_STEP_SUMMARY"
