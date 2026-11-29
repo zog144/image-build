@@ -20,7 +20,12 @@ from pathlib import Path
 import re
 import stat
 
-from tools import verify_resident_b_aggregate_installed as historical
+try:
+    from tools import verify_resident_b_aggregate_installed as historical
+except ModuleNotFoundError as exc:
+    if exc.name != "tools":
+        raise
+    import verify_resident_b_aggregate_installed as historical
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "project/host/resident-b-two-component-wheel-selection-v1.json"
@@ -129,8 +134,8 @@ def _launcher(entrypoint):
         "import re\n"
         "import sys\n"
         "from " + package + " import main\n"
-        "if __name__ == '__main__':\n"
-        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+        'if __name__ == "__main__":\n'
+        '    sys.argv[0] = re.sub(r"(-script\\.pyw|\\.exe)?$", "", sys.argv[0])\n'
         "    sys.exit(main())\n"
     ).encode("utf-8")
 
