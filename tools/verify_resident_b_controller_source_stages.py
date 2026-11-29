@@ -114,6 +114,7 @@ def verify(*, records=None, overrides=None):
         for required in (expected["project"],expected["pyproject_sha256"],expected["license"],
                          expected["notice"],"python3.12 -I","python3.12 -I -m installer",
                          "ZOG_CONTROLLER_WHEEL_SOURCE_TEST_PASS", "Requires-Dist", "METADATA",
+                         "pathlib.Path.cwd().resolve(strict=True)", "--no-compile-bytecode",
                          "entry_points.txt", "unreviewed build backend"):
             if required not in combined:
                 deny("original/pinned build or wheel contract missing: "+name)

@@ -24,6 +24,8 @@ def test_wheel_entrypoint_and_requires_dist_exact(name,expected):
  assert "dict(parser[\"console_scripts\"])" in wheel
  assert all(x in conf and x in wheel for x in expected)
  assert f'assert meta["Name"].replace("_","-").lower()=="{name}"' in wheel
+ assert "pathlib.Path.cwd().resolve(strict=True)" in conf
+ assert "--no-compile-bytecode" in build["install"][0][-1]
  manifest=stage(name,"produce-manifest.py")
  module=name.replace("-","_")
  for leaf in ("METADATA","RECORD"):

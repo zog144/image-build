@@ -196,16 +196,24 @@
       "source_only": true
     }
   },
-  "aggregate_installed": {
-    "schema": "zog-resident-b-installed-aggregate-selection-v3",
-    "status": "SOURCE_PINNED_NO_ACTUAL_AGGREGATE",
-    "source_pin_path": "project/host/resident-b-aggregate-installed-source-pins-v3.json",
-    "distribution": "zog",
-    "version": "0.1.1.dev20261128",
+  "separate_wheels": {
+    "schema": "zog-resident-b-installed-separated-controller-selection-v1",
+    "status": "SOURCE_PINNED_TWO_COMPONENT_WHEELS_NOT_YET_INSTALLED",
+    "source_pin_path": "project/host/resident-b-two-component-wheel-selection-v1.json",
+    "distributions": {
+      "box-control": "0.1.0",
+      "root-control": "0.1.0"
+    },
     "target_interpreter": "/usr/bin/python3.12",
     "controller_modules_pin_count": 78,
-    "aggregate_wheel_sha256": null,
-    "installed_record_sha256": null,
+    "wheel_sha256": {
+      "box-control": null,
+      "root-control": null
+    },
+    "installed_record_sha256": {
+      "box-control": null,
+      "root-control": null
+    },
     "installed_root_generation": null,
     "installed_bytes_verified": false,
     "installer_receipt_verified": false,

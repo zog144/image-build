@@ -37,7 +37,7 @@
       "-o",
       "pipefail",
       "-c",
-      "set -eu\ntest -n \"${DESTDIR:-}\"\ncd upstream/zog144-box-control-b590377/box-control\n/usr/bin/python3.12 -I -m installer --destdir=\"$DESTDIR\" dist/*.whl\ntest -x \"$DESTDIR/usr/bin/box-control\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/zog/box_control/__init__.py\"\ninstall -Dm644 LICENSE \"$DESTDIR/usr/share/licenses/box-control/LICENSE\"\ninstall -Dm644 THIRD-PARTY-NOTICES.md \"$DESTDIR/usr/share/licenses/box-control/THIRD-PARTY-NOTICES.md\"\n"
+      "set -eu\ntest -n \"${DESTDIR:-}\"\ncd upstream/zog144-box-control-b590377/box-control\n/usr/bin/python3.12 -I -m installer --no-compile-bytecode --destdir=\"$DESTDIR\" dist/*.whl\ntest -x \"$DESTDIR/usr/bin/box-control\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/zog/box_control/__init__.py\"\ninstall -Dm644 LICENSE \"$DESTDIR/usr/share/licenses/box-control/LICENSE\"\ninstall -Dm644 THIRD-PARTY-NOTICES.md \"$DESTDIR/usr/share/licenses/box-control/THIRD-PARTY-NOTICES.md\"\n"
     ]
   ],
   "environment": {

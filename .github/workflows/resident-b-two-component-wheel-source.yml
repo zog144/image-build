@@ -69,8 +69,8 @@ jobs:
       - name: Install both real wheels to disposable receiver prefix and audit installed ownership
         run: |
           mkdir -p "$RUNNER_TEMP/installed-controller-root"
-          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/box-wheels/*.whl
-          python -m installer --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/root-wheels/*.whl
+          python -m installer --no-compile-bytecode --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/box-wheels/*.whl
+          python -m installer --no-compile-bytecode --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/root-wheels/*.whl
           # This genuine runner install has a runner-specific shebang. Verify
           # that it is refused. A distinct, explicitly simulated source fixture
           # normalizes only the script/RECORD to test native intended identity.
