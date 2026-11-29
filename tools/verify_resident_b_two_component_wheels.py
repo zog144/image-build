@@ -252,7 +252,9 @@ def _complete_installed_ownership(root, owners):
             elif not path.is_dir():
                 deny("unsupported installed controller inode")
         if actual != owned:
-            deny("unexpected, unrecorded, missing or shadow controller import/metadata: " + dirname)
+            extra, missing = sorted(actual - owned), sorted(owned - actual)
+            deny("unexpected, unrecorded, missing or shadow controller import/metadata: "
+                 + dirname + " extra=" + repr(extra[:15]) + " missing=" + repr(missing[:15]))
     namespace = Path(root) / PREFIX / "zog"
     if (namespace / "__init__.py").exists() or (namespace / "__init__.py").is_symlink():
         deny("controller implicit namespace shadowed by unowned zog/__init__.py")
