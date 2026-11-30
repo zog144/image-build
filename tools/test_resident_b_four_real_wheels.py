@@ -105,6 +105,8 @@ def audit(root, archives, output):
             components[name] = {"archive_sha256": sha(wheel.read_bytes()),
                                 "record_sha256": sha(installed_raw),
                                 "record_members": len(installed)}
+        if name in ("box-control", "root-control"):
+            shutil.copy2(root / "usr/bin" / name, output / (name + ".runner-launcher"))
         shutil.copy2(wheel, output / wheel.name)
         (output / (name + ".installed.RECORD")).write_bytes(installed_raw)
     observed = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() or p.is_symlink()}
