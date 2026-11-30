@@ -37,7 +37,7 @@
       "-o",
       "pipefail",
       "-c",
-      "set -eu\ntest -n \"${DESTDIR:-}\"\ncd upstream/dbus_next-0.2.3\n/usr/bin/python3.12 -I -m installer --destdir=\"$DESTDIR\" dist/*.whl\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/dbus_next-0.2.3.dist-info/METADATA\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/dbus_next-0.2.3.dist-info/RECORD\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/dbus_next/__init__.py\"\n"
+      "set -eu\ntest -n \"${DESTDIR:-}\"\ncd upstream/dbus_next-0.2.3\n/usr/bin/python3.12 -I -m installer --no-compile-bytecode --destdir=\"$DESTDIR\" dist/*.whl\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/dbus_next-0.2.3.dist-info/METADATA\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/dbus_next-0.2.3.dist-info/RECORD\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/dbus_next/__init__.py\"\n"
     ]
   ],
   "environment": {

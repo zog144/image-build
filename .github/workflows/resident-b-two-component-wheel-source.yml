@@ -71,6 +71,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/installed-controller-root"
           python -m installer --no-compile-bytecode --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/box-wheels/*.whl
           python -m installer --no-compile-bytecode --destdir="$RUNNER_TEMP/installed-controller-root" --prefix=/usr "$RUNNER_TEMP"/root-wheels/*.whl
+          python tools/test_resident_b_four_real_wheels.py
           # This genuine runner install has a runner-specific shebang. Verify
           # that it is refused. A distinct, explicitly simulated source fixture
           # normalizes only the script/RECORD to test native intended identity.
@@ -119,6 +120,13 @@ jobs:
                 {k:v["RECORD_members"] for k,v in result["wheel_components"].items()})
           PY
           sha256sum "$RUNNER_TEMP"/box-wheels/*.whl "$RUNNER_TEMP"/root-wheels/*.whl
+      - name: Retain genuine runner archives and unmodified RECORDs for independent consumer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: resident-b-four-wheel-ci-not-native
+          path: ${{ runner.temp }}/resident-b-four-wheel-ci/
+          if-no-files-found: error
+          retention-days: 7
       - name: Never promote disposable output to signed installed generation
         if: always()
         run: echo 'No compiler/installer authorization, historical receipt promotion, native effective imports, signed Host/STATE/APPLICATIONS, or service activation.' >> "$GITHUB_STEP_SUMMARY"

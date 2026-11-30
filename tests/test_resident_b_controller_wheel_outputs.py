@@ -55,3 +55,15 @@ def test_exact_upstream_wheel_assertions_cannot_be_weakened(name):
   assert replacements>0,("synthetic mutation did not touch selected source",source)
   with pytest.raises(ValueError,match="NOT READY"):
    verify.verify(overrides={(name,"stages/final/build.py"):changed})
+
+@pytest.mark.parametrize("name",["resident312-image-build","resident312-dbus-next"])
+def test_dependency_installer_bytecode_prohibited(name):
+ original=stage(name,"build.py")
+ assert "-m installer --no-compile-bytecode --destdir=" in original["install"][0][-1]
+ changed=copy.deepcopy(original)
+ changed["install"][0][-1]=changed["install"][0][-1].replace("--no-compile-bytecode ","")
+ spec=importlib.util.spec_from_file_location("dependency_sources",ROOT/"tools/verify_resident312_transitive_sources.py")
+ dependencies=importlib.util.module_from_spec(spec)
+ spec.loader.exec_module(dependencies)
+ with pytest.raises(ValueError,match="bytecode"):
+  dependencies.verify(overrides={(name,"stages/final/build.py"):changed})

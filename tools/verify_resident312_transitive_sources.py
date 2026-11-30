@@ -125,6 +125,8 @@ def verify(*, overrides=None, controllers=None):
         for path in required:
             if path not in scripts["install"]:
                 deny("stage output not asserted: "+name)
+        if key in ("image-build", "dbus-next") and "-m installer --no-compile-bytecode --destdir=" not in scripts["install"]:
+            deny("unrecorded dependency bytecode not prohibited: "+name)
         if "DESTDIR" not in scripts["install"]:
             deny("writable installation outside selected DESTDIR")
     graph=controllers if controllers is not None else {
