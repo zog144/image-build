@@ -196,7 +196,7 @@ def verify(*, selection=None):
                 or package.get("status") != "catalogue-only"
                 or original.get("sha256") != digest
                 or not original.get("url", "").endswith("/" + revision)
-                or license["source"].get("commit") != revision
+                or license["source"] != {"url": original["url"], "sha256": digest}
                 or license.get("status") != "unresolved"):
             refuse("controller source revision, archive or permission substituted: " + name)
         if ("usr/bin/" + name not in outputs
