@@ -130,3 +130,24 @@ jobs:
       - name: Never promote disposable output to signed installed generation
         if: always()
         run: echo 'No compiler/installer authorization, historical receipt promotion, native effective imports, signed Host/STATE/APPLICATIONS, or service activation.' >> "$GITHUB_STEP_SUMMARY"
+  actual-setuptools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install 'setuptools==82.0.1' 'packaging==26.3' 'installer==1.0.1' 'wheel==0.48.0'
+      - run: python tools/test_resident_b_setuptools_recipe.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: resident-b-setuptools-runner-only-${{ matrix.python }}
+          path: ${{ runner.temp }}/setuptools-runner-only/
+          if-no-files-found: error
+          retention-days: 7

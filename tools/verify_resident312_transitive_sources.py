@@ -72,8 +72,10 @@ def verify(*, overrides=None, controllers=None):
         module=MODULE.get(key,dist)
         dinfo=dist.replace("-","_")+"-"+version+".dist-info"
         required={SITE+"/"+module+"/__init__.py",SITE+"/"+dinfo+"/METADATA",SITE+"/"+dinfo+"/RECORD"}
+        if key=="setuptools":
+            required.update(SITE+"/"+p for p in ("distutils-precedence.pth","_distutils_hack/__init__.py","_distutils_hack/override.py"))
         if (outputs.get("trees")!=["usr"] or set(outputs.get("required",[]))!=required or
-            len(outputs["required"])!=3):
+            len(outputs["required"])!=len(required)):
             deny("missing CPython312 exact installed module/metadata/RECORD: "+name)
         if (integration.get("status")!="SOURCE_ONLY_NATIVE_NO_GO" or
             integration.get("python_abi")!="cpython-312-x86_64-linux-gnu" or
@@ -122,10 +124,16 @@ def verify(*, overrides=None, controllers=None):
         for token in ("dist-info/METADATA","dist-info/RECORD","m['Version']=='"+version+"'"):
             if token not in scripts["test"]:
                 deny("wheel metadata or RECORD verification missing: "+name)
+        if key=="setuptools":
+            for token in ("n=='setuptools-82.0.1.dist-info/METADATA'","n=='setuptools-82.0.1.dist-info/RECORD'",
+                          "set(rows)==set(names)", "rows[name]==", "setuptools/_vendor/",
+                          "2638ce9e2500e572a5e0de7faed6661eb569d1b696fcba07b0dd223da5f5d224", "df81e6bcba34ee3e3952f776551fb669143b9490fdd6c4caeb32609f97e985b4", "12efecf8d17a5486780aa774b5b6c0e70b56932d8864f35df1eb7a18bb759b3a"):
+                if token not in scripts["test"]:
+                    deny("setuptools outer RECORD or exact hook check missing: "+token)
         for path in required:
             if path not in scripts["install"]:
                 deny("stage output not asserted: "+name)
-        if key in ("image-build", "dbus-next") and "-m installer --no-compile-bytecode --destdir=" not in scripts["install"]:
+        if key in ("image-build", "dbus-next", "setuptools") and "-m installer --no-compile-bytecode --destdir=" not in scripts["install"]:
             deny("unrecorded dependency bytecode not prohibited: "+name)
         if "DESTDIR" not in scripts["install"]:
             deny("writable installation outside selected DESTDIR")

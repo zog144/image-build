@@ -56,7 +56,7 @@ def test_exact_upstream_wheel_assertions_cannot_be_weakened(name):
   with pytest.raises(ValueError,match="NOT READY"):
    verify.verify(overrides={(name,"stages/final/build.py"):changed})
 
-@pytest.mark.parametrize("name",["resident312-image-build","resident312-dbus-next"])
+@pytest.mark.parametrize("name",["resident312-image-build","resident312-dbus-next","resident312-setuptools"])
 def test_dependency_installer_bytecode_prohibited(name):
  original=stage(name,"build.py")
  assert "-m installer --no-compile-bytecode --destdir=" in original["install"][0][-1]
@@ -67,3 +67,28 @@ def test_dependency_installer_bytecode_prohibited(name):
  spec.loader.exec_module(dependencies)
  with pytest.raises(ValueError,match="bytecode"):
   dependencies.verify(overrides={(name,"stages/final/build.py"):changed})
+
+@pytest.mark.parametrize("token",["n=='setuptools-82.0.1.dist-info/METADATA'",
+ "n=='setuptools-82.0.1.dist-info/RECORD'","set(rows)==set(names)","rows[name]==",
+ "setuptools/_vendor/","2638ce9e2500e572a5e0de7faed6661eb569d1b696fcba07b0dd223da5f5d224"])
+def test_setuptools_outer_record_and_hook_checks_required(token):
+ name="resident312-setuptools"
+ changed=stage(name,"build.py")
+ assert token in changed["test"][0][-1]
+ changed["test"][0][-1]=changed["test"][0][-1].replace(token,"REMOVED")
+ spec=importlib.util.spec_from_file_location("dependency_sources",ROOT/"tools/verify_resident312_transitive_sources.py")
+ dependencies=importlib.util.module_from_spec(spec)
+ spec.loader.exec_module(dependencies)
+ with pytest.raises(ValueError,match="setuptools outer RECORD"):
+  dependencies.verify(overrides={(name,"stages/final/build.py"):changed})
+
+@pytest.mark.parametrize("leaf",["distutils-precedence.pth","_distutils_hack/__init__.py","_distutils_hack/override.py"])
+def test_setuptools_hook_required_output(leaf):
+ name="resident312-setuptools"
+ changed=stage(name,"produce-manifest.py")
+ changed["required"].remove("usr/lib/python3.12/site-packages/"+leaf)
+ spec=importlib.util.spec_from_file_location("dependency_sources",ROOT/"tools/verify_resident312_transitive_sources.py")
+ dependencies=importlib.util.module_from_spec(spec)
+ spec.loader.exec_module(dependencies)
+ with pytest.raises(ValueError,match="exact installed module/metadata/RECORD"):
+  dependencies.verify(overrides={(name,"stages/final/produce-manifest.py"):changed})
