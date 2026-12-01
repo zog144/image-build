@@ -8,6 +8,10 @@
     "sha256": "052c7fc3721d54c696e2dea019be67539d7b144e924f559f54beb3121831c364"
   },
   "status": "unresolved",
+  "expression": None,
+  "scope": "Exact original archive and generated installed distribution; upstream and bundled notices remain unresolved.",
+  "components": [{"scope": "Bundled and generated files, including any vendored dependencies", "expression": None, "status": "unresolved", "notes": "No complete rights or notice inventory has been established."}],
+  "patches": [],
   "evidence": [],
   "notes": [
     "Exact pinned original archive; original LICENSE and generated-vendored source/member notice inventory still requires independent rights review.",

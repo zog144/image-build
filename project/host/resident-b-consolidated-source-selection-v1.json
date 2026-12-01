@@ -55,10 +55,10 @@
     },
     "root-control": {
       "stage": "root-control-final",
-      "revision": "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
-      "archive_sha256": "9f1d3ff7bca80bac7fd65e97473cda523f895d2a289638929bcd2cfaabc28876",
+      "revision": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
+      "archive_sha256": "94393da14a8608b21e7b18f56af90d1febaa46cbf3fc663c7446f73dcd8aab6f",
       "version": "0.1.0",
-      "source_pr": 51,
+      "source_pr": 55,
       "entry_point": "usr/bin/root-control",
       "wheel_metadata": [
         "METADATA",
@@ -196,16 +196,24 @@
       "source_only": true
     }
   },
-  "aggregate_installed": {
-    "schema": "zog-resident-b-installed-aggregate-selection-v2",
-    "status": "SOURCE_PINNED_NO_ACTUAL_AGGREGATE",
-    "source_pin_path": "project/host/resident-b-aggregate-installed-source-pins-v2.json",
-    "distribution": "zog",
-    "version": "0.1.1.dev20261127",
+  "separate_wheels": {
+    "schema": "zog-resident-b-installed-separated-controller-selection-v1",
+    "status": "SOURCE_PINNED_TWO_COMPONENT_WHEELS_NOT_YET_INSTALLED",
+    "source_pin_path": "project/host/resident-b-two-component-wheel-selection-v1.json",
+    "distributions": {
+      "box-control": "0.1.0",
+      "root-control": "0.1.0"
+    },
     "target_interpreter": "/usr/bin/python3.12",
     "controller_modules_pin_count": 78,
-    "aggregate_wheel_sha256": null,
-    "installed_record_sha256": null,
+    "wheel_sha256": {
+      "box-control": null,
+      "root-control": null
+    },
+    "installed_record_sha256": {
+      "box-control": null,
+      "root-control": null
+    },
     "installed_root_generation": null,
     "installed_bytes_verified": false,
     "installer_receipt_verified": false,

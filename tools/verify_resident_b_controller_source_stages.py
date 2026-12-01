@@ -23,10 +23,10 @@ SOURCES={
              "usr/share/licenses/box-control/THIRD-PARTY-NOTICES.md"},
 },
 "root-control":{
- "commit":"35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
- "archive":"9f1d3ff7bca80bac7fd65e97473cda523f895d2a289638929bcd2cfaabc28876",
- "archive_root":"zog144-root-control-35fc1ea",
- "project":"zog144-root-control-35fc1ea",
+ "commit":"4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
+ "archive":"94393da14a8608b21e7b18f56af90d1febaa46cbf3fc663c7446f73dcd8aab6f",
+ "archive_root":"zog144-root-control-4d1e3c0",
+ "project":"zog144-root-control-4d1e3c0",
  "entry":"zog.root_control.daemon:main",
  "pyproject_sha256":"f42d1b9458536b4b20aef183d438267b0790bb8fc9238afcc10b9a1bc62b1c96",
  "license":"421a457ded4d2bf4b853c5ce211f74797292b2ef2f82bc7245304956fb7cf68f",
@@ -82,7 +82,7 @@ def verify(*, records=None, overrides=None):
             deny("source pin changed or native admitted: "+name)
         original={"url":f"https://api.github.com/repos/zog144/{name}/tarball/{expected['commit']}",
                   "sha256":expected["archive"],"destination":"upstream","archive":True}
-        if sources!=[original] or license.get("source")!={**{k:original[k] for k in ("url","sha256")}, "commit":expected["commit"]}:
+        if sources!=[original] or license.get("source")!={k:original[k] for k in ("url","sha256")}:
             deny("original tarball identity differs: "+name)
         if license.get("status")!="unresolved" or license.get("expression")!="BSD-3-Clause OR GPL-3.0-only":
             deny("original source rights improperly approved: "+name)
@@ -114,6 +114,7 @@ def verify(*, records=None, overrides=None):
         for required in (expected["project"],expected["pyproject_sha256"],expected["license"],
                          expected["notice"],"python3.12 -I","python3.12 -I -m installer",
                          "ZOG_CONTROLLER_WHEEL_SOURCE_TEST_PASS", "Requires-Dist", "METADATA",
+                         "pathlib.Path.cwd().resolve(strict=True)", "--no-compile-bytecode",
                          "entry_points.txt", "unreviewed build backend"):
             if required not in combined:
                 deny("original/pinned build or wheel contract missing: "+name)

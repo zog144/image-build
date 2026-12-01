@@ -37,7 +37,7 @@
       "-o",
       "pipefail",
       "-c",
-      "set -eu\ntest -n \"${DESTDIR:-}\"\ncd upstream/zog144-image-build-1f07e83\n/usr/bin/python3.12 -I -m installer --destdir=\"$DESTDIR\" dist/*.whl\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/image_build-0.2.0.dev5.dist-info/METADATA\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/image_build-0.2.0.dev5.dist-info/RECORD\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/zog/image_build/__init__.py\"\n"
+      "set -eu\ntest -n \"${DESTDIR:-}\"\ncd upstream/zog144-image-build-1f07e83\n/usr/bin/python3.12 -I -m installer --no-compile-bytecode --destdir=\"$DESTDIR\" dist/*.whl\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/image_build-0.2.0.dev5.dist-info/METADATA\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/image_build-0.2.0.dev5.dist-info/RECORD\"\ntest -s \"$DESTDIR/usr/lib/python3.12/site-packages/zog/image_build/__init__.py\"\n"
     ]
   ],
   "environment": {

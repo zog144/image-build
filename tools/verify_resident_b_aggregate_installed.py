@@ -42,7 +42,8 @@ EXPECTED = {
 }
 # A new Resident B source selection must not rewrite the historical
 # nonresident Certbot dev20261117 wheel or its installed RECORD.
-SELECTED_PIN = ROOT / "project/host/resident-b-aggregate-installed-source-pins-v2.json"
+PREVIOUS_SELECTED_PIN = ROOT / "project/host/resident-b-aggregate-installed-source-pins-v2.json"
+SELECTED_PIN = ROOT / "project/host/resident-b-aggregate-installed-source-pins-v3.json"
 EXPECTED_V2 = {
     "box-control": (
         "zog144/box-control", "b5903779e72ea852a125a268dcd35189339dc4ae",
@@ -55,6 +56,13 @@ EXPECTED_V2 = {
         "src/zog/root_control/", 26,
     ),
 }
+
+EXPECTED_V3 = dict(EXPECTED_V2)
+EXPECTED_V3["root-control"] = (
+    "zog144/root-control", "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
+    "94393da14a8608b21e7b18f56af90d1febaa46cbf3fc663c7446f73dcd8aab6f",
+    "src/zog/root_control/", 26,
+)
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 GIT_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -147,6 +155,9 @@ def _check_selection(pins):
     elif schema == "zog-resident-b-aggregate-installed-source-pins-v2":
         expected = EXPECTED_V2
         version = "0.1.1.dev20261127"
+    elif schema == "zog-resident-b-aggregate-installed-source-pins-v3":
+        expected = EXPECTED_V3
+        version = "0.1.1.dev20261128"
     else:
         deny("aggregate pins/authority changed")
     if (set(pins) != {"schema", "status", "distribution",

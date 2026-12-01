@@ -20,8 +20,8 @@ EXPECTED = {
         "one-shot",
     ),
     "root-control": (
-        "35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
-        "9f1d3ff7bca80bac7fd65e97473cda523f895d2a289638929bcd2cfaabc28876",
+        "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
+        "94393da14a8608b21e7b18f56af90d1febaa46cbf3fc663c7446f73dcd8aab6f",
         "disabled-systemd-unit",
     ),
 }
@@ -58,7 +58,7 @@ def verify(*, selection=None):
         "schema", "status", "lineage", "python_controllers", "source_tools",
         "controllers", "resident_utilities", "python_runtime_boundary",
         "retained_evidence", "native_authority", "remaining_native_checks",
-        "native_input", "package_closure", "native_admission", "aggregate_installed",
+        "native_input", "package_closure", "native_admission", "separate_wheels",
     } or record["schema"] != "zog-resident-b-consolidated-source-selection-v1"
             or record["status"] != "SOURCE_CANDIDATE_PINNED_NATIVE_HOLD"):
         refuse("invalid source selection schema or false native promotion")
@@ -70,36 +70,44 @@ def verify(*, selection=None):
         "duplicate_package_stages": [],
     }):
         refuse("source lineage is duplicated, unrelated or substituted")
-    aggregate = record["aggregate_installed"]
-    if aggregate != {
-        "schema": "zog-resident-b-installed-aggregate-selection-v2",
-        "status": "SOURCE_PINNED_NO_ACTUAL_AGGREGATE",
-        "source_pin_path": "project/host/resident-b-aggregate-installed-source-pins-v2.json",
-        "distribution": "zog",
-        "version": "0.1.1.dev20261127",
+    wheels = record["separate_wheels"]
+    if wheels != {
+        "schema": "zog-resident-b-installed-separated-controller-selection-v1",
+        "status": "SOURCE_PINNED_TWO_COMPONENT_WHEELS_NOT_YET_INSTALLED",
+        "source_pin_path": "project/host/resident-b-two-component-wheel-selection-v1.json",
+        "distributions": {
+                "box-control": "0.1.0",
+                "root-control": "0.1.0"
+        },
         "target_interpreter": "/usr/bin/python3.12",
         "controller_modules_pin_count": 78,
-        "aggregate_wheel_sha256": None,
-        "installed_record_sha256": None,
+        "wheel_sha256": {
+                "box-control": None,
+                "root-control": None
+        },
+        "installed_record_sha256": {
+                "box-control": None,
+                "root-control": None
+        },
         "installed_root_generation": None,
         "installed_bytes_verified": False,
         "installer_receipt_verified": False,
-        "native_activation_permitted": False,
-    }:
-        refuse("aggregate source evidence or native hold changed")
-    pin_path = ROOT / aggregate["source_pin_path"]
+        "native_activation_permitted": False
+}:
+        refuse("separate component wheel output contract or native hold changed")
+    pin_path = ROOT / wheels["source_pin_path"]
     pins_spec = importlib.util.spec_from_file_location(
-        "resident_b_aggregate_installed_pins",
-        ROOT / "tools/verify_resident_b_aggregate_installed.py",
+        "resident_b_two_component_source_pins",
+        ROOT / "tools/verify_resident_b_two_component_wheels.py",
     )
     pins_verifier = importlib.util.module_from_spec(pins_spec)
     pins_spec.loader.exec_module(pins_verifier)
     try:
-        source_pins = pins_verifier._check_selection(json.loads(pin_path.read_text()))
+        source_pins = pins_verifier._valid_selection(json.loads(pin_path.read_text()))
     except ValueError as exc:
-        refuse("aggregate source controller pins rejected: " + str(exc))
+        refuse("separate controller wheels source pins rejected: " + str(exc))
     if sum(len(item["files"]) for item in source_pins["controllers"].values()) != 78:
-        refuse("source-pinned controller aggregate module inventory changed")
+        refuse("source-pinned two-wheel controller module inventory changed")
     native = record["native_authority"]
     if (type(native) is not dict or set(native) != {
         "accepted_generation", "accepted_state", "native_generation_receipt",
@@ -188,7 +196,7 @@ def verify(*, selection=None):
                 or package.get("status") != "catalogue-only"
                 or original.get("sha256") != digest
                 or not original.get("url", "").endswith("/" + revision)
-                or license["source"].get("commit") != revision
+                or license["source"] != {"url": original["url"], "sha256": digest}
                 or license.get("status") != "unresolved"):
             refuse("controller source revision, archive or permission substituted: " + name)
         if ("usr/bin/" + name not in outputs

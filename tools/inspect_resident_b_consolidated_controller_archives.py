@@ -17,7 +17,7 @@ spec.loader.exec_module(original)
 SELECTED = {
     "box-control": ("b5903779e72ea852a125a268dcd35189339dc4ae",
                     "box-control/pyproject.toml"),
-    "root-control": ("35fc1ea8969c97a00cdb4b3c18ecb47bf1f83bbb",
+    "root-control": ("4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
                      "pyproject.toml"),
 }
 UNCHANGED_METADATA = {
