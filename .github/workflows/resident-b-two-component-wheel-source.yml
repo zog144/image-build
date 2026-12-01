@@ -27,6 +27,14 @@ jobs:
         run: |
           python -m pip install 'pytest==8.4.2' 'packaging==26.3'
           python -m pytest -q -rs tests/test_resident_b_two_component_wheels.py tests/test_resident_b_controller_wheel_outputs.py tests/test_resident_b_runtime_split.py tests/test_resident_b_canonical_stage_bridge.py
+      - name: Materialize all actual selected source recipes and emit canonical fingerprints
+        run: python tools/materialize_resident_b_source_fingerprints.py --output "$RUNNER_TEMP/resident-b-canonical-fingerprints.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: resident-b-canonical-fingerprints-${{ matrix.python }}
+          path: ${{ runner.temp }}/resident-b-canonical-fingerprints.json
+          if-no-files-found: error
+          retention-days: 7
   actual-wheels:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

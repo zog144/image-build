@@ -63,8 +63,9 @@ def verify(*, overrides=None, controllers=None):
         if (license.get("status")!="unresolved" or license.get("evidence")!=[] or
             license.get("source",{}).get("sha256")!=sha or license.get("source",{}).get("url")!=URLS[key]):
             deny("source provenance/rights incorrectly approved: "+name)
-        if key=="image-build" and license["source"].get("commit")!="1f07e83dbd80dacb9bed0d6494c697375f0e26cd":
-            deny("image-build interface commit substituted")
+        if set(license.get("source",{}))!={"url","sha256"} or license.get("expression") is not None or not license.get("scope") or not license.get("components") or license.get("patches")!=[]:
+            deny("noncanonical or incorrectly resolved license record: "+name)
+        # The immutable Git revision remains in URLS and integration.source_commit.
         expected={"build":["python-resident312-final"]+["resident312-"+x+"-final" for x in build_deps],
                   "runtime":["python-resident312-final"]+["resident312-"+x+"-final" for x in runtime_deps]}
         if deps!=expected:

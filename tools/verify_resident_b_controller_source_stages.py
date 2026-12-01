@@ -82,7 +82,7 @@ def verify(*, records=None, overrides=None):
             deny("source pin changed or native admitted: "+name)
         original={"url":f"https://api.github.com/repos/zog144/{name}/tarball/{expected['commit']}",
                   "sha256":expected["archive"],"destination":"upstream","archive":True}
-        if sources!=[original] or license.get("source")!={**{k:original[k] for k in ("url","sha256")}, "commit":expected["commit"]}:
+        if sources!=[original] or license.get("source")!={k:original[k] for k in ("url","sha256")}:
             deny("original tarball identity differs: "+name)
         if license.get("status")!="unresolved" or license.get("expression")!="BSD-3-Clause OR GPL-3.0-only":
             deny("original source rights improperly approved: "+name)
