@@ -223,7 +223,7 @@ def test_real_graphics_snapshot_prepares_durable_generic_pipeline_without_execut
 
     resume_calls = []
 
-    def stop_before_execution(pipeline_id):
+    def stop_before_execution(pipeline_id, *, _validated_selection=None):
         resume_calls.append(pipeline_id)
         raise KeyboardInterrupt("gateway-readiness preparation boundary")
 

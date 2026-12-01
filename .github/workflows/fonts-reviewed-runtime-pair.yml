@@ -54,7 +54,8 @@ jobs:
           python -B -m pytest -q -rs -p no:cacheprovider tests/test_fonts_reviewed_runtime_pair.py tests/test_runtime_preflight.py tests/test_first_fonts_executable_pipeline.py tests/test_first_fonts_inherited_producer.py tests/test_remote_gateway_readiness.py
           python -B -m pytest -q -rs -p no:cacheprovider tests/test_remote_operations.py -k 'not test_remote_cli_pipeline_inspect_uses_explicit_real_monthly_pin and not test_remote_cli_external_pipeline_inspect_needs_no_controller'
           python -B -m pytest -q -rs -p no:cacheprovider companions/box-control/box-control/tests/test_selected_project_state.py
-          python -B -m pytest -q -rs -p no:cacheprovider companions/root-control/tests/test_build_rpc_envelope.py
+          python -B -m pytest -q -rs -p no:cacheprovider -c companions/root-control/pyproject.toml companions/root-control/tests/test_build_rpc_envelope.py
+          sudo --preserve-env=PYTHONPATH "$(command -v python)" -B -m pytest -q -rs -p no:cacheprovider -c companions/root-control/pyproject.toml companions/root-control/tests/test_build_rpc_envelope.py::test_real_socket_client_registration_with_kernel_peer companions/root-control/tests/test_selected_project_pair.py
       - name: Native boundary
         if: always()
         run: echo 'Exact source imports, selected Project, real disposable socket and simulated PID1; no live compiler, original generation, admission or R5 mutation.' >> "$GITHUB_STEP_SUMMARY"
