@@ -108,7 +108,7 @@ def test_runtime_requirements_are_operation_aware():
     ]
     box_control = controller["components"][1]
     assert box_control["validated_revision"] == (
-        "644170fc441863307092f329bf7e23cb64eb33e2"
+        "b5903779e72ea852a125a268dcd35189339dc4ae"
     )
     assert box_control["version"] == "0.1.0"
     assert box_control["source_subdir"] == "box-control/src"

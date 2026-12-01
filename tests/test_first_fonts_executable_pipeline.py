@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from pathlib import Path
 import shutil
 
@@ -122,6 +123,20 @@ def test_fonts_normal_producer_prepares_actual_closed_executable_stages(tmp_path
         for phase in ("configure", "build", "test", "install"):
             assert pkg.steps[phase], (name, phase)
             assert pkg.steps[phase][0][0] == "/bin/bash"
+        # Actual materialized pipeline recipes, not a mutable runner override.
+        make_lines = {
+            phase: [line for command in pkg.steps[phase]
+                    for line in command[-1].splitlines()
+                    if re.match(r"^make(?:\s|$)", line)]
+            for phase in ("configure", "build", "test", "install")
+        }
+        assert make_lines == {
+            "configure": [],
+            "build": ["make -j2"],
+            "test": [] if name == "freetype-final" else ["make -j2 check"],
+            "install": ['make -j2 DESTDIR="$DESTDIR" install'],
+        }
+        assert not any(key in pkg.environment for key in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS"))
         assert pkg.sources[0]["url"].startswith("https://")
         assert len(pkg.sources[0]["sha256"]) == 64
         assert set(first_fonts.OUTPUTS[name]) <= set(pkg.outputs)
