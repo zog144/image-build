@@ -1,0 +1,58 @@
+{
+  "schema": "zog-issuer-receiver-python312-runtime-input-v1",
+  "status": "SOURCE_SELECTED_NATIVE_COMPILER_HOLD",
+  "intended_consumer": "zog144/host-install PR #54 preimport receiver capsule",
+  "receiver_source": {
+    "root-control": "7cea07336aacee09449597ac208ba5207ed2e51f",
+    "host-identify": "4a176373ff4cb47a66a8ab1b5fd3d6ff01ff2a3b",
+    "host-install": "7fc1e23d15322f36d7e3ca36909bd878ff05972b",
+    "host-deploy": "e4aca5ae832b6a8bc02795db650ada9dfd1224c8"
+  },
+  "source_stage": "project/package/python-resident312/stages/final",
+  "interpreter": {
+    "version": "3.12.16",
+    "source_url": "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz",
+    "source_sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c",
+    "abi": "cpython-312-x86_64-linux-gnu",
+    "binary": "usr/bin/python3.12",
+    "stdlib": "usr/lib/python3.12",
+    "extensions": "usr/lib/python3.12/lib-dynload",
+    "shared_library": "usr/lib/libpython3.12.so.1.0"
+  },
+  "predecessor_stages": [
+    "glibc-final",
+    "openssl-final",
+    "sqlite-final",
+    "libffi-final",
+    "expat-final",
+    "gdbm-final"
+  ],
+  "static_inventory_tool": "tools/inspect_receiver_python312_native.py",
+  "dynamic_library_policy": {
+    "source_target": "original independently verified Zog installed rootfs, not Ubuntu runner",
+    "pt_interp": "all selected ELF PT_INTERP must resolve to a pinned loader inode",
+    "dt_needed": "recursive DT_NEEDED/SOABI/SONAME must resolve inside immutable capsule",
+    "rpath_runpath": "every RPATH/RUNPATH must be explicitly reviewed; no mutable host fallback",
+    "nss": "capture all glibc dlopen NSS modules and exact nsswitch.conf and loader configuration",
+    "ca_store": "capture trust store and default OpenSSL certificate lookup paths",
+    "symlinks": "report every symlink and require explicit installer support or normalization",
+    "bytecode": "reject or remove all generated __pycache__/*.pyc before approved manifest",
+    "wheel_extensions": "release-build wheel native extensions joined into final recursive ELF closure"
+  },
+  "target_capsule_paths": [
+    "rootfs/usr/bin/python3.12",
+    "rootfs/usr/lib/python3.12",
+    "rootfs/usr/lib/python3.12/lib-dynload",
+    "rootfs/opt/zog/receiver-site"
+  ],
+  "source_review_only": true,
+  "accepted_canonical_generation": null,
+  "actual_accepted_runtime_inventory_sha256": null,
+  "selected_native_library_receipts": null,
+  "accepted_wheel_dependency_receipts": null,
+  "trusted_readelf_digest": null,
+  "kernel_immutable_mount_accepted": false,
+  "source_file_rights_accepted": false,
+  "compiler_submission_authorized": false,
+  "host_install_activation_authorized": false
+}
