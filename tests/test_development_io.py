@@ -87,3 +87,51 @@ def test_unowned_publication_refused(tmp_path,monkeypatch):
     with pytest.raises(ImageBuildError,match='unowned publication'):
         b.ensure(['gamma'],toolchain=compiler)
     assert next((b.state/'image-build/publication').glob('*/foreign')).read_text()=='retain'
+
+
+def test_opt_in_phase_accounting(tmp_path,monkeypatch,caplog):
+    import logging
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT)
+    monkeypatch.setenv('ZOG_DEVELOPMENT_IO_METRICS','1')
+    with caplog.at_level(logging.INFO,logger='zog.image_build.io_accounting'):
+        result=b.ensure(['gamma'],toolchain=compiler)
+    events=[json.loads(record.getMessage().split('DEVELOPMENT_IO ',1)[1])
+            for record in caplog.records if record.getMessage().startswith('DEVELOPMENT_IO ')]
+    phases={row['phase'] for row in events}
+    assert {'package-preparation','command-wait','generation-composition','generation-publication',
+            'shared-controller-open','shared-controller-integrate','package-output-sync',
+            'filesystem-inventory','package-provenance-prepare','package-provenance-finish'}<=phases
+    assert len([row for row in events if row['phase']=='package-preparation'])==3
+    assert len([row for row in events if row['phase']=='shared-controller-open'])==1
+    composition=next(row for row in events if row['phase']=='generation-composition')
+    assert composition['logical_copy_bytes']==sum(p.stat().st_size for p in result.root.rglob('*')
+                                                  if p.is_file() and not p.is_symlink())
+    assert all(row['elapsed_ns']>=0 and row['outcome']=='success' for row in events)
+    assert 'rchar' in composition['process_io_delta']
+    assert not any(row['phase']=='dependency-diagnostics' for row in events)
+
+
+@pytest.mark.parametrize('target',['alpha','beta','gamma'])
+def test_full_root_import_constant_with_package_count(tmp_path,target):
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT)
+    b.ensure([target],toolchain=compiler)
+    assert c.copies==1 and c.copied_bytes==32*1024*1024
+
+
+def test_development_retained_source_reuse_avoids_copy(tmp_path,monkeypatch):
+    import hashlib
+    b,_,_=setup(tmp_path,'shared',DEVELOPMENT)
+    p=b.provenance
+    raw=b'fixture source archive'
+    source=tmp_path/'archive';source.write_bytes(raw)
+    expected='sha256:'+hashlib.sha256(raw).hexdigest()
+    captured=p._source_artifact('archive',source,expected)
+    target=p.root/'artifacts'/expected[7:]
+    assert target.read_bytes()==raw
+    def reject(*args,**kwargs):
+        raise AssertionError('retained artifact must not be copied again')
+    monkeypatch.setattr(p,'_file',reject)
+    assert p._source_artifact('archive',source,expected)==captured
+    target.write_bytes(b'short')
+    with pytest.raises(ImageBuildError,match='size differs'):
+        p._source_artifact('archive',source,expected)

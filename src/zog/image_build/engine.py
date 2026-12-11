@@ -120,11 +120,13 @@ class ImageBuild(PipelineMixin):
         ensure_directory(self.state)
 
     def _tree(self, root):
-        return inventory(root) if self.integrity_policy==FULL else tree(root,self.integrity_policy)
+        with io_phase('filesystem-inventory',root=str(root),integrity=self.integrity_policy):
+            return inventory(root) if self.integrity_policy==FULL else tree(root,self.integrity_policy)
 
     def _select(self, directory):
-        selection = (read_selection(directory) if self.integrity_policy==FULL
-                     else read_selection(directory,integrity_policy=self.integrity_policy))
+        with io_phase('generation-selection',directory=str(directory),integrity=self.integrity_policy):
+            selection = (read_selection(directory) if self.integrity_policy==FULL
+                         else read_selection(directory,integrity_policy=self.integrity_policy))
         self._require_selection_policy(selection)
         return selection
 
@@ -567,86 +569,87 @@ class ImageBuild(PipelineMixin):
                     package_workspace(package_dir)
                 built[name] = {**result, "root": output}
                 continue
-            prepared = package_dir / "prepared.json"
-            if not prepared.exists():
-                if ((package_dir / "controller-resources.json").exists()
-                        or (package_dir/'shared-workspace.json').exists()):
-                    raise ImageBuildError("unrecorded preparation with controller resources")
-                if package_dir.exists():
-                    discard_staging(package_dir)
-                ensure_directory(package_dir)
-                if shared:
-                    environment=Path(toolchain.root)
-                else:
-                    environment = package_dir / "root"
-                    with io_phase('isolated-compiler-copy',attempt=attempt.name,package=name) as meter:
-                        shutil.copytree(toolchain.root, environment, symlinks=True,
-                                        **({'copy_function':copy_meter(meter)} if meter is not None else {}))
-                    remove_inherited(environment, toolchain, inherited_replacements, integrity_policy=self.integrity_policy)
-                    for dependency in dependencies:
-                        if dependency in self.dependency_replacements:
-                            from .native import remove_owned
-                            remove_owned(environment, self.dependency_replacements[dependency]['outputs'], integrity_policy=self.integrity_policy)
-                        merge(built[dependency]["root"], environment, preserve_existing_directories=True, compose_info=True, content_hashes=self.integrity_policy==FULL)
-                    # Reserved mounts are created only in the disposable root.
-                    for reserved in (
-                        "image-build",
-                        "image-build/source",
-                        "image-build/output",
-                        "tmp",
-                        "run",
-                    ):
-                        location = environment / reserved
-                        if location.is_symlink() or (
-                            location.exists() and not location.is_dir()
+            with io_phase('package-preparation',attempt=attempt.name,package=name):
+                prepared = package_dir / "prepared.json"
+                if not prepared.exists():
+                    if ((package_dir / "controller-resources.json").exists()
+                            or (package_dir/'shared-workspace.json').exists()):
+                        raise ImageBuildError("unrecorded preparation with controller resources")
+                    if package_dir.exists():
+                        discard_staging(package_dir)
+                    ensure_directory(package_dir)
+                    if shared:
+                        environment=Path(toolchain.root)
+                    else:
+                        environment = package_dir / "root"
+                        with io_phase('isolated-compiler-copy',attempt=attempt.name,package=name) as meter:
+                            shutil.copytree(toolchain.root, environment, symlinks=True,
+                                            **({'copy_function':copy_meter(meter)} if meter is not None else {}))
+                        remove_inherited(environment, toolchain, inherited_replacements, integrity_policy=self.integrity_policy)
+                        for dependency in dependencies:
+                            if dependency in self.dependency_replacements:
+                                from .native import remove_owned
+                                remove_owned(environment, self.dependency_replacements[dependency]['outputs'], integrity_policy=self.integrity_policy)
+                            merge(built[dependency]["root"], environment, preserve_existing_directories=True, compose_info=True, content_hashes=self.integrity_policy==FULL)
+                        # Reserved mounts are created only in the disposable root.
+                        for reserved in (
+                            "image-build",
+                            "image-build/source",
+                            "image-build/output",
+                            "tmp",
+                            "run",
                         ):
-                            raise ImageBuildError(f"reserved build path conflict: {reserved}")
-                        location.mkdir(exist_ok=True)
-                source, output = package_dir / "source", package_dir / "output"
-                with io_phase('source-acquisition-and-extraction',attempt=attempt.name,package=name):
-                    acquisitions = stage(
-                        package,
-                        source,
-                        self.state / "image-build" / "sources",
-                        source_mirror=self.source_mirror,
+                            location = environment / reserved
+                            if location.is_symlink() or (
+                                location.exists() and not location.is_dir()
+                            ):
+                                raise ImageBuildError(f"reserved build path conflict: {reserved}")
+                            location.mkdir(exist_ok=True)
+                    source, output = package_dir / "source", package_dir / "output"
+                    with io_phase('source-acquisition-and-extraction',attempt=attempt.name,package=name):
+                        acquisitions = stage(
+                            package,
+                            source,
+                            self.state / "image-build" / "sources",
+                            source_mirror=self.source_mirror,
+                        )
+                    write_json(
+                        package_dir / "source-acquisition.json",
+                        {"schema": 1, "sources": acquisitions},
                     )
-                write_json(
-                    package_dir / "source-acquisition.json",
-                    {"schema": 1, "sources": acquisitions},
-                )
-                from .licensing import prepare_readability
-                write_json(package_dir / "license-readability.json", {
-                    "schema": 1, "policy": "declared-notice-read-bits-v1",
-                    "changes": prepare_readability(package, source)})
-                output.mkdir()
-                if self.integrity_policy==FULL:
-                    sync_tree(package_dir)
-                    root_rows=None if shared else self._tree(environment)
+                    from .licensing import prepare_readability
+                    write_json(package_dir / "license-readability.json", {
+                        "schema": 1, "policy": "declared-notice-read-bits-v1",
+                        "changes": prepare_readability(package, source)})
+                    output.mkdir()
+                    if self.integrity_policy==FULL:
+                        sync_tree(package_dir)
+                        root_rows=None if shared else self._tree(environment)
+                    else:
+                        # Only newly prepared source and isolated root bytes need
+                        # barriers. Shared root belongs to the controller.
+                        sync_tree(source)  # newly extracted sources only, not compiler root
+                        sync_directory(output)
+                        root_rows=None if shared else self._tree(environment)
+                        if not shared:
+                            sync_inventory(environment,root_rows)
+                        sync_directory(package_dir)
+                    write_json(prepared,shared.prepared(package_dir,inputs) if shared else {"inputs": inputs, "root": root_rows})
                 else:
-                    # Only newly prepared source and isolated root bytes need
-                    # barriers. Shared root belongs to the controller.
-                    sync_tree(source)  # newly extracted sources only, not compiler root
-                    sync_directory(output)
-                    root_rows=None if shared else self._tree(environment)
-                    if not shared:
-                        sync_inventory(environment,root_rows)
-                    sync_directory(package_dir)
-                write_json(prepared,shared.prepared(package_dir,inputs) if shared else {"inputs": inputs, "root": root_rows})
-            else:
-                recorded = json.loads(prepared.read_text())
+                    recorded = json.loads(prepared.read_text())
+                    if shared:
+                        if recorded!=shared.prepared(package_dir,inputs):
+                            raise ImageBuildError('shared package preparation differs')
+                        environment,source=Path(toolchain.root),package_dir/'source'
+                    else:
+                        if recorded["inputs"] != inputs or recorded["root"] != self._tree(package_dir / "root"):
+                            raise ImageBuildError("prepared package inputs changed")
+                        environment, source = package_dir / "root", package_dir / "source"
                 if shared:
-                    if recorded!=shared.prepared(package_dir,inputs):
-                        raise ImageBuildError('shared package preparation differs')
-                    environment,source=Path(toolchain.root),package_dir/'source'
-                else:
-                    if recorded["inputs"] != inputs or recorded["root"] != self._tree(package_dir / "root"):
-                        raise ImageBuildError("prepared package inputs changed")
-                    environment, source = package_dir / "root", package_dir / "source"
-            if shared:
-                shared.workspace(package_dir,json.loads(prepared.read_text()))
-            if self.provenance:
-                with io_phase('package-provenance-prepare',attempt=attempt.name,package=name):
-                    provenance_binding=self.provenance.prepare(self,package,package_dir,attempt,inputs,toolchain,built,dependencies)
+                    shared.workspace(package_dir,json.loads(prepared.read_text()))
+                if self.provenance:
+                    with io_phase('package-provenance-prepare',attempt=attempt.name,package=name):
+                        provenance_binding=self.provenance.prepare(self,package,package_dir,attempt,inputs,toolchain,built,dependencies)
             command_directory=package_dir
             for phase, commands in package.steps.items():
                 if phase=='test' and package.integration.get('test_fixtures'):
@@ -749,7 +752,8 @@ class ImageBuild(PipelineMixin):
                 available.update({n:r['outputs'] for n,r in built.items()})
                 available[name]=outputs
                 implicit_base=set(toolchain.manifest.get('packages',{}))-set(built)
-                result['dependency_diagnostics']=inspect(name,output,outputs,available,set(dependencies)|implicit_base)
+                with io_phase('dependency-diagnostics',attempt=attempt.name,package=name):
+                    result['dependency_diagnostics']=inspect(name,output,outputs,available,set(dependencies)|implicit_base)
             with io_phase('package-output-sync',attempt=attempt.name,package=name):
                 if self.integrity_policy==FULL:
                     sync_tree(output)
@@ -757,7 +761,8 @@ class ImageBuild(PipelineMixin):
                     sync_inventory(output,outputs)
             write_json(package_dir / "result.json", result)
             if self.provenance:
-                provenance_binding=self.provenance.finish(package_dir,result=result)
+                with io_phase('package-provenance-finish',attempt=attempt.name,package=name):
+                    provenance_binding=self.provenance.finish(package_dir,result=result)
                 result=dict(result,provenance={'output':provenance_binding['output'],'result':provenance_binding['result']})
             if shared:
                 shared.integrate(package_dir,result)
@@ -1009,7 +1014,8 @@ class ImageBuild(PipelineMixin):
                 built = self._build_set(packages, targets, toolchain, attempt)
             if self.provenance and self.provenance.generation_contract:
                 from .generation_provenance import prepare, finish
-                assembly = prepare(self.provenance, attempt, packages, targets, built, inputs, integrity_policy=self.integrity_policy)
+                with io_phase('assembly-provenance-prepare',attempt=attempt.name):
+                    assembly = prepare(self.provenance, attempt, packages, targets, built, inputs, integrity_policy=self.integrity_policy)
             root=attempt/'composed'
             if self.integrity_policy!=FULL:
                 root=self._direct_composition_root(attempt,inputs)
