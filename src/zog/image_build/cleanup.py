@@ -317,23 +317,47 @@ def _registration(owner, attempt, control, resources, jobs):
     return resource
 
 
-def _partial_output(package):
-    # An output with any verified/result or unfinished success-finalization
-    # evidence is retained. Unknown provenance is never converted to failure.
+def _partial_output(package, base):
+    # No accepted output or unresolved success-finalization is disposable.
     if any(_present(package/n) for n in ('result.json','result.json.pending',
-                                        'artifact-reuse.json','finalization.json')):
+                                        'artifact-reuse.json','finalization.json',
+                                        'provenance.json.pending','provenance-finalizing.json.pending',
+                                        'provenance-preparing.json.pending')):
         return False
-    for name in ('provenance.json','provenance-finalizing.json'):
-        path = package/name
-        if _present(path):
-            value = _json(path)
-            if name == 'provenance.json':
-                if not value.get('result') or value.get('output'):
-                    return False
-            elif value.get('data',{}).get('outcome') not in ('failed','cancelled'):
-                return False
-    return not any(_present(package/n) for n in ('provenance-preparing.json',
-              'provenance.json.pending','provenance-finalizing.json.pending'))
+    markers = [package/n for n in ('provenance.json','provenance-preparing.json',
+                                   'provenance-finalizing.json')]
+    if not any(_present(p) for p in markers):
+        return True
+    # The preparation intent is normally retained, even on success/failure.
+    # Only a complete, canonical failed/cancelled result with no outputs
+    # establishes that partial bytes are not a retained successful output.
+    try:
+        from zog.build_record import Store, record_id
+        binding, start, final = map(_json,markers)
+        if (binding.get('package') != package.name
+                or binding.get('build_id') != 'attempt:'+package.parent.parent.name
+                or binding.get('output') is not None
+                or binding.get('prepared') != record_id(start)
+                or binding.get('result') != record_id(final)
+                or start.get('kind') != 'attempt-start'
+                or start['data']['attempt_id'] != binding.get('attempt_id')
+                or json.loads(binding['attempt_id']) != [binding['host_id'],binding['project_id'],
+                                                          package.parent.parent.name,package.name]
+                or final.get('kind') != 'attempt-result'
+                or final['data']['attempt'] != binding['prepared']
+                or final['data']['outcome'] not in ('failed','cancelled')
+                or final['data']['outputs'] != []):
+            return False
+        records = base/'build-record/records'
+        _owned(records)
+        store = Store(records)
+        bundle = store.bundle([binding['result']])
+        return (bundle['records'][binding['result']] == final
+                and bundle['records'][binding['prepared']] == start)
+    except Exception:
+        # Missing library, invalid/missing record or incomplete pointer:
+        # retain partial output, not a guessed terminal disposition.
+        return False
 
 
 def _protected(path, reason, report):
@@ -440,7 +464,7 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         for package in packages:
             _owned(package)
             names = ['root','source']
-            if _partial_output(package):
+            if _partial_output(package,base):
                 names.append('output')
             elif _present(package/'output'):
                 _protected(package/'output','retained package result or provenance recovery evidence',report)

@@ -13,9 +13,58 @@ from zog.image_build.metadata import identity
 from zog.image_build.provenance import Provenance
 from zog.image_build.runner import BoxControlRunner, BuildExecutionResult
 
+class ReleaseFixture:
+    """Disposable controller authority fixture, not a native process proof."""
+    def __init__(self,state,execute):
+        from types import SimpleNamespace
+        self.state=state
+        self.execute=execute
+        self.project=SimpleNamespace(state_dir=state,lock_file=state/'box-control.lock',
+            require_state_allowed=lambda:None,validate_external_state=lambda:None)
+        self.control=SimpleNamespace(project=self.project,systemd_transport=None,
+            inspect_build_root=self.inspect,release_build_root=self.release)
+
+    def __call__(self,request):
+        import uuid
+        from zog.box_control.build_protocol import INHERITED_EXECUTION_CONTRACT
+        from zog.image_build.filesystem import write_json
+        owner=request.root.parent
+        path=owner/'controller-resources.json'
+        if not path.exists():
+            rid=uuid.uuid4().hex
+            intent=dict(prepared_root=str(request.root),source_directory=str(request.source),
+                        output_directory=str(request.output),
+                        input_manifest_id=identity(json.loads((owner/'prepared.json').read_text())))
+            write_json(path,dict(resource_id=rid,registration=intent))
+            write_json(self.state/'build-resource'/f'{rid}.json',dict(schema=1,entity='resource:'+rid,
+                resource_id=rid,execution_contract=INHERITED_EXECUTION_CONTRACT,intent=intent,state='ready'))
+        return self.execute(request)
+
+    def inspect(self,rid):
+        import os
+        value=json.loads((self.state/'build-resource'/f'{rid}.json').read_text())
+        return dict(resource_id=rid,state=value['state'],
+                    execution_identity={'uid':os.geteuid(),'gid':os.getegid()})
+
+    def release(self,rid):
+        from zog.image_build.filesystem import write_json
+        path=self.state/'build-resource'/f'{rid}.json'
+        value=json.loads(path.read_text())
+        owner=Path(value['intent']['prepared_root']).parent
+        # No fixture release from an unresolved callback.
+        completions=list(owner.glob('*.execution.json'))
+        assert completions and all(json.loads(p.read_text())['cleanup_complete'] is True for p in completions)
+        value['state']='released';write_json(path,value)
+        return value
+
+    def release_resources(self,owner):
+        from zog.image_build.box_control_adapter import BoxControlExecutionAdapter
+        BoxControlExecutionAdapter.release_resources(self,owner)
+
+
 class Scenario:
     def __init__(self,tmp_path):
-        self.root=tmp_path; self.calls=[]; self.fail=False; self.interrupt=False
+        self.root=tmp_path; self.calls=[]; self.fail=False; self.interrupt=False; self.release_fixture=False
         recipe=tmp_path/'package/fixture';recipe.mkdir(parents=True)
         payload=tmp_path/'payload';payload.write_bytes(b'controlled source')
         sources=[dict(url=payload.as_uri(),sha256=hashlib.sha256(payload.read_bytes()).hexdigest(),destination='payload',archive=False)]
@@ -39,10 +88,16 @@ class Scenario:
         if request.command[-1]=='install':
             path=request.output/'usr/share/fixture';path.parent.mkdir(parents=True);path.write_text('accepted package output')
         return BuildExecutionResult('runtime','invocation-'+request.command[-1],7 if self.fail else 0,True,'fixture-journal')
+    def runner(self,execute):
+        return BoxControlRunner(execute=ReleaseFixture(self.root/'state',execute) if self.release_fixture else execute)
+    def enable_release_fixture(self):
+        pytest.importorskip('zog.box_control')
+        self.release_fixture=True
+        self.builder.runner=self.runner(self.builder.runner.execute)
     def reopen(self, retry_of=None):
         if retry_of is not None:
             self.provenance=Provenance(self.root/'state',host_id='host-a',project_id='project-a',pin=self.pin,retry_of=retry_of)
-        return ImageBuild(package_dir=self.root/'package',state_dir=self.root/'state',runner=BoxControlRunner(execute=self.execute),provenance=self.provenance)
+        return ImageBuild(package_dir=self.root/'package',state_dir=self.root/'state',runner=self.runner(self.execute),provenance=self.provenance)
     def pipeline(self):
         return max((self.root/'state/image-build/pipelines').glob('*/pipeline.json'),key=lambda p:p.stat().st_mtime_ns)
     def binding(self,pipeline=None):
@@ -52,17 +107,24 @@ class Scenario:
         return path,json.loads(path.read_text())
 
 def test_failed_retry_output_and_frozen_pin(tmp_path):
-    s=Scenario(tmp_path);s.fail=True
+    s=Scenario(tmp_path);s.enable_release_fixture();s.fail=True
     with pytest.raises(ImageBuildError): s.builder.verify_seed(['fixture'],host_bootstrap=s.seed)
     old_pipeline=s.pipeline();path,failed=s.binding(old_pipeline)
     prior=s.provenance.store.get(failed['result'])
     assert prior['data']['outcome']=='failed' and not prior['data']['outputs']
     original_failure=path.read_bytes()
+    (path.parent/'output/partial').write_bytes(b'failed partial output')
     s.builder.release_pipeline(old_pipeline.parent.name)
+    from zog.image_build.cleanup import abandoned_workspaces
+    report=abandoned_workspaces(s.builder)
+    assert str(path.parent/'output') in {row['path'] for row in report['reclaimable']}
     s.fail=False;s.builder=s.reopen({'fixture':failed['result']})
     result=s.builder.verify_seed(['fixture'],host_bootstrap=s.seed)
     _,accepted=s.binding()
     assert accepted['prepared']!=failed['prepared'] and path.read_bytes()==original_failure
+    assert not (path.parent/'root').exists() and not (path.parent/'source').exists()
+    assert not (path.parent/'output').exists()
+    assert s.provenance.store.get(failed['result'])==prior
     bundle=s.provenance.store.bundle([accepted['result']]);report=inspect(bundle)
     assert not report['missing_records']
     assert bundle['records'][accepted['prepared']]['data']['retry_of']==failed['result']
@@ -152,7 +214,7 @@ def test_prepare_pointer_retry_reuses_original_start(tmp_path):
 def test_trace_joins_real_engine_failure_and_retry(tmp_path):
     pytest.importorskip('zog.build_trace')
     from zog.build_trace import BuildTrace
-    s=Scenario(tmp_path);s.fail=True
+    s=Scenario(tmp_path);s.enable_release_fixture();s.fail=True
     with pytest.raises(ImageBuildError):s.builder.verify_seed(['fixture'],host_bootstrap=s.seed)
     pipeline=s.pipeline();_,failed=s.binding()
     s.builder.release_pipeline(pipeline.parent.name)
@@ -227,3 +289,24 @@ def test_changed_runner_settings_block_recovery(tmp_path):
     s.builder.runner.timeout+=1;s.interrupt=False
     with pytest.raises(ImageBuildError):s.builder.resume(pipeline.parent.name)
     assert len(s.calls)==before
+
+
+@pytest.mark.parametrize('damage',['missing-final','unresolved-pointer'])
+def test_abandoned_provenance_uncertainty_preserves_partial_output(tmp_path,damage):
+    s=Scenario(tmp_path);s.enable_release_fixture();s.fail=True
+    with pytest.raises(ImageBuildError):
+        s.builder.verify_seed(['fixture'],host_bootstrap=s.seed)
+    pipeline=s.pipeline();path,binding=s.binding()
+    (path.parent/'output/partial').write_bytes(b'retain uncertain output')
+    s.builder.release_pipeline(pipeline.parent.name)
+    if damage=='missing-final':
+        (s.provenance.store.directory/(binding['result'][7:]+'.json')).unlink()
+    else:
+        from zog.image_build.filesystem import write_json
+        write_json(path,dict(binding,result=None))
+    from zog.image_build.cleanup import abandoned_workspaces
+    report=abandoned_workspaces(s.builder,apply=True)
+    assert not report['blocked']
+    assert (path.parent/'output/partial').read_bytes()==b'retain uncertain output'
+    assert not (path.parent/'root').exists()
+    assert path.exists() and (path.parent/'provenance-preparing.json').exists()
