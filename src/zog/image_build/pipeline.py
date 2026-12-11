@@ -51,10 +51,14 @@ class PipelineMixin:
         before any controller submission. Existing synchronous entry points still
         prepare and continue while holding the same image-build lock.
         """
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         with self.locked():
             return self._prepare_pipeline(operation, selection, owner=owner, **arguments)
 
     def _prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         self._require_selection_policy(selection)
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
@@ -79,6 +83,8 @@ class PipelineMixin:
         for path in (self.state / 'image-build' / 'attempts').glob('*/status.json'):
             if json.loads(path.read_text())['status'] in ('running', 'pending'):
                 raise ImageBuildError(f'unfinished attempt {path.parent}; use its pipeline resume identity')
+        from .cleanup import abandoned_workspaces
+        abandoned_workspaces(self, apply=True, locked=True)
         pipeline_id = uuid.uuid4().hex
         directory = pipelines / pipeline_id
         ensure_directory(directory)
@@ -98,6 +104,8 @@ class PipelineMixin:
         return json.loads(json.dumps(record))
 
     def _new_pipeline(self, operation, selection, **arguments):
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         with self.locked():
             record = self._prepare_pipeline(operation, selection, **arguments)
             return self._continue_pipeline(self._pipeline_directory(record['pipeline_id']), record)
