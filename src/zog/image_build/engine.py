@@ -92,7 +92,7 @@ class ImageBuild(PipelineMixin):
         if type(fresh_verification)!=bool or (fresh_verification and self.compilation_environment!='isolated'):
             raise ImageBuildError('fresh verification requires isolated compilation')
         self.fresh_verification=fresh_verification
-        self.dependency_diagnostics=(self.integrity_policy==FULL if dependency_diagnostics is None else dependency_diagnostics)
+        self.dependency_diagnostics=(self.integrity_policy==FULL and self.compilation_environment=='shared' if dependency_diagnostics is None else dependency_diagnostics)
         if type(self.dependency_diagnostics)!=bool:
             raise ImageBuildError('dependency diagnostics must be boolean')
         if (provenance is not None and self.integrity_policy != FULL
@@ -386,11 +386,15 @@ class ImageBuild(PipelineMixin):
             owner=json.loads((pending/'owner.json').read_text())
             if owner.get('generation')!=fingerprint or owner.get('inputs')!=inputs:
                 raise ImageBuildError('direct publication owner differs')
+            if (pending/'root.composition.json').is_symlink():
+                raise ImageBuildError('publication composition redirected')
             composition=json.loads((pending/'root.composition.json').read_text())
             if composition['outputs']!=outputs:
                 raise ImageBuildError('direct publication composition differs')
             capture=pending/'publication-inventory.json'
             if value==FINAL:
+                if capture.is_symlink():
+                    raise ImageBuildError('publication inventory redirected')
                 if capture.exists():
                     captured=json.loads(capture.read_text())
                     validate_rows(captured,hashes=True)
@@ -615,7 +619,7 @@ class ImageBuild(PipelineMixin):
                 else:
                     # Only newly prepared source and isolated root bytes need
                     # barriers. Shared root belongs to the controller.
-                    sync_inventory(source,self._tree(source))
+                    sync_tree(source)  # newly extracted sources only, not compiler root
                     sync_directory(output)
                     root_rows=None if shared else self._tree(environment)
                     if not shared:
@@ -766,6 +770,10 @@ class ImageBuild(PipelineMixin):
             saved = json.loads(composition.read_text())
             if saved["inputs"] != binding or saved["outputs"] != self._tree(root):
                 raise ImageBuildError("recorded composition changed")
+            if self.integrity_policy!=FULL:
+                with composition.open('rb') as stream:
+                    os.fsync(stream.fileno())
+                sync_directory(composition.parent)
             return {name: {k: v for k, v in built[name].items() if k != "root"} for name in selected}
         if root.exists():
             discard_staging(root)
@@ -973,6 +981,11 @@ class ImageBuild(PipelineMixin):
         existing = self.state / "image-build" / "generations" / identity(inputs)
         if existing.exists():
             result = self._verify_generation(self._select(existing))
+            if self.integrity_policy!=FULL:
+                # Publication rename may have become visible before barriers.
+                sync_directory(existing.parent)
+                publication=existing.parent.parent/'publication'
+                if publication.is_dir(): sync_directory(publication)
             self._publish_observation_snapshot(result)
             if not validation_only:
                 self._activate(result, "active")

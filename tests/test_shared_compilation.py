@@ -162,7 +162,7 @@ class FixtureController:
             shutil.rmtree(self.base/'protected'/Path(directory).name,ignore_errors=True)
 
 
-def setup(tmp_path,mode,value,*,undeclared=False):
+def setup(tmp_path,mode,value,*,undeclared=False,diagnostics=None):
     recipes=tmp_path/'package';recipes.mkdir()
     monthly=dict(schema=1,date='2026-10-01',packages={})
     selected=dict(schema=1,date=monthly['date'],packages={})
@@ -198,7 +198,7 @@ def setup(tmp_path,mode,value,*,undeclared=False):
     provenance=Provenance(state,host_id='fixture-host',project_id='fixture-project',pin=pin)
     control=FixtureController(tmp_path,compiler,value,mode)
     builder=ImageBuild(package_dir=recipes,state_dir=state,runner=BoxControlRunner(execute=control),
-        provenance=provenance,integrity_policy=value,compilation_environment=mode)
+        provenance=provenance,integrity_policy=value,compilation_environment=mode,dependency_diagnostics=diagnostics)
     return builder,compiler,control
 
 def pipeline(b):
@@ -277,7 +277,7 @@ def test_failure_abandonment_and_isolated_verification(tmp_path):
     assert all(r['inputs']['compilation_environment']=='isolated' for r in result.manifest['packages'].values())
 
 def test_undeclared_elf_dependency_advisory(tmp_path):
-    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT,undeclared=True)
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT,undeclared=True,diagnostics=True)
     result=b.ensure(list(NAMES),toolchain=compiler)
     findings=result.manifest['packages']['gamma']['dependency_diagnostics']['findings']
     assert any(f['reference']=='libbeta.so' and f['candidate_providers']==['beta'] for f in findings)
