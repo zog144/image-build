@@ -17,6 +17,9 @@ from .metadata import identity
 
 
 def released(directory):
+    if any((directory/name).exists() or (directory/name).is_symlink()
+           for name in ('shared-workspace.json','shared-workspace-release.json','shared-compilation')):
+        raise ImageBuildError('shared workspace requires authoritative shared release evidence')
     registration = directory / 'controller-resources.json'
     receipt = directory / 'controller-released.json'
     if registration.exists():
@@ -183,7 +186,7 @@ def validate_cleanup_mounts(state):
     state = Path(state).absolute()
     _owned(state)
     namespaces = [state/name for name in (
-        'image-build','build-job','build-resource','image-build.lock',
+        'image-build','build-job','build-resource','build-shared','image-build.lock',
         'box-control.lock','mutation-incomplete.json','session-recovery-pending.json',
         'build-pruning.json')]
     for mount in _mounts():
@@ -525,9 +528,9 @@ def _partial_output(package, base, record):
                  for a in artifact_references(row)}
         for path in paths.values():
             _owned(path,directory=False)
-        report = verify_artifacts(bundle,paths)
-        if any(row['status']!='verified' for row in report['artifact_verification']):
-            return False
+        from .artifact_roles import verify_retained_artifacts
+        import zog.build_record as library
+        verify_retained_artifacts(library,bundle,paths,development=(record.get('policy') or {}).get('integrity_policy','full')!='full')
         # Cross-check captured recipe policy and frozen recipe bytes, not the
         # currently installed implementation (which may be a successor).
         recipe = _json(artifacts/data['recipe']['digest'][7:])
@@ -662,6 +665,13 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         status = _json(attempt/'status.json')
         if status.get('status') != 'released' or status.get('pipeline_id',record['pipeline_id']) != record['pipeline_id']:
             raise ImageBuildError(f'{attempt}: abandoned attempt is not terminal released')
+        # Provisional shared lifecycle receipts do not prove finite-job cleanup
+        # or protected footprint absence. Fail closed until the actual reviewed
+        # shared job/status/prune contract is available.
+        if ((record.get('policy') or {}).get('compilation_environment')=='shared'
+                or _present(attempt/'shared-compilation')
+                or any(_present(p/'shared-workspace.json') for p in _directories(attempt/'packages'))):
+            raise ImageBuildError(f'{attempt}: shared reclamation requires authoritative job, workspace and root footprint release evidence')
         # Only these fixed metadata owners are known to the current producer.
         packages = _directories(attempt/'packages')
         scopes = [(attempt, ('composed','probe-root','probe-source','probe-output'))]
@@ -761,7 +771,7 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
             control = getattr(getattr(builder.runner,'execute',None),'control',None) if has_abandoned else None
             if has_abandoned and control is None and any(
                     _present(builder.state/name) and any((builder.state/name).iterdir())
-                    for name in ('build-job','build-resource')):
+                    for name in ('build-job','build-resource','build-shared')):
                 raise ImageBuildError('configured controller required to classify retained Project resources')
             if control is not None:
                 from zog.box_control.locking import ProjectLock

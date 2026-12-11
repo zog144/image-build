@@ -20,6 +20,46 @@ def input_manifest(request):
     return identity(record)
 
 
+
+def shared_input_binding(request, checkpoint, state_dir):
+    """Read explicit package checkpoint owner; never write to compiler root."""
+    from .shared_compilation import CONTRACT, _read
+    owner=Path(checkpoint).parent
+    base=Path(state_dir).resolve()/'image-build'
+    if (owner.resolve()!=owner.absolute() or owner.parent.name!='packages'
+            or owner.parent.parent.parent!=base/'attempts'):
+        raise ImageBuildError('foreign shared command checkpoint owner')
+    attempt=owner.parent.parent
+    opened=_read(owner/'shared-workspace.json')
+    prepared=_read(owner/'prepared.json')
+    binding=_read(attempt/'shared-compilation'/'binding.json')
+    work=opened.get('request',{})
+    root=prepared.get('shared_root',{})
+    receipt=opened.get('receipt',{})
+    compiler=base/'generations'/binding['compiler_generation']/'root'
+    if (binding.get('contract')!=CONTRACT or binding.get('attempt_id')!=attempt.name
+            or binding.get('root_id')!=identity(dict(pipeline=binding['pipeline_id'],
+                attempt=attempt.name,contract=CONTRACT))[:32]
+            or request.root!=compiler or binding.get('compiler_root')!=str(compiler)
+            or request.source!=owner/'source' or request.output!=owner/'output'
+            or request.read_only_root is not True or request.network_access is not False
+            or root!=dict(root_id=binding['root_id'],compiler_generation=binding['compiler_generation'],
+                         compiler_manifest_identity=binding['compiler_manifest_identity'],prefix=work.get('prefix'))
+            or prepared.get('inputs',{}).get('compilation_environment')!='shared'
+            or prepared['inputs'].get('shared_prefix')!=root['prefix']
+            or work!=dict(operation='workspace-open',root_id=binding['root_id'],package=owner.name,
+                          source=str(request.source),output=str(request.output),
+                          preparation_identity=identity(prepared),prefix=root['prefix'])
+            or opened.get('request_id')!=identity(work)
+            or receipt.get('request_id')!=opened['request_id']
+            or receipt.get('root_id')!=binding['root_id'] or receipt.get('state')!='ready'):
+        raise ImageBuildError('shared command preparation or workspace binding differs')
+    if identity(_read(compiler.parent/'manifest.json'))!=binding['compiler_manifest_identity']:
+        raise ImageBuildError('shared compiler manifest identity differs')
+    return dict(root_id=binding['root_id'],workspace_request=opened['request_id'],
+                preparation_identity=identity(prepared),package=owner.name,prefix=root['prefix'])
+
+
 def configured_runner(path, state_dir):
     from zog.box_control import BoxControl, Project
     from zog.box_control.runtime.root_control import RootControlSystemdTransport

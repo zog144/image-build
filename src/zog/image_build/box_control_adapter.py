@@ -142,6 +142,18 @@ class BoxControlExecutionAdapter:
         from zog.box_control.locking import ProjectLock
         from .trace_records import capture_request, capture_observation
         checkpoint = Path(checkpoint)
+        directory=checkpoint.parent
+        if (checkpoint.is_symlink() or directory.is_symlink()
+                or directory.resolve()!=directory.absolute()):
+            raise ImageBuildError('command checkpoint owner is redirected')
+        # A shared root is the published compiler, not a resource-record owner.
+        # Refuse even direct adapter use until the finite-job ABI is delivered.
+        if (directory/'shared-workspace.json').exists() or (directory/'shared-workspace.json').is_symlink():
+            from .configuration import shared_input_binding
+            shared_input_binding(request,checkpoint,self.control.project.state_dir)
+            raise ImageBuildError('shared finite-job execution contract not available; no isolated fallback')
+        if request.root.parent!=directory.resolve():
+            raise ImageBuildError('isolated command checkpoint does not own prepared root')
         with ProjectLock(checkpoint.with_suffix('.lock')):
             intent = json.loads(json.dumps(asdict(request),default=str,allow_nan=False))
             manifest_id = self.input_manifest_id(request) if callable(self.input_manifest_id) else self.input_manifest_id
@@ -151,7 +163,7 @@ class BoxControlExecutionAdapter:
             binding = {'request':intent,'configuration':config}
             capture_request(checkpoint.with_name(checkpoint.name.removesuffix('.controller.json') + '.log'), request, config)
             # One shared registration across this package's sequential commands.
-            resources_path = request.root.parent / 'controller-resources.json'
+            resources_path = directory / 'controller-resources.json'
             with ProjectLock(resources_path.with_suffix('.lock')):
                 registration = dict(prepared_root=str(request.root),source_directory=str(request.source),
                                     output_directory=str(request.output),input_manifest_id=manifest_id,
@@ -163,7 +175,7 @@ class BoxControlExecutionAdapter:
                     resource = {'resource_id':uuid.uuid4().hex,'registration':registration}
                     replace_json(resources_path,resource)
                 if not checkpoint.exists():
-                    self._register(resource['resource_id'], registration, request.root.parent)
+                    self._register(resource['resource_id'], registration, directory)
             rid = resource['resource_id']
             if checkpoint.exists():
                 saved = json.loads(checkpoint.read_text())

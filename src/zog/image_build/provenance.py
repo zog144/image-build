@@ -137,27 +137,8 @@ class Provenance:
         value = self.integrity_policy if integrity_policy is None else integrity_policy
         from .integrity import policy
         policy(value)
-        skipped=set()
-        if value!='full':
-            # Acquisition/capture already checks original pinned archive bytes.
-            # Do not re-read historical source archives or rootfs tar on every
-            # graph traversal. Metadata artifacts and record IDs stay hashed.
-            for record in bundle['records'].values():
-                data=record['data']
-                if record['kind']=='source-selection':
-                    skipped.update(a['digest'] for a in data['archives'])
-                elif record['kind']=='generation':
-                    skipped.add(data['artifact']['digest'])
-            sizes={a['digest']:a['size'] for record in bundle['records'].values()
-                   for a in artifact_references(record) if a['size'] is not None}
-            for key in skipped:
-                path=paths[key]
-                if not path.is_file() or path.is_symlink() or (key in sizes and path.stat().st_size!=sizes[key]):
-                    raise ImageBuildError('retained provenance archive unavailable')
-            paths={key:path for key,path in paths.items() if key not in skipped}
-        report = self.library.verify_artifacts(bundle, paths)
-        if any(a['status'] != ('not-provided' if a['digest'] in skipped else 'verified') for a in report['artifact_verification']):
-            raise ImageBuildError('required provenance artifact unavailable or changed')
+        from .artifact_roles import verify_retained_artifacts
+        verify_retained_artifacts(self.library,bundle,paths,development=value!='full')
         return bundle
 
     def verify_output(self, binding, package, result, *, integrity_policy=None):
