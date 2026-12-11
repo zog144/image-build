@@ -170,3 +170,35 @@ def discard_staging(path):
     writable_tree(path)
     shutil.rmtree(path)
     sync_directory(path.parent)
+
+
+def sync_inventory(root, rows):
+    """Sync newly written files and directory entries using existing inventory.
+
+    Caller owns a quiescent tree. No content reads or recursive discovery.
+    Symlink leaves are made durable through their parent directory.
+    """
+    root=Path(root)
+    directories={root}
+    for row in rows:
+        target=root/relative(row['path'])
+        if any(p.is_symlink() for p in (target.parent,*target.parent.parents)
+               if p==root or root in p.parents):
+            raise ImageBuildError('sync inventory traverses symlink: '+str(target))
+        if row['kind']=='file':
+            fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise ImageBuildError('sync inventory file type differs: '+str(target))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        elif row['kind']=='directory':
+            if target.is_symlink() or not target.is_dir():
+                raise ImageBuildError('sync inventory directory type differs: '+str(target))
+            directories.add(target)
+        elif row['kind']!='symlink' or not target.is_symlink():
+            raise ImageBuildError('sync inventory symlink type differs: '+str(target))
+        directories.add(target.parent)
+    for directory in sorted(directories,key=lambda p:(len(p.parts),str(p)),reverse=True):
+        sync_directory(directory)

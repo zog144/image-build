@@ -39,6 +39,9 @@ class PipelineMixin:
             policy=dict(policy or {},compilation_environment='shared',shared_root_contract='zog-shared-compilation-v1')
         if self.fresh_verification:
             policy=dict(policy or {},compilation_environment='isolated',fresh_verification=True)
+        default_diagnostics=self.integrity_policy=='full'
+        if self.dependency_diagnostics!=default_diagnostics:
+            policy=dict(policy or {},dependency_diagnostics=self.dependency_diagnostics)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):

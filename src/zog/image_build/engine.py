@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from .errors import ImageBuildError
-from .filesystem import inventory, merge, sync_directory, sync_tree, write_json, ensure_directory, discard_staging
+from .filesystem import inventory, merge, sync_directory, sync_tree, write_json, ensure_directory, discard_staging, sync_inventory
 from .metadata import identity, load_packages, order
 from .runner import BoxControlRunner
 from .sources import stage
@@ -83,7 +83,7 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
@@ -92,6 +92,9 @@ class ImageBuild(PipelineMixin):
         if type(fresh_verification)!=bool or (fresh_verification and self.compilation_environment!='isolated'):
             raise ImageBuildError('fresh verification requires isolated compilation')
         self.fresh_verification=fresh_verification
+        self.dependency_diagnostics=(self.integrity_policy==FULL if dependency_diagnostics is None else dependency_diagnostics)
+        if type(self.dependency_diagnostics)!=bool:
+            raise ImageBuildError('dependency diagnostics must be boolean')
         if (provenance is not None and self.integrity_policy != FULL
                 and getattr(provenance.library,'DEVELOPMENT_GENERATION_CONTRACT',None) != 'development-generation-v1'):
             raise ImageBuildError('development generation Build Record companion required')
@@ -310,6 +313,38 @@ class ImageBuild(PipelineMixin):
             self._publish_observation_snapshot(selection)
         return selection
 
+    def _direct_composition_root(self,attempt,inputs):
+        """Reserve the exact unpublished generation for this attempt.
+
+        Never adopt a staging tree from another attempt. Durable ownership
+        record precedes composition; a partially composed root can be rebuilt
+        from retained package outputs by the same attempt.
+        """
+        base=self.state/'image-build'
+        pending=base/'publication'/identity(inputs)
+        binding=dict(schema=1,attempt=attempt.name,pipeline=self._pipeline_record['pipeline_id'],
+                     generation=identity(inputs),inputs=inputs)
+        intent=attempt/'direct-publication.json'
+        if intent.exists():
+            if intent.is_symlink() or json.loads(intent.read_text())!=binding:
+                raise ImageBuildError('direct publication intent differs')
+        else:
+            if pending.exists() or pending.is_symlink():
+                raise ImageBuildError('unowned publication candidate already exists: '+str(pending))
+            write_json(intent,binding)
+        if pending.is_symlink():
+            raise ImageBuildError('publication candidate is a symlink')
+        ensure_directory(pending)
+        owner=pending/'owner.json'
+        if owner.exists():
+            if owner.is_symlink() or json.loads(owner.read_text())!=binding:
+                raise ImageBuildError('publication candidate belongs to another attempt')
+        elif any(pending.iterdir()):
+            raise ImageBuildError('publication candidate has no owner binding')
+        else:
+            write_json(owner,binding)
+        return pending/'root'
+
     def _publish_development(self, root, inputs, kind, details, assembly):
         """Metadata comparison on every path; one optional destination hash capture."""
         from .rootfs_compatibility import validate_manifest, derive, FIELD
@@ -342,7 +377,50 @@ class ImageBuild(PipelineMixin):
         pending=publication/fingerprint
         manifest=dict(schema=SCHEMA,generation=fingerprint,kind=kind,inputs=inputs,
                       filesystem_integrity=describe(value),outputs=outputs,**details)
-        if pending.exists() or pending.is_symlink():
+        direct = Path(root)==pending/'root'
+        if direct:
+            # _compose already made all new bytes durable and recorded its
+            # exact metadata inventory. No composed-root copy or second sync.
+            if pending.is_symlink() or (pending/'owner.json').is_symlink():
+                raise ImageBuildError('direct publication candidate redirected')
+            owner=json.loads((pending/'owner.json').read_text())
+            if owner.get('generation')!=fingerprint or owner.get('inputs')!=inputs:
+                raise ImageBuildError('direct publication owner differs')
+            composition=json.loads((pending/'root.composition.json').read_text())
+            if composition['outputs']!=outputs:
+                raise ImageBuildError('direct publication composition differs')
+            capture=pending/'publication-inventory.json'
+            if value==FINAL:
+                if capture.exists():
+                    captured=json.loads(capture.read_text())
+                    validate_rows(captured,hashes=True)
+                else:
+                    captured=inventory(root)
+                    if metadata_rows(captured)!=outputs:
+                        raise ImageBuildError('generation metadata changed while preparing publication')
+                    write_json(capture,captured)
+                if metadata_rows(captured)!=outputs:
+                    raise ImageBuildError('retained publication inventory differs')
+                manifest['outputs']=captured
+            if assembly is not None:
+                from .generation_provenance import finish_development
+                attempt,binding=assembly
+                manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest)
+            saved_path=pending/'manifest.json'
+            if saved_path.exists():
+                if saved_path.is_symlink() or json.loads(saved_path.read_text())!=manifest:
+                    raise ImageBuildError('retained direct publication manifest differs')
+            else:
+                write_json(saved_path,manifest)
+            # Re-establish metadata barriers after a visible rename with a
+            # lost directory fsync; never traverse/sync the root again.
+            for path in (pending/'owner.json',pending/'root.composition.json',capture,saved_path):
+                if path.exists():
+                    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+                    try: os.fsync(fd)
+                    finally: os.close(fd)
+            sync_directory(pending)
+        elif pending.exists() or pending.is_symlink():
             try:
                 retained=self._select(pending)
             except ImageBuildError:
@@ -531,8 +609,19 @@ class ImageBuild(PipelineMixin):
                     "schema": 1, "policy": "declared-notice-read-bits-v1",
                     "changes": prepare_readability(package, source)})
                 output.mkdir()
-                sync_tree(package_dir)
-                write_json(prepared,shared.prepared(package_dir,inputs) if shared else {"inputs": inputs, "root": self._tree(environment)})
+                if self.integrity_policy==FULL:
+                    sync_tree(package_dir)
+                    root_rows=None if shared else self._tree(environment)
+                else:
+                    # Only newly prepared source and isolated root bytes need
+                    # barriers. Shared root belongs to the controller.
+                    sync_inventory(source,self._tree(source))
+                    sync_directory(output)
+                    root_rows=None if shared else self._tree(environment)
+                    if not shared:
+                        sync_inventory(environment,root_rows)
+                    sync_directory(package_dir)
+                write_json(prepared,shared.prepared(package_dir,inputs) if shared else {"inputs": inputs, "root": root_rows})
             else:
                 recorded = json.loads(prepared.read_text())
                 if shared:
@@ -642,14 +731,17 @@ class ImageBuild(PipelineMixin):
                 "integration": package.integration,
             }
             if licensing: result["licensing"] = licensing
-            if shared:
+            if self.dependency_diagnostics:
                 from .dependency_diagnostics import inspect
                 available={n:r['outputs'] for n,r in toolchain.manifest.get('packages',{}).items()}
                 available.update({n:r['outputs'] for n,r in built.items()})
                 available[name]=outputs
                 implicit_base=set(toolchain.manifest.get('packages',{}))-set(built)
                 result['dependency_diagnostics']=inspect(name,output,outputs,available,set(dependencies)|implicit_base)
-            sync_tree(output)
+            if self.integrity_policy==FULL:
+                sync_tree(output)
+            else:
+                sync_inventory(output,outputs)
             write_json(package_dir / "result.json", result)
             if self.provenance:
                 provenance_binding=self.provenance.finish(package_dir,result=result)
@@ -680,8 +772,13 @@ class ImageBuild(PipelineMixin):
         root.mkdir()
         for name in selected:
             merge(built[name]["root"], root, compose_info=True, content_hashes=self.integrity_policy==FULL)
-        sync_tree(root)
-        write_json(composition, {"inputs": binding, "outputs": self._tree(root)})
+        if self.integrity_policy==FULL:
+            sync_tree(root)
+            outputs=self._tree(root)
+        else:
+            outputs=self._tree(root)
+            sync_inventory(root,outputs)
+        write_json(composition, {"inputs": binding, "outputs": outputs})
         return {
             name: {k: v for k, v in built[name].items() if k != "root"}
             for name in selected
@@ -886,7 +983,10 @@ class ImageBuild(PipelineMixin):
             if self.provenance and self.provenance.generation_contract:
                 from .generation_provenance import prepare, finish
                 assembly = prepare(self.provenance, attempt, packages, targets, built, inputs, integrity_policy=self.integrity_policy)
-            records = self._compose(packages, targets, built, attempt / "composed")
+            root=attempt/'composed'
+            if self.integrity_policy!=FULL:
+                root=self._direct_composition_root(attempt,inputs)
+            records = self._compose(packages, targets, built, root)
             details = {"packages": records}
             development_assembly = None
             if self.provenance and self.provenance.generation_contract:
@@ -895,7 +995,7 @@ class ImageBuild(PipelineMixin):
                 else:
                     development_assembly = (attempt,assembly)
             result = (self._publish(attempt / "composed", inputs, inputs["kind"], details)
-                      if self.integrity_policy==FULL else self._publish(attempt / "composed",inputs,inputs["kind"],details,development_assembly=development_assembly))
+                      if self.integrity_policy==FULL else self._publish(root,inputs,inputs["kind"],details,development_assembly=development_assembly))
             if not validation_only:
                 self._activate(result, "active")
             write_json(
