@@ -386,7 +386,8 @@ class RemoteOperations:
             Path(state)
             / "image-build"
             / "generations"
-            / generation
+            / generation,
+            **({'integrity_policy':self.builder.integrity_policy} if self.builder.integrity_policy!='full' else {})
         )
 
     def _generation(self, generation):
@@ -570,6 +571,7 @@ class RemoteOperations:
             dependency_replacements=self.builder.dependency_replacements,
             provenance=self.builder.provenance,
             source_mirror=self.builder.source_mirror,
+            integrity_policy=self.builder.integrity_policy,
         )
 
     def _builder_for_recipe_snapshot(self, snapshot):
@@ -1063,6 +1065,7 @@ class RemoteOperations:
                     ),
                     "generation_inventory_digest": "sha256:"
                     + identity(selection.manifest["outputs"]),
+                    **({"filesystem_integrity":selection.manifest["filesystem_integrity"]} if "filesystem_integrity" in selection.manifest else {}),
                 })
                 result["provenance"] = {
                     key: selection.manifest[key]
@@ -1504,6 +1507,7 @@ class RemoteOperations:
             "inventory_count": len(generation_inventory),
             "inventory_truncated": len(generation_inventory) > MAX_INVENTORY_ITEMS,
             "inventory_digest": "sha256:" + identity(generation_inventory),
+            **({"filesystem_integrity":selection.manifest["filesystem_integrity"]} if "filesystem_integrity" in selection.manifest else {}),
         }
         result["provenance"] = {
             key: selection.manifest[key]
@@ -1518,6 +1522,8 @@ class RemoteOperations:
         if (
             self.builder.provenance is not None
             and self.builder.provenance.generation_contract
+            and self.builder.integrity_policy=='full'
+            and 'filesystem_integrity' not in selection.manifest
         ):
             try:
                 snapshot = self.builder.selected_observation_snapshot(
@@ -1647,7 +1653,8 @@ class RemoteOperations:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(script, target)
             prepared = {
-                "root": inventory(root),
+                "root": self.builder._tree(root),
+                **({"integrity_policy":self.builder.integrity_policy} if self.builder.integrity_policy!="full" else {}),
                 "binding": {
                     "contract": DIAGNOSTIC_SCHEMA,
                     "source_revision": self.source_revision,
@@ -1946,6 +1953,7 @@ def main():
         help="absolute read-only historical state root used only by pipeline.inspect",
     )
     parser.add_argument("--controller-config", type=Path)
+    parser.add_argument("--integrity-policy", choices=("full","development","development-final-sha256"), default="full")
     parser.add_argument("--source-mirror-config", type=Path)
     parser.add_argument("--provenance-host-id")
     parser.add_argument("--provenance-project-id")
@@ -2052,6 +2060,7 @@ def main():
         runner=runner,
         source_mirror=source_mirror,
         provenance=provenance,
+        integrity_policy=args.integrity_policy,
     )
     adapter = RemoteOperations(
         builder,

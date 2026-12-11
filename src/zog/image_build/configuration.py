@@ -13,7 +13,9 @@ def input_manifest(request):
     if not prepared.exists():
         raise ImageBuildError('engine preparation manifest is required')
     record = json.loads(prepared.read_text())
-    if record['root'] != inventory(request.root):
+    from .integrity import from_inputs, matches
+    value=from_inputs(record.get('inputs',record))
+    if not matches(request.root,record['root'],value):
         raise ImageBuildError('prepared root differs from recorded inputs')
     return identity(record)
 

@@ -137,7 +137,7 @@ def test_capability_contract_declares_generic_submit_and_worker_boundary(tmp_pat
     build_record = runtime["profiles"]["provenance"]["components"][0]
     assert build_record["repository"] == "zog144/build-record"
     assert build_record["validated_revision"] == (
-        "a866c9c4b0dd385045f00ce2de7d809f5b67c104"
+        "e81b9cb6e3ceceeee56aa678bf0a7aaf10402fb7"
     )
     assert build_record["version"] == "0.8.2"
     assert build_record["source_subdir"] == "src"

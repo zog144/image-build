@@ -17,11 +17,12 @@ from .filesystem import inventory
 FIELD = 'application_software_compatibility'
 
 
-def derive(built, architecture, *, readelf='readelf'):
+def derive(built, architecture, *, readelf='readelf', integrity_policy='full'):
     files = {}
     for record in built.values():
         root = Path(record['root']).resolve()
-        if inventory(root) != record['outputs']:
+        from .integrity import matches
+        if not matches(root,record['outputs'],integrity_policy):
             raise ImageBuildError('compatibility package inventory changed')
         for entry in record['outputs']:
             name = entry['path']
@@ -84,7 +85,7 @@ def derive(built, architecture, *, readelf='readelf'):
             if head.startswith(b'\x7fELF') and (len(head) != 20 or head[:6] != b'\x7fELF\x02\x01'
                     or int.from_bytes(head[18:20], 'little') != machine):
                 raise ImageBuildError('rootfs library architecture differs')
-        observed = scan(record['root'], entries, {}, readelf=readelf)
+        observed = scan(record['root'], entries, {}, readelf=readelf,content_hashes=integrity_policy=='full')
         if observed['issues']:
             raise ImageBuildError('rootfs library inspection incomplete')
         for relation in observed['relationships']:

@@ -33,6 +33,8 @@ class PipelineMixin:
             policy=dict(policy or {},provenance=self.provenance.configuration())
         if self.source_mirror is not None:
             policy=dict(policy or {},source_mirror=self.source_mirror.configuration())
+        if self.integrity_policy!='full':
+            policy=dict(policy or {},integrity_policy=self.integrity_policy)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -46,6 +48,7 @@ class PipelineMixin:
             return self._prepare_pipeline(operation, selection, owner=owner, **arguments)
 
     def _prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
+        self._require_selection_policy(selection)
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:
@@ -134,7 +137,7 @@ class PipelineMixin:
         if record['policy'] != self._policy():
             raise ImageBuildError('pipeline execution policy changed')
         if record['status'] == 'complete':
-            return self._verify_generation(read_selection(self.state / 'image-build' / 'generations' / record['generation']))
+            return self._verify_generation(self._select(self.state / 'image-build' / 'generations' / record['generation']))
         old_packages = self.package_dir
         self.package_dir = directory / 'package'
         self._pipeline_path, self._pipeline_record = directory, record
@@ -145,7 +148,7 @@ class PipelineMixin:
             # the remote adapter already read this immutable generation before
             # prepare_pipeline. Fresh-process resume always reads it here.
             selection = (_validated_selection if _validated_selection is not None
-                         else read_selection(record['selection']))
+                         else self._select(record['selection']))
             if record['operation'] == 'bootstrap':
                 result = self._bootstrap(selection, record['arguments']['stages'])
             elif record['operation'] in ('image', 'seed-check', 'native-check'):
@@ -221,7 +224,7 @@ class PipelineMixin:
                     resource = json.loads(registration.read_text())
                     output = Path(resource['registration']['output_directory'])
                     sync_tree(output)
-                    write_json(owner / 'retained-output.json', {'outputs': inventory(output)})
+                    write_json(owner / 'retained-output.json', {'outputs': self._tree(output)})
                     self._release_resources(owner)
                 write_json(attempt / 'status.json', {'status': 'released'})
             record['status'] = 'released'

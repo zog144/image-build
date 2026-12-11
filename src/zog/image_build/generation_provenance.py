@@ -12,6 +12,7 @@ from .filesystem import ensure_directory, inventory, write_json
 from .info_index import POLICY
 from .metadata import identity, order
 from .provenance import _now
+from .integrity import FULL, from_inputs, matches, describe
 
 ASSEMBLY_PACKAGE = '@rootfs-assembly'
 FORMAT = 'image-build-rootfs-ustar-all-root-v1'
@@ -47,7 +48,7 @@ def _same_pointer(path, value):
     write_json(path, value)
 
 
-def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_materials=(), composition_actions=()):
+def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_materials=(), composition_actions=(), integrity_policy=FULL):
     """Bind exact installed outputs and assembler before composition starts."""
     selected = order(packages, targets, runtime_only=True)
     bindings = []
@@ -56,7 +57,7 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
         reference = result.get('provenance')
         if reference is None:
             raise ImageBuildError('generation package has no provenance binding')
-        if inventory(result['root']) != result['outputs']:
+        if not matches(result['root'],result['outputs'],integrity_policy):
             raise ImageBuildError('generation package output changed')
         p.verify_output(reference, name, result)
         bindings.append(reference)
@@ -67,17 +68,18 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
     generation = identity(owner_inputs)
     files = [p._file('image_build/'+file.name, file)
              for file in sorted(Path(__file__).parent.glob('*.py'))]
-    recipe = p._bytes('assembly-recipe.json', dict(schema=1, format=FORMAT,
+    fmt=FORMAT if integrity_policy==FULL else 'development-rootfs-inventory-v1'
+    recipe = p._bytes('assembly-recipe.json', dict(schema=1, format=fmt,
         owner_inputs=owner_inputs, package_order=selected, packages=bindings,
         composition_policy=POLICY, files=files,
         actions=['merge selected runtime outputs in package_order',
                  'compose usr/share/info/dir using composition_policy',
                  *(['omit only security.selinux host labels during copying; bind omission evidence; reject all other xattrs'] if composition_materials else []),
                  *composition_actions,
-                 'normalize archive uid/gid and mtime to zero; preserve file modes and symlink targets']))
+                 ('normalize archive uid/gid and mtime to zero; preserve file modes and symlink targets' if integrity_policy==FULL else 'publish directory with explicit development filesystem integrity policy; no rootfs archive')]))
     inputs = p._record('build-inputs', dict(package=ASSEMBLY_PACKAGE, step='assemble',
         purpose='assembly', sources=[], recipe=recipe, patches=[],
-        target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':FORMAT},
+        target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':fmt, **({'integrity_policy':integrity_policy} if integrity_policy!=FULL else {})},
         environment={}, materials=files + list(composition_materials), dependencies=bindings))
     owner_id = json.dumps([p.host_id, p.project_id, attempt.name, ASSEMBLY_PACKAGE], separators=(',', ':'))
     prepared = _intent(p, directory/'preparing.json', 'attempt-start',
@@ -135,7 +137,9 @@ def finish(p, attempt, binding, root, *, verification=()):
 
 
 def verify(p, selection):
-    """Validate the owner pointer, canonical closure and current directory contents."""
+    """Validate the owner pointer and the policy-specific canonical closure."""
+    if from_inputs(selection.manifest["inputs"])!=FULL:
+        return verify_development(p,selection)
     pointer = selection.manifest.get('build_record')
     if not isinstance(pointer, dict):
         raise ImageBuildError('generation has no canonical provenance; explicit legacy use requires an unconfigured owner')
@@ -144,7 +148,10 @@ def verify(p, selection):
             or pointer['host_id'] != p.host_id or pointer['project_id'] != p.project_id
             or pointer['generation'] != selection.generation):
         raise ImageBuildError('generation provenance pointer scope differs')
-    bundle = p._verify([pointer['record']])
+    # A historical full generation consumed by an explicitly development
+    # builder keeps its full evidence but does not rehash its filesystem.
+    value=getattr(p,'integrity_policy',FULL)
+    bundle = p._verify([pointer['record']],integrity_policy=value)
     p.verify_scope(bundle)
     records = bundle['records']
     root = records[pointer['record']]
@@ -169,8 +176,9 @@ def verify(p, selection):
     if recipe.get('owner_inputs') != selection.manifest['inputs'] or recipe.get('format') != FORMAT:
         raise ImageBuildError('generation owner inputs differ from frozen assembly')
     from .installed_verification import validate as validate_reports
-    validate_reports(p, pointer, selection.root, recipe['owner_inputs'],
-                     root['data']['verification'], execution=selection.manifest.get('verification_execution'))
+    if value==FULL:
+        validate_reports(p, pointer, selection.root, recipe['owner_inputs'],
+                         root['data']['verification'], execution=selection.manifest.get('verification_execution'))
     packages = selection.manifest.get('packages', {})
     ordered = recipe['package_order']
     if set(ordered) != set(packages) or len(ordered) != len(packages):
@@ -184,9 +192,91 @@ def verify(p, selection):
         raise ImageBuildError('generation package bindings differ from assembly')
     content = _read(p.root/'artifacts'/root['data']['content_manifest']['digest'][7:])
     from .host_export import records as root_records
-    if (content != dict(schema=1, format=FORMAT, entries=root_records(selection.root))
-            or selection.manifest['outputs'] != inventory(selection.root)):
-        raise ImageBuildError('generation contents differ from canonical inventory')
+    if value==FULL:
+        if (content != dict(schema=1, format=FORMAT, entries=root_records(selection.root))
+                or selection.manifest['outputs'] != inventory(selection.root)):
+            raise ImageBuildError('generation contents differ from canonical inventory')
+    else:
+        expected=[dict(row,uid=0,gid=0) for row in selection.manifest['outputs']]
+        from .integrity import tree,metadata_rows
+        if content!=dict(schema=1,format=FORMAT,entries=expected) or tree(selection.root,value)!=metadata_rows(selection.manifest['outputs']):
+            raise ImageBuildError('historical generation metadata differs')
+    return bundle
+
+
+def finish_development(p, attempt, binding, manifest):
+    """No root archive or fabricated filesystem digest; bind actual inventory JSON."""
+    directory=attempt/'assembly'
+    value=from_inputs(manifest['inputs'])
+    if value==FULL or _read(directory/'prepared.json')!=binding:
+        raise ImageBuildError('development assembly binding differs')
+    graph=p._verify([binding['prepared']],integrity_policy=value)['records']
+    inputs=graph[binding['inputs']]['data']
+    if inputs['options'].get('integrity_policy')!=value or binding['generation']!=manifest['generation']:
+        raise ImageBuildError('development assembly policy differs')
+    inventory_asset=p._bytes('development-rootfs-inventory.json',dict(schema=1,
+        integrity=manifest['filesystem_integrity'],entries=manifest['outputs']))
+    output=p._record('package-output',dict(package=ASSEMBLY_PACKAGE,attempt=binding['prepared'],
+        artifacts=[inventory_asset]),['Development rootfs inventory; no complete archive or verified contents claim.'])
+    result=_intent(p,directory/'finalizing.json','attempt-result',
+        dict(attempt=binding['prepared'],outcome='succeeded',outputs=[output],jobs=[],
+             traces=[dict(host_id=p.host_id,build_id=binding['build_id'])],
+             summary='image-build published development inventory; full filesystem verification deferred'),clock='finished_at')
+    record=p._record('development-generation',dict(
+        generation_id=json.dumps([p.host_id,p.project_id,binding['generation']],separators=(',',':')),
+        assembly_result=result,packages=inputs['dependencies'],integrity_policy=value,inventory=inventory_asset),
+        ['No rootfs archive; filesystem contents not reverified in development.'])
+    pointer=dict(binding,record=record,result=result,output=output)
+    p._verify([record],integrity_policy=value)
+    _same_pointer(directory/'generation.json',pointer)
+    return pointer
+
+
+def verify_development(p, selection):
+    value=from_inputs(selection.manifest['inputs'])
+    pointer=selection.manifest.get('build_record')
+    keys={'schema','host_id','project_id','generation','build_id','prepared','inputs','record','result','output'}
+    if (not isinstance(pointer,dict) or set(pointer)!=keys or pointer['schema']!=1
+            or pointer['host_id']!=p.host_id or pointer['project_id']!=p.project_id
+            or pointer['generation']!=selection.generation):
+        raise ImageBuildError('development generation pointer scope differs')
+    bundle=p._verify([pointer['record']],integrity_policy=value)
+    p.verify_scope(bundle)
+    records=bundle['records']
+    root=records[pointer['record']]
+    result=records[pointer['result']]
+    start=records[pointer['prepared']]
+    inputs=records[pointer['inputs']]
+    output=records[pointer['output']]
+    if (root['kind']!='development-generation'
+            or root['data']['generation_id']!=json.dumps([p.host_id,p.project_id,selection.generation],separators=(',',':'))
+            or root['data']['integrity_policy']!=value or root['data']['assembly_result']!=pointer['result']
+            or result['kind']!='attempt-result' or result['data']['attempt']!=pointer['prepared']
+            or result['data']['outcome']!='succeeded' or result['data']['outputs']!=[pointer['output']]
+            or start['kind']!='attempt-start' or start['data']['inputs']!=pointer['inputs']
+            or inputs['kind']!='build-inputs' or inputs['data']['options'].get('owner_generation')!=selection.generation
+            or inputs['data']['options'].get('integrity_policy')!=value
+            or output['kind']!='package-output' or output['data']['package']!=ASSEMBLY_PACKAGE
+            or output['data']['artifacts']!=[root['data']['inventory']]):
+        raise ImageBuildError('development generation graph differs')
+    owner=json.loads(start['data']['attempt_id'])
+    if owner[3]!=ASSEMBLY_PACKAGE or pointer['build_id']!='attempt:'+owner[2]:
+        raise ImageBuildError('development assembly owner differs')
+    recipe=_read(p.root/'artifacts'/inputs['data']['recipe']['digest'][7:])
+    packages=selection.manifest['packages']
+    if (recipe['owner_inputs']!=selection.manifest['inputs'] or recipe['format']!='development-rootfs-inventory-v1'
+            or set(recipe['package_order'])!=set(packages) or len(recipe['package_order'])!=len(packages)):
+        raise ImageBuildError('development generation recipe differs')
+    bindings=[packages[name]['provenance'] for name in recipe['package_order']]
+    if root['data']['packages']!=bindings or recipe['packages']!=bindings:
+        raise ImageBuildError('development generation package bindings differ')
+    for name in recipe['package_order']:
+        p.verify_output(packages[name]['provenance'],name,packages[name],integrity_policy=value)
+    inventory_asset=_read(p.root/'artifacts'/root['data']['inventory']['digest'][7:])
+    expected=dict(schema=1,integrity=describe(value),entries=selection.manifest['outputs'])
+    if (selection.manifest.get('filesystem_integrity')!=describe(value) or inventory_asset!=expected
+            or not matches(selection.root,selection.manifest['outputs'],value,captured=True)):
+        raise ImageBuildError('development generation metadata differs')
     return bundle
 
 
@@ -237,7 +327,8 @@ def generation_roots(p, *, output=None, attempt=None, limit=100):
         generation = value.get('generation')
         if not isinstance(generation, str) or len(generation)!=64 or any(c not in '0123456789abcdef' for c in generation):
             raise ImageBuildError('invalid generation membership locator')
-        selection = read_selection(p.state/'image-build/generations'/generation)
+        selection = read_selection(p.state/'image-build/generations'/generation,
+                                   **({'integrity_policy':p.integrity_policy} if p.integrity_policy!=FULL else {}))
         bundle = verify(p, selection)
         actual = next((relation for k, member, relation in _members(bundle) if k==kind and member==key), None)
         expected = dict(schema=1, host_id=p.host_id, project_id=p.project_id,
