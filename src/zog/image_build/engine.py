@@ -549,7 +549,7 @@ class ImageBuild(PipelineMixin):
                     raise ImageBuildError(f"recorded package outputs changed: {name}")
                 if self.provenance and (package_dir/'provenance.json').exists():
                     with io_phase('package-provenance-finish',attempt=attempt.name,package=name):
-                    provenance_binding=self.provenance.finish(package_dir,result=result)
+                        provenance_binding=self.provenance.finish(package_dir,result=result)
                     result=dict(result,provenance={'output':provenance_binding['output'],'result':provenance_binding['result']})
                 elif self.provenance:
                     if 'provenance' not in result:
