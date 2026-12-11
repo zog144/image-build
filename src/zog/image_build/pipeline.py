@@ -57,6 +57,8 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline owner metadata must be an object')
         from .pins import validate
         pins = validate(self.package_dir, load_packages(self.package_dir))
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         pipelines = self.state / 'image-build' / 'pipelines'
         ensure_directory(pipelines)
         for path in pipelines.glob('*/pipeline.json'):

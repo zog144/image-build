@@ -293,6 +293,8 @@ def test_terminal_failed_build_requires_explicit_new_retry_and_can_use_new_revis
             row=json.loads(path.read_text());row['state']='released'
             write_json(path,row)
             write_json(owner/'controller-released.json',{'resource_id':rid})
+        config=lambda:dict(project_root=str(state.parent),socket_path=str(state.parent/'test.sock'))
+        fail_compile.configuration=config
         fail_compile.control=control
         fail_compile.release_resources=release_resources
     builder.runner = BoxControlRunner(execute=fail_compile)
@@ -332,6 +334,7 @@ def test_terminal_failed_build_requires_explicit_new_retry_and_can_use_new_revis
         return BuildExecutionResult("runtime", "invocation", 0, True, "journal:fixture")
 
     if with_release:
+        succeed.configuration=config
         succeed.control=control
         succeed.release_resources=release_resources
     builder.runner = BoxControlRunner(execute=succeed)

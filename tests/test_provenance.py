@@ -24,6 +24,9 @@ class ReleaseFixture:
         self.control=SimpleNamespace(project=self.project,systemd_transport=None,
             inspect_build_root=self.inspect,release_build_root=self.release)
 
+    def configuration(self):
+        return dict(project_root=str(self.state.parent),socket_path=str(self.state.parent/'test.sock'))
+
     def __call__(self,request):
         import uuid
         from zog.box_control.build_protocol import INHERITED_EXECUTION_CONTRACT

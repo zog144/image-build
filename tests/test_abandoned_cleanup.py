@@ -153,8 +153,13 @@ def test_controller_release_gate(prepared,fault):
         assert resource_id==rid
         return dict(resource_id=rid,state='ready' if fault=='ready-root' else 'released',
                     execution_identity={'uid':os.geteuid()+(fault=='foreign-peer'),'gid':os.getegid()})
-    control=SimpleNamespace(project=project,systemd_transport=None,inspect_build_root=inspect)
-    b.runner.execute=SimpleNamespace(control=control)
+    transport=SimpleNamespace(build_registration_status=lambda **kw: {'resource_id':kw['resource_id'],'state':'absent'})
+    control=SimpleNamespace(project=project,systemd_transport=transport,inspect_build_root=inspect)
+    config=dict(project_root=str(state.parent),socket_path=str(state.parent/'test.sock'))
+    b.runner.execute=SimpleNamespace(control=control,configuration=lambda:config)
+    # Explicit synthetic historical policy binding, never native record edits.
+    prior=b.inspect_pipeline(r['pipeline_id']);prior['policy']={'controller':config}
+    write_json(b._pipeline_directory(r['pipeline_id'])/'pipeline.json',prior)
     if fault!='pruned':
         write_json(state/'build-resource'/f'{rid}.json',dict(schema=1,entity='resource:'+rid,
             resource_id=rid,execution_contract=INHERITED_EXECUTION_CONTRACT,intent=intent,state='released'))
