@@ -102,6 +102,22 @@ class Provenance:
     def _file(self, name, path, expected=None):
         return _publish_artifact(self.root, source=Path(path), expected=expected, name=name)
 
+    def _source_artifact(self, name, path, expected):
+        """Avoid a redundant retained-source recopy in development.
+
+        Source acquisition has independently validated the pinned cache bytes.
+        Historical archive contents are not reverified under this policy.
+        This does not merge the two physical stores or change retention.
+        """
+        source=Path(path)
+        target=self.root/'artifacts'/expected[7:]
+        if self.integrity_policy!='full' and (target.exists() or target.is_symlink()):
+            if (source.is_symlink() or target.is_symlink() or not source.is_file()
+                    or not target.is_file() or source.stat().st_size!=target.stat().st_size):
+                raise ImageBuildError('retained source artifact unavailable or size differs')
+            return dict(name=name,digest=expected,size=target.stat().st_size)
+        return self._file(name,source,expected)
+
     def _record(self, kind, data, gaps=None):
         return self.store.put(self.library.make_record(kind, data, gaps=gaps))
 
@@ -259,7 +275,7 @@ class Provenance:
         entry = selected['packages'][package.name]
         if entry['sources'] != list(package.sources) or original['packages'][entry['project']]['recipes'][entry['recipe']] != entry['sources']:
             raise ImageBuildError('package sources differ from original monthly selection')
-        archives = [self._file(source['destination'], self.state/'image-build/sources'/source['sha256'],
+        archives = [self._source_artifact(source['destination'], self.state/'image-build/sources'/source['sha256'],
                     'sha256:'+source['sha256']) for source in package.sources]
         from .source_provenance import upstream_for, patch_sources
         declared_patches, patch_gaps = patch_sources(package, self.state)

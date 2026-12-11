@@ -20,6 +20,7 @@ from .pipeline import PipelineMixin
 from .artifacts import restore as restore_artifact
 from .info_index import POLICY as INFO_INDEX_POLICY
 from .integrity import FULL, FINAL, policy, from_inputs, metadata_rows, validate_rows, describe, tree
+from .io_accounting import phase as io_phase, copy_meter
 
 SCHEMA = 2
 
@@ -399,7 +400,8 @@ class ImageBuild(PipelineMixin):
                     captured=json.loads(capture.read_text())
                     validate_rows(captured,hashes=True)
                 else:
-                    captured=inventory(root)
+                    with io_phase('final-content-inventory',generation=fingerprint):
+                        captured=inventory(root)
                     if metadata_rows(captured)!=outputs:
                         raise ImageBuildError('generation metadata changed while preparing publication')
                     write_json(capture,captured)
@@ -546,6 +548,7 @@ class ImageBuild(PipelineMixin):
                 if result["inputs"] != inputs or result["outputs"] != self._tree(output):
                     raise ImageBuildError(f"recorded package outputs changed: {name}")
                 if self.provenance and (package_dir/'provenance.json').exists():
+                    with io_phase('package-provenance-finish',attempt=attempt.name,package=name):
                     provenance_binding=self.provenance.finish(package_dir,result=result)
                     result=dict(result,provenance={'output':provenance_binding['output'],'result':provenance_binding['result']})
                 elif self.provenance:
@@ -576,7 +579,9 @@ class ImageBuild(PipelineMixin):
                     environment=Path(toolchain.root)
                 else:
                     environment = package_dir / "root"
-                    shutil.copytree(toolchain.root, environment, symlinks=True)
+                    with io_phase('isolated-compiler-copy',attempt=attempt.name,package=name) as meter:
+                        shutil.copytree(toolchain.root, environment, symlinks=True,
+                                        **({'copy_function':copy_meter(meter)} if meter is not None else {}))
                     remove_inherited(environment, toolchain, inherited_replacements, integrity_policy=self.integrity_policy)
                     for dependency in dependencies:
                         if dependency in self.dependency_replacements:
@@ -598,12 +603,13 @@ class ImageBuild(PipelineMixin):
                             raise ImageBuildError(f"reserved build path conflict: {reserved}")
                         location.mkdir(exist_ok=True)
                 source, output = package_dir / "source", package_dir / "output"
-                acquisitions = stage(
-                    package,
-                    source,
-                    self.state / "image-build" / "sources",
-                    source_mirror=self.source_mirror,
-                )
+                with io_phase('source-acquisition-and-extraction',attempt=attempt.name,package=name):
+                    acquisitions = stage(
+                        package,
+                        source,
+                        self.state / "image-build" / "sources",
+                        source_mirror=self.source_mirror,
+                    )
                 write_json(
                     package_dir / "source-acquisition.json",
                     {"schema": 1, "sources": acquisitions},
@@ -639,7 +645,8 @@ class ImageBuild(PipelineMixin):
             if shared:
                 shared.workspace(package_dir,json.loads(prepared.read_text()))
             if self.provenance:
-                provenance_binding=self.provenance.prepare(self,package,package_dir,attempt,inputs,toolchain,built,dependencies)
+                with io_phase('package-provenance-prepare',attempt=attempt.name,package=name):
+                    provenance_binding=self.provenance.prepare(self,package,package_dir,attempt,inputs,toolchain,built,dependencies)
             command_directory=package_dir
             for phase, commands in package.steps.items():
                 if phase=='test' and package.integration.get('test_fixtures'):
@@ -673,14 +680,15 @@ class ImageBuild(PipelineMixin):
                                         'inputs':provenance_binding['inputs'],
                                         'owner_binding':str((package_dir/'provenance.json').relative_to(self.state/'image-build'))}} if self.provenance else {})})
                     try:
-                        self.runner.run(
-                            environment,
-                            source,
-                            output,
-                            command,
-                            package.environment,
-                            command_directory / (phase + "-" + str(command_index) + ".log"),
-                        )
+                        with io_phase('command-wait',attempt=attempt.name,package=name,command_phase=phase,index=command_index):
+                            self.runner.run(
+                                environment,
+                                source,
+                                output,
+                                command,
+                                package.environment,
+                                command_directory / (phase + "-" + str(command_index) + ".log"),
+                            )
                     except Exception as error:
                         if self.provenance:
                             self.provenance.command_failed(package_dir, log, error)
@@ -742,10 +750,11 @@ class ImageBuild(PipelineMixin):
                 available[name]=outputs
                 implicit_base=set(toolchain.manifest.get('packages',{}))-set(built)
                 result['dependency_diagnostics']=inspect(name,output,outputs,available,set(dependencies)|implicit_base)
-            if self.integrity_policy==FULL:
-                sync_tree(output)
-            else:
-                sync_inventory(output,outputs)
+            with io_phase('package-output-sync',attempt=attempt.name,package=name):
+                if self.integrity_policy==FULL:
+                    sync_tree(output)
+                else:
+                    sync_inventory(output,outputs)
             write_json(package_dir / "result.json", result)
             if self.provenance:
                 provenance_binding=self.provenance.finish(package_dir,result=result)
@@ -778,14 +787,18 @@ class ImageBuild(PipelineMixin):
         if root.exists():
             discard_staging(root)
         root.mkdir()
-        for name in selected:
-            merge(built[name]["root"], root, compose_info=True, content_hashes=self.integrity_policy==FULL)
-        if self.integrity_policy==FULL:
-            sync_tree(root)
-            outputs=self._tree(root)
-        else:
-            outputs=self._tree(root)
-            sync_inventory(root,outputs)
+        with io_phase('generation-composition',destination=str(root)) as meter:
+            for name in selected:
+                merge(built[name]["root"], root, compose_info=True, content_hashes=self.integrity_policy==FULL,
+                      **({'copy_file':copy_meter(meter)} if meter is not None else {}))
+        with io_phase('composition-inventory',destination=str(root)):
+            outputs=self._tree(root) if self.integrity_policy!=FULL else None
+        with io_phase('composition-sync',destination=str(root)):
+            if self.integrity_policy==FULL:
+                sync_tree(root)
+                outputs=self._tree(root)
+            else:
+                sync_inventory(root,outputs)
         write_json(composition, {"inputs": binding, "outputs": outputs})
         return {
             name: {k: v for k, v in built[name].items() if k != "root"}
@@ -992,7 +1005,8 @@ class ImageBuild(PipelineMixin):
             return result
         attempt = self._candidate("image")
         try:
-            built = self._build_set(packages, targets, toolchain, attempt)
+            with io_phase('package-build-set',attempt=attempt.name):
+                built = self._build_set(packages, targets, toolchain, attempt)
             if self.provenance and self.provenance.generation_contract:
                 from .generation_provenance import prepare, finish
                 assembly = prepare(self.provenance, attempt, packages, targets, built, inputs, integrity_policy=self.integrity_policy)
@@ -1007,8 +1021,9 @@ class ImageBuild(PipelineMixin):
                     details['build_record'] = finish(self.provenance, attempt, assembly, attempt / 'composed')
                 else:
                     development_assembly = (attempt,assembly)
-            result = (self._publish(attempt / "composed", inputs, inputs["kind"], details)
-                      if self.integrity_policy==FULL else self._publish(root,inputs,inputs["kind"],details,development_assembly=development_assembly))
+            with io_phase('generation-publication',attempt=attempt.name):
+                result = (self._publish(attempt / "composed", inputs, inputs["kind"], details)
+                          if self.integrity_policy==FULL else self._publish(root,inputs,inputs["kind"],details,development_assembly=development_assembly))
             if not validation_only:
                 self._activate(result, "active")
             write_json(
