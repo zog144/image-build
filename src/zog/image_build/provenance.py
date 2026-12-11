@@ -119,6 +119,8 @@ class Provenance:
         if any(path.is_symlink() for path in paths.values()):
             raise ImageBuildError('retained provenance artifact symlink is unsupported')
         value = self.integrity_policy if integrity_policy is None else integrity_policy
+        from .integrity import policy
+        policy(value)
         skipped=set()
         if value!='full':
             # Acquisition/capture already checks original pinned archive bytes.
@@ -130,9 +132,11 @@ class Provenance:
                     skipped.update(a['digest'] for a in data['archives'])
                 elif record['kind']=='generation':
                     skipped.add(data['artifact']['digest'])
+            sizes={a['digest']:a['size'] for record in bundle['records'].values()
+                   for a in artifact_references(record) if a['size'] is not None}
             for key in skipped:
                 path=paths[key]
-                if not path.is_file() or path.is_symlink():
+                if not path.is_file() or path.is_symlink() or (key in sizes and path.stat().st_size!=sizes[key]):
                     raise ImageBuildError('retained provenance archive unavailable')
             paths={key:path for key,path in paths.items() if key not in skipped}
         report = self.library.verify_artifacts(bundle, paths)
@@ -140,12 +144,12 @@ class Provenance:
             raise ImageBuildError('required provenance artifact unavailable or changed')
         return bundle
 
-    def verify_output(self, binding, package, result):
+    def verify_output(self, binding, package, result, *, integrity_policy=None):
         """Validate a retained output/result against the actual owner inventory."""
         if not isinstance(binding, dict) or set(binding) != {'output', 'result'}:
             raise ImageBuildError('invalid package provenance reference')
         roots = [binding['output']] + ([binding['result']] if binding['result'] else [])
-        bundle = self._verify(roots)
+        bundle = self._verify(roots,integrity_policy=integrity_policy)
         output = bundle['records'][binding['output']]
         if output['kind'] != 'package-output' or output['data']['package'] != package:
             raise ImageBuildError('package provenance output differs')

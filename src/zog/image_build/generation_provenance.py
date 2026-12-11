@@ -148,7 +148,10 @@ def verify(p, selection):
             or pointer['host_id'] != p.host_id or pointer['project_id'] != p.project_id
             or pointer['generation'] != selection.generation):
         raise ImageBuildError('generation provenance pointer scope differs')
-    bundle = p._verify([pointer['record']])
+    # A historical full generation consumed by an explicitly development
+    # builder keeps its full evidence but does not rehash its filesystem.
+    value=getattr(p,'integrity_policy',FULL)
+    bundle = p._verify([pointer['record']],integrity_policy=value)
     p.verify_scope(bundle)
     records = bundle['records']
     root = records[pointer['record']]
@@ -173,8 +176,9 @@ def verify(p, selection):
     if recipe.get('owner_inputs') != selection.manifest['inputs'] or recipe.get('format') != FORMAT:
         raise ImageBuildError('generation owner inputs differ from frozen assembly')
     from .installed_verification import validate as validate_reports
-    validate_reports(p, pointer, selection.root, recipe['owner_inputs'],
-                     root['data']['verification'], execution=selection.manifest.get('verification_execution'))
+    if value==FULL:
+        validate_reports(p, pointer, selection.root, recipe['owner_inputs'],
+                         root['data']['verification'], execution=selection.manifest.get('verification_execution'))
     packages = selection.manifest.get('packages', {})
     ordered = recipe['package_order']
     if set(ordered) != set(packages) or len(ordered) != len(packages):
@@ -188,9 +192,15 @@ def verify(p, selection):
         raise ImageBuildError('generation package bindings differ from assembly')
     content = _read(p.root/'artifacts'/root['data']['content_manifest']['digest'][7:])
     from .host_export import records as root_records
-    if (content != dict(schema=1, format=FORMAT, entries=root_records(selection.root))
-            or selection.manifest['outputs'] != inventory(selection.root)):
-        raise ImageBuildError('generation contents differ from canonical inventory')
+    if value==FULL:
+        if (content != dict(schema=1, format=FORMAT, entries=root_records(selection.root))
+                or selection.manifest['outputs'] != inventory(selection.root)):
+            raise ImageBuildError('generation contents differ from canonical inventory')
+    else:
+        expected=[dict(row,uid=0,gid=0) for row in selection.manifest['outputs']]
+        from .integrity import tree,metadata_rows
+        if content!=dict(schema=1,format=FORMAT,entries=expected) or tree(selection.root,value)!=metadata_rows(selection.manifest['outputs']):
+            raise ImageBuildError('historical generation metadata differs')
     return bundle
 
 
@@ -261,7 +271,7 @@ def verify_development(p, selection):
     if root['data']['packages']!=bindings or recipe['packages']!=bindings:
         raise ImageBuildError('development generation package bindings differ')
     for name in recipe['package_order']:
-        p.verify_output(packages[name]['provenance'],name,packages[name])
+        p.verify_output(packages[name]['provenance'],name,packages[name],integrity_policy=value)
     inventory_asset=_read(p.root/'artifacts'/root['data']['inventory']['digest'][7:])
     expected=dict(schema=1,integrity=describe(value),entries=selection.manifest['outputs'])
     if (selection.manifest.get('filesystem_integrity')!=describe(value) or inventory_asset!=expected
@@ -317,7 +327,8 @@ def generation_roots(p, *, output=None, attempt=None, limit=100):
         generation = value.get('generation')
         if not isinstance(generation, str) or len(generation)!=64 or any(c not in '0123456789abcdef' for c in generation):
             raise ImageBuildError('invalid generation membership locator')
-        selection = read_selection(p.state/'image-build/generations'/generation)
+        selection = read_selection(p.state/'image-build/generations'/generation,
+                                   **({'integrity_policy':p.integrity_policy} if p.integrity_policy!=FULL else {}))
         bundle = verify(p, selection)
         actual = next((relation for k, member, relation in _members(bundle) if k==kind and member==key), None)
         expected = dict(schema=1, host_id=p.host_id, project_id=p.project_id,

@@ -1065,6 +1065,7 @@ class RemoteOperations:
                     ),
                     "generation_inventory_digest": "sha256:"
                     + identity(selection.manifest["outputs"]),
+                    **({"filesystem_integrity":selection.manifest["filesystem_integrity"]} if "filesystem_integrity" in selection.manifest else {}),
                 })
                 result["provenance"] = {
                     key: selection.manifest[key]
@@ -1506,6 +1507,7 @@ class RemoteOperations:
             "inventory_count": len(generation_inventory),
             "inventory_truncated": len(generation_inventory) > MAX_INVENTORY_ITEMS,
             "inventory_digest": "sha256:" + identity(generation_inventory),
+            **({"filesystem_integrity":selection.manifest["filesystem_integrity"]} if "filesystem_integrity" in selection.manifest else {}),
         }
         result["provenance"] = {
             key: selection.manifest[key]
@@ -1520,6 +1522,8 @@ class RemoteOperations:
         if (
             self.builder.provenance is not None
             and self.builder.provenance.generation_contract
+            and self.builder.integrity_policy=='full'
+            and 'filesystem_integrity' not in selection.manifest
         ):
             try:
                 snapshot = self.builder.selected_observation_snapshot(

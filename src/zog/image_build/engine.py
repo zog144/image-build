@@ -182,6 +182,8 @@ class ImageBuild(PipelineMixin):
         with self.locked():
             if not isinstance(selection, ImageSelection):
                 selection = self._select(selection)
+            if from_inputs(selection.manifest['inputs'])!=FULL or self.integrity_policy!=FULL:
+                raise ImageBuildError('full observation snapshot deferred under development integrity policy')
             self._verify_generation(selection)
             return self._publish_observation_snapshot(
                 selection, refresh=True, readelf=readelf
@@ -570,7 +572,8 @@ class ImageBuild(PipelineMixin):
                 self._release_resources(package_dir)
             # Preserve licensing evidence before successful workspace cleanup.
             from .licensing import preserve as preserve_licenses
-            licensing = preserve_licenses(package, source, output, self.state)
+            licensing = (preserve_licenses(package,source,output,self.state) if self.integrity_policy==FULL
+                         else preserve_licenses(package,source,output,self.state,integrity_policy=self.integrity_policy))
             outputs = self._tree(output)
             license_paths = set()
             if licensing:

@@ -20,7 +20,7 @@ DECLARED_COMPONENT_DEPENDENCIES = (
 BUILD_RECORD = {
     "component": "build-record",
     "repository": "zog144/build-record",
-    "validated_revision": "a866c9c4b0dd385045f00ce2de7d809f5b67c104",
+    "validated_revision": "b93c4559f55b9ecb652a7f5fdcc647e774bbd4dd",
     "python_module": "zog.build_record",
     "version": "0.8.2",
     "source_subdir": "src",
@@ -146,6 +146,7 @@ def describe():
             "Declared component dependencies describe the aggregate image-build component closure; operation-specific requirements are narrower.",
             "The validated sibling revisions are compatibility checkpoints, not moving branch references. The consumer still freezes the exact staged source revision.",
             "The preflight is read-only and runs before provenance/controller initialization.",
+            "Development canonical generations require the reviewed development-generation Build Record companion; full-generation records remain unchanged.",
             "The controller client is validated with root-control 4d1e3c0e18f9474f328d13fadb0688d8a63898a4 (zog-build-inherited-peer-v2); the listening server is an independent native gate, not a producer import dependency.",
         ],
     }
