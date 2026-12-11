@@ -572,6 +572,8 @@ class RemoteOperations:
             provenance=self.builder.provenance,
             source_mirror=self.builder.source_mirror,
             integrity_policy=self.builder.integrity_policy,
+            compilation_environment=self.builder.compilation_environment,
+            fresh_verification=self.builder.fresh_verification,
         )
 
     def _builder_for_recipe_snapshot(self, snapshot):
@@ -1954,6 +1956,8 @@ def main():
     )
     parser.add_argument("--controller-config", type=Path)
     parser.add_argument("--integrity-policy", choices=("full","development","development-final-sha256"), default="full")
+    parser.add_argument("--compilation-environment", choices=("shared","isolated"), default="isolated")
+    parser.add_argument("--fresh-verification", action="store_true")
     parser.add_argument("--source-mirror-config", type=Path)
     parser.add_argument("--provenance-host-id")
     parser.add_argument("--provenance-project-id")
@@ -2061,6 +2065,8 @@ def main():
         source_mirror=source_mirror,
         provenance=provenance,
         integrity_policy=args.integrity_policy,
+        compilation_environment=args.compilation_environment,
+        fresh_verification=args.fresh_verification,
     )
     adapter = RemoteOperations(
         builder,

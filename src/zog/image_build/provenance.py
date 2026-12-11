@@ -308,6 +308,7 @@ class Provenance:
             step=package.integration.get('stage_id','package-build'),purpose='package',sources=sources,recipe=recipe,
             patches=patches, target=inputs['architecture'], options={'recipe_identity':package.fingerprint,'owner_inputs':identity(inputs),
                      'toolchain_generation':toolchain.generation,
+                     **({'compilation_environment':'shared','shared_prefix':json.dumps(inputs['shared_prefix'],sort_keys=True,separators=(',',':'))} if inputs.get('compilation_environment')=='shared' else {}),
                      'dependency_identities':json.dumps(inputs['dependencies'],sort_keys=True,separators=(',',':'))},
             environment={k:v for k,v in environment.items() if k in ENVIRONMENT},materials=materials,dependencies=bindings),input_gaps)
         previous = self.retry_of.get(package.name)
