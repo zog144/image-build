@@ -35,6 +35,8 @@ class PipelineMixin:
             policy=dict(policy or {},source_mirror=self.source_mirror.configuration())
         if self.integrity_policy!='full':
             policy=dict(policy or {},integrity_policy=self.integrity_policy)
+        if self.compilation_environment=='shared':
+            policy=dict(policy or {},compilation_environment='shared',shared_root_contract='zog-shared-compilation-v1')
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -58,6 +60,8 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline owner metadata must be JSON data') from error
             if not isinstance(owner, dict):
                 raise ImageBuildError('pipeline owner metadata must be an object')
+        from .shared_compilation import admit
+        admit(self,operation,load_packages(self.package_dir),arguments.get('targets',[]))
         from .pins import validate
         pins = validate(self.package_dir, load_packages(self.package_dir))
         pipelines = self.state / 'image-build' / 'pipelines'
@@ -219,6 +223,9 @@ class PipelineMixin:
             write_json(directory / 'pipeline.json', record)
             for name in record['attempts'].values():
                 attempt = self.state / 'image-build' / 'attempts' / name
+                if self.compilation_environment=='shared':
+                    from .shared_compilation import abandon
+                    abandon(self,attempt)
                 for registration in attempt.rglob('controller-resources.json'):
                     owner = registration.parent
                     resource = json.loads(registration.read_text())

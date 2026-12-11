@@ -83,10 +83,12 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated'):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
+        from .shared_compilation import environment_policy
+        self.compilation_environment=environment_policy(compilation_environment)
         if (provenance is not None and self.integrity_policy != FULL
                 and getattr(provenance.library,'DEVELOPMENT_GENERATION_CONTRACT',None) != 'development-generation-v1'):
             raise ImageBuildError('development generation Build Record companion required')
@@ -411,7 +413,12 @@ class ImageBuild(PipelineMixin):
     def _build_set(self, packages, targets, toolchain, attempt):
         from .cleanup import package_workspace
         built = {}
-        for name in order(packages, targets):
+        selected=order(packages,targets)
+        shared=None
+        if self.compilation_environment=='shared':
+            from .shared_compilation import SharedCompilation
+            shared=SharedCompilation(self,attempt,toolchain,selected)
+        for name in selected:
             package = packages[name]
             dependencies = order(
                 packages,
@@ -426,6 +433,8 @@ class ImageBuild(PipelineMixin):
                 "architecture": platform.machine(),
             }
             inputs = self._bind_integrity(inputs)
+            if shared:
+                inputs.update(shared.input_fields(name))
             replacements = {n: self.dependency_replacements[n]['identity'] for n in dependencies if n in self.dependency_replacements}
             if replacements:
                 inputs['dependency_replacements'] = replacements
@@ -442,7 +451,8 @@ class ImageBuild(PipelineMixin):
             package_dir = attempt / "packages" / name
             output = package_dir / "output"
             result_path = package_dir / "result.json"
-            if not result_path.exists() and not (package_dir / "prepared.json").exists():
+            # Shared outputs are not imported from other attempts.
+            if not shared and not result_path.exists() and not (package_dir / "prepared.json").exists():
                 restore_artifact(self, inputs, package_dir)
             if result_path.exists():
                 result = json.loads(result_path.read_text())
@@ -458,41 +468,48 @@ class ImageBuild(PipelineMixin):
                         result=dict(result,provenance=self.provenance.legacy_output(name,result))
                 if self.provenance:
                     self.provenance.verify_output(result['provenance'], name, result)
-                self._release_resources(package_dir)
-                from .test_fixtures import release as release_test_fixtures
-                release_test_fixtures(self,package_dir)
-                package_workspace(package_dir)
+                if shared:
+                    shared.integrate(package_dir,result)
+                else:
+                    self._release_resources(package_dir)
+                    from .test_fixtures import release as release_test_fixtures
+                    release_test_fixtures(self,package_dir)
+                    package_workspace(package_dir)
                 built[name] = {**result, "root": output}
                 continue
             prepared = package_dir / "prepared.json"
             if not prepared.exists():
-                if (package_dir / "controller-resources.json").exists():
+                if ((package_dir / "controller-resources.json").exists()
+                        or (package_dir/'shared-workspace.json').exists()):
                     raise ImageBuildError("unrecorded preparation with controller resources")
                 if package_dir.exists():
                     discard_staging(package_dir)
                 ensure_directory(package_dir)
-                environment = package_dir / "root"
-                shutil.copytree(toolchain.root, environment, symlinks=True)
-                remove_inherited(environment, toolchain, inherited_replacements, integrity_policy=self.integrity_policy)
-                for dependency in dependencies:
-                    if dependency in self.dependency_replacements:
-                        from .native import remove_owned
-                        remove_owned(environment, self.dependency_replacements[dependency]['outputs'], integrity_policy=self.integrity_policy)
-                    merge(built[dependency]["root"], environment, preserve_existing_directories=True, compose_info=True, content_hashes=self.integrity_policy==FULL)
-                # Reserved mounts are created only in the disposable root.
-                for reserved in (
-                    "image-build",
-                    "image-build/source",
-                    "image-build/output",
-                    "tmp",
-                    "run",
-                ):
-                    location = environment / reserved
-                    if location.is_symlink() or (
-                        location.exists() and not location.is_dir()
+                if shared:
+                    environment=Path(toolchain.root)
+                else:
+                    environment = package_dir / "root"
+                    shutil.copytree(toolchain.root, environment, symlinks=True)
+                    remove_inherited(environment, toolchain, inherited_replacements, integrity_policy=self.integrity_policy)
+                    for dependency in dependencies:
+                        if dependency in self.dependency_replacements:
+                            from .native import remove_owned
+                            remove_owned(environment, self.dependency_replacements[dependency]['outputs'], integrity_policy=self.integrity_policy)
+                        merge(built[dependency]["root"], environment, preserve_existing_directories=True, compose_info=True, content_hashes=self.integrity_policy==FULL)
+                    # Reserved mounts are created only in the disposable root.
+                    for reserved in (
+                        "image-build",
+                        "image-build/source",
+                        "image-build/output",
+                        "tmp",
+                        "run",
                     ):
-                        raise ImageBuildError(f"reserved build path conflict: {reserved}")
-                    location.mkdir(exist_ok=True)
+                        location = environment / reserved
+                        if location.is_symlink() or (
+                            location.exists() and not location.is_dir()
+                        ):
+                            raise ImageBuildError(f"reserved build path conflict: {reserved}")
+                        location.mkdir(exist_ok=True)
                 source, output = package_dir / "source", package_dir / "output"
                 acquisitions = stage(
                     package,
@@ -510,12 +527,19 @@ class ImageBuild(PipelineMixin):
                     "changes": prepare_readability(package, source)})
                 output.mkdir()
                 sync_tree(package_dir)
-                write_json(prepared, {"inputs": inputs, "root": self._tree(environment)})
+                write_json(prepared,shared.prepared(package_dir,inputs) if shared else {"inputs": inputs, "root": self._tree(environment)})
             else:
                 recorded = json.loads(prepared.read_text())
-                if recorded["inputs"] != inputs or recorded["root"] != self._tree(package_dir / "root"):
-                    raise ImageBuildError("prepared package inputs changed")
-                environment, source = package_dir / "root", package_dir / "source"
+                if shared:
+                    if recorded!=shared.prepared(package_dir,inputs):
+                        raise ImageBuildError('shared package preparation differs')
+                    environment,source=Path(toolchain.root),package_dir/'source'
+                else:
+                    if recorded["inputs"] != inputs or recorded["root"] != self._tree(package_dir / "root"):
+                        raise ImageBuildError("prepared package inputs changed")
+                    environment, source = package_dir / "root", package_dir / "source"
+            if shared:
+                shared.workspace(package_dir,json.loads(prepared.read_text()))
             if self.provenance:
                 provenance_binding=self.provenance.prepare(self,package,package_dir,attempt,inputs,toolchain,built,dependencies)
             command_directory=package_dir
@@ -572,7 +596,10 @@ class ImageBuild(PipelineMixin):
                 prepare_finalization(package, output, package_dir / "finalization.json", inputs)
                 from .test_fixtures import release as release_test_fixtures
                 release_test_fixtures(self, package_dir)
-                self._release_resources(package_dir)
+                if shared:
+                    shared.release_workspace(package_dir)
+                else:
+                    self._release_resources(package_dir)
             # Preserve licensing evidence before successful workspace cleanup.
             from .licensing import preserve as preserve_licenses
             licensing = (preserve_licenses(package,source,output,self.state) if self.integrity_policy==FULL
@@ -608,16 +635,27 @@ class ImageBuild(PipelineMixin):
                 "integration": package.integration,
             }
             if licensing: result["licensing"] = licensing
+            if shared:
+                from .dependency_diagnostics import inspect
+                available={n:r['outputs'] for n,r in toolchain.manifest.get('packages',{}).items()}
+                available.update({n:r['outputs'] for n,r in built.items()})
+                available[name]=outputs
+                result['dependency_diagnostics']=inspect(name,output,outputs,available,dependencies)
             sync_tree(output)
             write_json(package_dir / "result.json", result)
             if self.provenance:
                 provenance_binding=self.provenance.finish(package_dir,result=result)
                 result=dict(result,provenance={'output':provenance_binding['output'],'result':provenance_binding['result']})
-            self._release_resources(package_dir)
-            from .test_fixtures import release as release_test_fixtures
-            release_test_fixtures(self,package_dir)
-            package_workspace(package_dir)
+            if shared:
+                shared.integrate(package_dir,result)
+            else:
+                self._release_resources(package_dir)
+                from .test_fixtures import release as release_test_fixtures
+                release_test_fixtures(self,package_dir)
+                package_workspace(package_dir)
             built[name] = {**result, "root": output}
+        if shared:
+            shared.finish()
         return built
 
     def _compose(self, packages, targets, built, root):
@@ -823,6 +861,8 @@ class ImageBuild(PipelineMixin):
                 raise ImageBuildError('replacement names absent from recipe graph')
             inputs['dependency_replacements'] = {n: r['identity'] for n, r in self.dependency_replacements.items()}
         inputs = self._bind_integrity(inputs)
+        if self.compilation_environment=='shared':
+            inputs['compilation_environment']='shared'
         existing = self.state / "image-build" / "generations" / identity(inputs)
         if existing.exists():
             result = self._verify_generation(self._select(existing))
