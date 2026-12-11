@@ -1,0 +1,51 @@
+name: Development integrity lifecycle and timing (source only)
+on:
+  push:
+    branches: [regular/development-integrity-policy-20261211]
+  pull_request:
+    branches: [regular/fonts-reviewed-runtime-pair-20261201]
+    paths: ['src/zog/image_build/integrity.py','tests/test_development_integrity.py','.github/workflows/development-integrity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12','3.13']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/box-control
+          ref: b5903779e72ea852a125a268dcd35189339dc4ae
+          path: companions/box-control
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/root-control
+          ref: 4d1e3c0e18f9474f328d13fadb0688d8a63898a4
+          path: companions/root-control
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/build-record
+          ref: 650097d2f71c16c3ffa140f90fafb9f09ddb9116
+          path: companions/build-record
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install 'pytest==8.4.2' 'dbus-next==0.2.3'
+      - name: Real small C compilation and instrumented filesystem passes
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src"
+          python -B -m pytest -q -s tests/test_development_integrity.py
+      - name: Existing full-integrity regressions
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src"
+          python -B -m pytest -q tests/test_source_build.py tests/test_generation_provenance.py tests/test_provenance.py tests/test_licensing.py tests/test_cleanup.py tests/test_artifacts.py tests/test_remote_operations.py tests/test_test_fixtures.py tests/test_runtime_facilities.py tests/test_rootfs_compatibility.py tests/test_runtime_preflight.py tests/test_remote_gateway_readiness.py -k 'not test_remote_cli_pipeline_inspect_uses_explicit_real_monthly_pin and not test_remote_cli_external_pipeline_inspect_needs_no_controller'
