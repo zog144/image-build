@@ -65,6 +65,8 @@ class PipelineMixin:
         for path in (self.state / 'image-build' / 'attempts').glob('*/status.json'):
             if json.loads(path.read_text())['status'] in ('running', 'pending'):
                 raise ImageBuildError(f'unfinished attempt {path.parent}; use its pipeline resume identity')
+        from .cleanup import abandoned_workspaces
+        abandoned_workspaces(self, apply=True, locked=True)
         pipeline_id = uuid.uuid4().hex
         directory = pipelines / pipeline_id
         ensure_directory(directory)
@@ -223,7 +225,9 @@ class PipelineMixin:
                     sync_tree(output)
                     write_json(owner / 'retained-output.json', {'outputs': inventory(output)})
                     self._release_resources(owner)
-                write_json(attempt / 'status.json', {'status': 'released'})
+                status_path = attempt / 'status.json'
+                status = json.loads(status_path.read_text()) if status_path.exists() else {}
+                write_json(status_path, dict(status, status='released', pipeline_id=pipeline_id))
             record['status'] = 'released'
             write_json(directory / 'pipeline.json', record)
             return record
