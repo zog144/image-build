@@ -255,11 +255,24 @@ def test_cleanup_durability_boundaries(prepared,monkeypatch,boundary):
     with monkeypatch.context() as m:
         if boundary=='partial-rmtree':
             real=filesystem.shutil.rmtree
+            unlink=filesystem.os.unlink
+            # Interrupt the real rmtree during its descriptor-relative file
+            # removal, after at least one successful unlink. The root inode
+            # remains intact and is resumed, not renamed or replaced.
+            (p/'root/extra').write_text('extra disposable file')
+            deleted=[]
             def remove(path,*args,**kwargs):
-                if path==p/'root':
-                    (path/'usr/share/compiler-second').unlink()
-                    raise OSError('injected partial rmtree')
-                return real(path,*args,**kwargs)
+                if path!=p/'root':
+                    return real(path,*args,**kwargs)
+                def interrupt(name,*aa,**kk):
+                    if deleted:
+                        raise OSError('injected partial rmtree')
+                    result=unlink(name,*aa,**kk)
+                    deleted.append(name)
+                    return result
+                with monkeypatch.context() as inner:
+                    inner.setattr(filesystem.os,'unlink',interrupt)
+                    return real(path,*args,**kwargs)
             m.setattr(filesystem.shutil,'rmtree',remove)
         elif boundary=='target-unlink':
             real=filesystem.sync_directory
@@ -282,6 +295,8 @@ def test_cleanup_durability_boundaries(prepared,monkeypatch,boundary):
     assert set((b.state/'image-build/pipelines').iterdir())==before
     if boundary in ('partial-rmtree','intent-rename'):
         assert (p/'root').stat().st_ino==root_inode
+    if boundary=='partial-rmtree':
+        assert len(deleted)==1
     if boundary=='intent-rename':
         assert (p/'root/usr/share/compiler-second').exists()
         assert (p/'source').exists()

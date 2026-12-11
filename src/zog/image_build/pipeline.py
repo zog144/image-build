@@ -42,6 +42,8 @@ class PipelineMixin:
         before any controller submission. Existing synchronous entry points still
         prepare and continue while holding the same image-build lock.
         """
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         with self.locked():
             return self._prepare_pipeline(operation, selection, owner=owner, **arguments)
 
@@ -88,6 +90,8 @@ class PipelineMixin:
         return json.loads(json.dumps(record))
 
     def _new_pipeline(self, operation, selection, **arguments):
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         with self.locked():
             record = self._prepare_pipeline(operation, selection, **arguments)
             return self._continue_pipeline(self._pipeline_directory(record['pipeline_id']), record)

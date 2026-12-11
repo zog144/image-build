@@ -433,7 +433,13 @@ def _partial_output(package, base, record):
                                    'provenance-finalizing.json')]
     policy = (record.get('policy') or {}).get('provenance')
     if not any(_present(p) for p in markers):
-        return policy is None
+        if policy is not None:
+            return False
+        try:
+            return not any('build_record' in _json(trace).get('provenance',{})
+                           for trace in package.glob('*.trace.json'))
+        except Exception:
+            return False
     if not isinstance(policy,dict):
         return False
     try:
@@ -474,8 +480,13 @@ def _partial_output(package, base, record):
         records = base/'build-record/records'
         artifacts = base/'build-record/artifacts'
         _owned(records); _owned(artifacts)
-        store = Store(records)
-        bundle = store.bundle([binding['result']])
+        class CheckedStore(Store):
+            def get(self, key):
+                from zog.build_record.model import digest as validate_digest
+                validate_digest(key)
+                _owned(records/(key[7:]+'.json'),directory=False)
+                return super().get(key)
+        bundle = CheckedStore(records).bundle([binding['result']])
         graph = bundle['records']
         if graph[binding['result']]!=final or graph[binding['prepared']]!=start:
             return False
@@ -728,6 +739,15 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
     """
     report = {'apply':apply,'reclaimable':[],'protected':[],'blocked':[],
               'removed':[],'estimated_reclaimable_bytes':0}
+    # Refuse redirected metadata/lock paths before opening a lock as well as
+    # inside the lock. The explicitly selected STATE anchor is trusted.
+    try:
+        validate_cleanup_mounts(builder.state)
+    except Exception as error:
+        if apply:
+            raise ImageBuildError(f'abandoned workspace reclamation blocked: {error}') from error
+        report['blocked'].append({'reason':str(error)})
+        return report
     with (nullcontext() if locked else builder.locked()):
         try:
             validate_cleanup_mounts(builder.state)
