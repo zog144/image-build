@@ -37,6 +37,8 @@ class PipelineMixin:
             policy=dict(policy or {},integrity_policy=self.integrity_policy)
         if self.compilation_environment=='shared':
             policy=dict(policy or {},compilation_environment='shared',shared_root_contract='zog-shared-compilation-v1')
+        if self.fresh_verification:
+            policy=dict(policy or {},compilation_environment='isolated',fresh_verification=True)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -60,6 +62,8 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline owner metadata must be JSON data') from error
             if not isinstance(owner, dict):
                 raise ImageBuildError('pipeline owner metadata must be an object')
+        if self.fresh_verification and operation!='image':
+            raise ImageBuildError('fresh isolated verification currently supports ordinary image pipelines')
         from .shared_compilation import admit
         admit(self,operation,load_packages(self.package_dir),arguments.get('targets',[]))
         from .pins import validate

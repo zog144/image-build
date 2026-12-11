@@ -83,12 +83,15 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated'):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
         from .shared_compilation import environment_policy
         self.compilation_environment=environment_policy(compilation_environment)
+        if type(fresh_verification)!=bool or (fresh_verification and self.compilation_environment!='isolated'):
+            raise ImageBuildError('fresh verification requires isolated compilation')
+        self.fresh_verification=fresh_verification
         if (provenance is not None and self.integrity_policy != FULL
                 and getattr(provenance.library,'DEVELOPMENT_GENERATION_CONTRACT',None) != 'development-generation-v1'):
             raise ImageBuildError('development generation Build Record companion required')
@@ -435,6 +438,8 @@ class ImageBuild(PipelineMixin):
             inputs = self._bind_integrity(inputs)
             if shared:
                 inputs.update(shared.input_fields(name))
+            elif self.fresh_verification:
+                inputs.update(compilation_environment='isolated',verification_pipeline=self._pipeline_record['pipeline_id'])
             replacements = {n: self.dependency_replacements[n]['identity'] for n in dependencies if n in self.dependency_replacements}
             if replacements:
                 inputs['dependency_replacements'] = replacements
@@ -452,7 +457,7 @@ class ImageBuild(PipelineMixin):
             output = package_dir / "output"
             result_path = package_dir / "result.json"
             # Shared outputs are not imported from other attempts.
-            if not shared and not result_path.exists() and not (package_dir / "prepared.json").exists():
+            if not shared and not self.fresh_verification and not result_path.exists() and not (package_dir / "prepared.json").exists():
                 restore_artifact(self, inputs, package_dir)
             if result_path.exists():
                 result = json.loads(result_path.read_text())
@@ -600,6 +605,8 @@ class ImageBuild(PipelineMixin):
                     shared.release_workspace(package_dir)
                 else:
                     self._release_resources(package_dir)
+            if shared:
+                shared.release_workspace(package_dir)
             # Preserve licensing evidence before successful workspace cleanup.
             from .licensing import preserve as preserve_licenses
             licensing = (preserve_licenses(package,source,output,self.state) if self.integrity_policy==FULL
@@ -863,6 +870,8 @@ class ImageBuild(PipelineMixin):
         inputs = self._bind_integrity(inputs)
         if self.compilation_environment=='shared':
             inputs['compilation_environment']='shared'
+        elif self.fresh_verification:
+            inputs.update(compilation_environment='isolated',verification_pipeline=self._pipeline_record['pipeline_id'])
         existing = self.state / "image-build" / "generations" / identity(inputs)
         if existing.exists():
             result = self._verify_generation(self._select(existing))
