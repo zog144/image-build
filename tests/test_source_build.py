@@ -114,7 +114,7 @@ def test_unrelated_package_is_absent(prepared):
 
 def test_host_seed_rejected_for_ordinary_build(prepared):
     builder, _, seed, _ = prepared
-    with pytest.raises(ImageBuildError, match="second-stage"):
+    with pytest.raises(ImageBuildError, match="usable selected image or promoted toolchain"):
         builder.ensure(["consumer"], toolchain=seed)
 
 
@@ -573,7 +573,7 @@ def test_seed_check_is_not_a_promoted_toolchain(prepared):
     result = builder.verify_seed(['library'], host_bootstrap=seed)
     assert result.manifest['kind'] == 'seed-check'
     assert not (builder.state/'image-build/active').exists()
-    with pytest.raises(ImageBuildError, match='second-stage'):
+    with pytest.raises(ImageBuildError, match='usable selected image or promoted toolchain'):
         builder.ensure(['consumer'], toolchain=result)
 
 

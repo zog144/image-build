@@ -42,6 +42,8 @@ class PipelineMixin:
         before any controller submission. Existing synchronous entry points still
         prepare and continue while holding the same image-build lock.
         """
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         with self.locked():
             return self._prepare_pipeline(operation, selection, owner=owner, **arguments)
 
@@ -55,6 +57,8 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline owner metadata must be JSON data') from error
             if not isinstance(owner, dict):
                 raise ImageBuildError('pipeline owner metadata must be an object')
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         from .pins import validate
         pins = validate(self.package_dir, load_packages(self.package_dir))
         pipelines = self.state / 'image-build' / 'pipelines'
@@ -65,6 +69,8 @@ class PipelineMixin:
         for path in (self.state / 'image-build' / 'attempts').glob('*/status.json'):
             if json.loads(path.read_text())['status'] in ('running', 'pending'):
                 raise ImageBuildError(f'unfinished attempt {path.parent}; use its pipeline resume identity')
+        from .cleanup import abandoned_workspaces
+        abandoned_workspaces(self, apply=True, locked=True)
         pipeline_id = uuid.uuid4().hex
         directory = pipelines / pipeline_id
         ensure_directory(directory)
@@ -84,6 +90,8 @@ class PipelineMixin:
         return json.loads(json.dumps(record))
 
     def _new_pipeline(self, operation, selection, **arguments):
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
         with self.locked():
             record = self._prepare_pipeline(operation, selection, **arguments)
             return self._continue_pipeline(self._pipeline_directory(record['pipeline_id']), record)
@@ -223,7 +231,9 @@ class PipelineMixin:
                     sync_tree(output)
                     write_json(owner / 'retained-output.json', {'outputs': inventory(output)})
                     self._release_resources(owner)
-                write_json(attempt / 'status.json', {'status': 'released'})
+                status_path = attempt / 'status.json'
+                status = json.loads(status_path.read_text()) if status_path.exists() else {}
+                write_json(status_path, dict(status, status='released', pipeline_id=pipeline_id))
             record['status'] = 'released'
             write_json(directory / 'pipeline.json', record)
             return record
