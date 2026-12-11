@@ -101,7 +101,7 @@ def test_interruption_resume_and_external_link(prepared,monkeypatch):
     assert abandoned_workspaces(b,apply=True)['removed']==[]
 
 
-@pytest.mark.parametrize('fault',['symlink','mount','foreign','incomplete','checkpoint','unreleased-status'])
+@pytest.mark.parametrize('fault',['symlink','mount','ancestor-attempts','ancestor-image-build','foreign','incomplete','checkpoint','unique-resource-pending','unique-release-pending','unique-checkpoint-pending','unique-progress-pending','orphan-progress','orphan-observation','unreleased-status'])
 def test_abandoned_refusal_blocks_next_admission(prepared,monkeypatch,fault):
     from zog.image_build import cleanup
     b,runner,toolchain,r,a,p=failed(prepared)
@@ -110,6 +110,10 @@ def test_abandoned_refusal_blocks_next_admission(prepared,monkeypatch,fault):
         (p/'root').rename(p/'old-root');(p/'root').symlink_to(p/'old-root')
     elif fault=='mount':
         monkeypatch.setattr(cleanup,'_mounts',lambda:[p/'source'])
+    elif fault=='ancestor-attempts':
+        monkeypatch.setattr(cleanup,'_mounts',lambda:[a.parent])
+    elif fault=='ancestor-image-build':
+        monkeypatch.setattr(cleanup,'_mounts',lambda:[a.parent.parent])
     elif fault=='foreign':
         original=Path.lstat
         def lstat(path,*args,**kw):
@@ -123,19 +127,32 @@ def test_abandoned_refusal_blocks_next_admission(prepared,monkeypatch,fault):
         write_json(p/'registration-pending.json',{'resource_id':'x'})
     elif fault=='checkpoint':
         write_json(p/'build-0.controller.json',{'resource_id':'x'})
+    elif fault.startswith('unique-'):
+        names={'unique-resource-pending':'controller-resources.json.abcd1234.pending',
+               'unique-release-pending':'controller-released.json.abcd1234.pending',
+               'unique-checkpoint-pending':'build-0.controller.json.abcd1234.pending',
+               'unique-progress-pending':'registration-progress.json.abcd1234.pending'}
+        (p/names[fault]).write_text('retained interrupted publication')
+    elif fault=='orphan-progress':
+        write_json(p/'registration-progress.json',{'resource_id':'x','state':'ready'})
+    elif fault=='orphan-observation':
+        write_json(p/'build-0.observation.json',{'job_id':'x'})
     else:
         write_json(a/'status.json',{'status':'pending'})
     count=len(runner.calls)
+    before=set((b.state/'image-build/pipelines').iterdir())
     report=abandoned_workspaces(b)
     assert report['blocked']
+    assert not report['reclaimable']
     with pytest.raises(ImageBuildError):
         b.ensure(['consumer'],toolchain=toolchain)
     assert len(runner.calls)==count
+    assert set((b.state/'image-build/pipelines').iterdir())==before
     assert (p/'source').exists()
     assert not (a/'abandoned-cleanup.json').exists()
 
 
-@pytest.mark.parametrize('fault',['live-job','unknown-job','foreign-peer','ready-root','missing-receipt','foreign-registration','orphan-live-job','released','pruned'])
+@pytest.mark.parametrize('fault',['live-job','unknown-job','foreign-peer','ready-root','missing-receipt','foreign-registration','orphan-live-job','wrong-lineage','pruned-root-present','released','pruned'])
 def test_controller_release_gate(prepared,fault):
     from zog.box_control.build_protocol import INHERITED_EXECUTION_CONTRACT
     b,_,_,r,a,p=failed(prepared)
@@ -153,14 +170,16 @@ def test_controller_release_gate(prepared,fault):
         assert resource_id==rid
         return dict(resource_id=rid,state='ready' if fault=='ready-root' else 'released',
                     execution_identity={'uid':os.geteuid()+(fault=='foreign-peer'),'gid':os.getegid()})
-    transport=SimpleNamespace(build_registration_status=lambda **kw: {'resource_id':kw['resource_id'],'state':'absent'})
+    transport=SimpleNamespace(build_registration_status=lambda **kw: {'resource_id':kw['resource_id'],'state':'ready' if fault=='pruned-root-present' else 'absent'})
     control=SimpleNamespace(project=project,systemd_transport=transport,inspect_build_root=inspect)
     config=dict(project_root=str(state.parent),socket_path=str(state.parent/'test.sock'))
     b.runner.execute=SimpleNamespace(control=control,configuration=lambda:config)
     # Explicit synthetic historical policy binding, never native record edits.
     prior=b.inspect_pipeline(r['pipeline_id']);prior['policy']={'controller':config}
     write_json(b._pipeline_directory(r['pipeline_id'])/'pipeline.json',prior)
-    if fault!='pruned':
+    if fault=='wrong-lineage':
+        b.runner.execute.configuration=lambda:dict(config,socket_path=str(state.parent/'foreign.sock'))
+    if fault not in ('pruned','pruned-root-present'):
         write_json(state/'build-resource'/f'{rid}.json',dict(schema=1,entity='resource:'+rid,
             resource_id=rid,execution_contract=INHERITED_EXECUTION_CONTRACT,intent=intent,state='released'))
     if fault in ('live-job','unknown-job','released','orphan-live-job'):
@@ -212,3 +231,115 @@ def test_unregistered_execution_evidence_is_not_release(prepared):
     with pytest.raises(ImageBuildError,match='without registration'):
         abandoned_workspaces(b,apply=True)
     assert (p/'root').exists()
+
+
+def test_separately_mounted_state_anchor_is_allowed(prepared,monkeypatch):
+    from zog.image_build import cleanup
+    b,_,toolchain,r,a,p=failed(prepared)
+    b.release_pipeline(r['pipeline_id'])
+    monkeypatch.setattr(cleanup,'_mounts',lambda:[b.state])
+    assert abandoned_workspaces(b)['estimated_reclaimable_bytes']>0
+    b.prepare_pipeline('image',toolchain,targets=['consumer'])
+    assert not (p/'root').exists()
+
+
+@pytest.mark.parametrize('boundary',['partial-rmtree','intent-rename','target-unlink','completion-rename'])
+def test_cleanup_durability_boundaries(prepared,monkeypatch,boundary):
+    from zog.image_build import cleanup,filesystem
+    b,runner,toolchain,r,a,p=failed(prepared)
+    b.release_pipeline(r['pipeline_id'])
+    receipt=a/'abandoned-cleanup.json'
+    before=set((b.state/'image-build/pipelines').iterdir())
+    evidence={q:q.read_bytes() for q in (p/'prepared.json',p/'build-0.log',a/'status.json')}
+    root_inode=(p/'root').stat().st_ino
+    with monkeypatch.context() as m:
+        if boundary=='partial-rmtree':
+            real=filesystem.shutil.rmtree
+            def remove(path,*args,**kwargs):
+                if path==p/'root':
+                    (path/'usr/share/compiler-second').unlink()
+                    raise OSError('injected partial rmtree')
+                return real(path,*args,**kwargs)
+            m.setattr(filesystem.shutil,'rmtree',remove)
+        elif boundary=='target-unlink':
+            real=filesystem.sync_directory
+            def sync(path):
+                if path==p and not (p/'root').exists():
+                    raise OSError('injected unlink before sync')
+                return real(path)
+            m.setattr(filesystem,'sync_directory',sync)
+        else:
+            real=cleanup.sync_directory
+            def sync(path):
+                if path==a and receipt.exists():
+                    phase=json.loads(receipt.read_text())['phase']
+                    if phase==('removing' if boundary=='intent-rename' else 'complete'):
+                        raise OSError('injected receipt rename before sync')
+                return real(path)
+            m.setattr(cleanup,'sync_directory',sync)
+        with pytest.raises(ImageBuildError,match='injected'):
+            b.prepare_pipeline('image',toolchain,targets=['consumer'])
+    assert set((b.state/'image-build/pipelines').iterdir())==before
+    if boundary in ('partial-rmtree','intent-rename'):
+        assert (p/'root').stat().st_ino==root_inode
+    if boundary=='intent-rename':
+        assert (p/'root/usr/share/compiler-second').exists()
+        assert (p/'source').exists()
+    if boundary=='completion-rename':
+        assert json.loads(receipt.read_text())['phase']=='complete'
+    b.prepare_pipeline('image',toolchain,targets=['consumer'])
+    assert not any((p/n).exists() for n in ('root','source','output'))
+    assert json.loads(receipt.read_text())['phase']=='complete'
+    assert all(q.read_bytes()==raw for q,raw in evidence.items())
+    assert toolchain.root.is_dir()
+
+
+@pytest.mark.parametrize('with_cache',[False,True])
+@pytest.mark.parametrize('wrong_output',[False,True])
+def test_retained_fixture_recipe_and_shared_output(prepared,with_cache,wrong_output):
+    from test_provenance import ReleaseFixture
+    from zog.image_build.runner import BoxControlRunner,BuildExecutionResult
+    b,runner,_,toolchain=prepared
+    spec=dict(schema=1,execution_user_id=21001,execution_group_id=21001,
+              thread_count_maximum=2048,device_profile='private-null-permission-test',
+              files={'etc/passwd':'fixture'})
+    if with_cache:
+        spec.update(cache_command=['ldconfig'],cache_artifact='cache',cache_destination='etc/ld.so.cache')
+    (b.package_dir/'library/integration.py').write_text(repr({'test_fixtures':spec}))
+    def run(request):
+        if request.command[0]=='ldconfig':
+            (request.output/'cache').write_bytes(b'generated')
+        if request.command==('install','library'):
+            target=request.output/'usr/share/library'
+            target.parent.mkdir(parents=True);target.write_text('library')
+        return BuildExecutionResult('runtime','invocation',7 if request.command==('compile','consumer') else 0,True,'fixture-journal')
+    adapter=ReleaseFixture(b.state,run)
+    config=dict(adapter.configuration(),execution_user_id=21001,execution_group_id=21001,
+                device_profile='private-null-permission-test',resource_limits={'thread-count-maximum':2048})
+    adapter.configuration=lambda:config
+    b.runner=BoxControlRunner(execute=adapter)
+    with pytest.raises(ImageBuildError,match='status 7'):
+        b.ensure(['consumer'],toolchain=toolchain)
+    record=next(json.loads(q.read_text()) for q in (b.state/'image-build/pipelines').glob('*/pipeline.json')
+                if json.loads(q.read_text())['status']=='pending')
+    a=b.state/'image-build/attempts'/next(iter(record['attempts'].values()))
+    p=a/'packages/library';f=p/'test-fixture-cache'
+    assert (p/'output/usr/share/library').read_text()=='library'
+    b.release_pipeline(record['pipeline_id'])
+    row=json.loads((f/'controller-resources.json').read_text())
+    assert row['registration']['output_directory']==str(f/'output' if with_cache else p/'output')
+    if wrong_output:
+        row['registration']['output_directory']=str(p/'output' if with_cache else f/'output')
+        write_json(f/'controller-resources.json',row)
+        # A self-consistent wrong local registration still violates the retained recipe.
+        local=b.state/'build-resource'/f"{row['resource_id']}.json"
+        value=json.loads(local.read_text());value['intent']=row['registration'];write_json(local,value)
+        with pytest.raises(ImageBuildError,match='registration path differs'):
+            abandoned_workspaces(b,apply=True)
+        assert (a/'packages/consumer/root').exists()
+    else:
+        abandoned_workspaces(b,apply=True)
+        assert not (f/'output').exists()
+        assert not (a/'packages/consumer/root').exists()
+    assert (p/'output/usr/share/library').read_text()=='library'
+    assert (f/'root.json').exists()

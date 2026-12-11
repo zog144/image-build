@@ -294,7 +294,7 @@ def test_changed_runner_settings_block_recovery(tmp_path):
     assert len(s.calls)==before
 
 
-@pytest.mark.parametrize('damage',['missing-final','unresolved-pointer'])
+@pytest.mark.parametrize('damage',['missing-final','unresolved-pointer','missing-all-markers','foreign-scope','different-inputs','missing-artifact'])
 def test_abandoned_provenance_uncertainty_preserves_partial_output(tmp_path,damage):
     s=Scenario(tmp_path);s.enable_release_fixture();s.fail=True
     with pytest.raises(ImageBuildError):
@@ -302,14 +302,46 @@ def test_abandoned_provenance_uncertainty_preserves_partial_output(tmp_path,dama
     pipeline=s.pipeline();path,binding=s.binding()
     (path.parent/'output/partial').write_bytes(b'retain uncertain output')
     s.builder.release_pipeline(pipeline.parent.name)
+    from zog.image_build.filesystem import write_json
+    from zog.build_record import make_record
     if damage=='missing-final':
         (s.provenance.store.directory/(binding['result'][7:]+'.json')).unlink()
+    elif damage=='missing-all-markers':
+        for name in ('provenance.json','provenance-preparing.json','provenance-finalizing.json'):
+            (path.parent/name).unlink()
+    elif damage=='missing-artifact':
+        data=s.provenance.store.get(binding['inputs'])['data']
+        (s.provenance.root/'artifacts'/data['recipe']['digest'][7:]).unlink()
+    elif damage in ('foreign-scope','different-inputs'):
+        start=s.provenance.store.get(binding['prepared'])
+        final=s.provenance.store.get(binding['result'])
+        if damage=='foreign-scope':
+            owner=json.loads(binding['attempt_id']);owner[0]='host-foreign'
+            binding['host_id']=owner[0];binding['attempt_id']=json.dumps(owner,separators=(',',':'))
+            start['data']['attempt_id']=binding['attempt_id']
+        else:
+            captured=s.provenance.store.get(binding['inputs'])
+            captured['data']['options']['owner_inputs']='f'*64
+            replacement=make_record('build-inputs',captured['data'],gaps=captured['gaps'])
+            binding['inputs']=s.provenance.store.put(replacement)
+            binding['owner_inputs']='f'*64
+            start['data']['inputs']=binding['inputs']
+        start=make_record('attempt-start',start['data'],gaps=start['gaps'])
+        binding['prepared']=s.provenance.store.put(start)
+        final['data']['attempt']=binding['prepared']
+        final=make_record('attempt-result',final['data'],gaps=final['gaps'])
+        binding['result']=s.provenance.store.put(final)
+        # Prove the substituted graph is canonical and closed, not corrupt JSON.
+        s.provenance.store.bundle([binding['result']])
+        write_json(path.with_name('provenance-preparing.json'),start)
+        write_json(path.with_name('provenance-finalizing.json'),final)
+        write_json(path,binding)
     else:
-        from zog.image_build.filesystem import write_json
         write_json(path,dict(binding,result=None))
     from zog.image_build.cleanup import abandoned_workspaces
     report=abandoned_workspaces(s.builder,apply=True)
     assert not report['blocked']
     assert (path.parent/'output/partial').read_bytes()==b'retain uncertain output'
     assert not (path.parent/'root').exists()
-    assert path.exists() and (path.parent/'provenance-preparing.json').exists()
+    if damage!='missing-all-markers':
+        assert path.exists() and (path.parent/'provenance-preparing.json').exists()
