@@ -8,7 +8,8 @@
                 './configure --prefix=/usr --libdir=/usr/lib --disable-static '
                 '--enable-freetype-config --with-zlib=yes --with-bzip2=yes --with-png=yes '
                 '--with-harfbuzz=no --with-brotli=no']],
- 'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cd upstream/freetype-2.14.3\nmake -j8']],
+ 'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cd upstream/freetype-2.14.3\nmake -j2']],
+ # The standalone smoke test is C; keep libtool's compiler tag explicit in the recipe.
  'test': [['/bin/bash',
            '-eu',
            '-o',
@@ -24,7 +25,7 @@
            ' if (a != FREETYPE_MAJOR || b != FREETYPE_MINOR || c != FREETYPE_PATCH) return 2;\n'
            ' return FT_Done_FreeType(l); }\n'
            'EOF\n'
-           './builds/unix/libtool --mode=link cc -Iinclude ft-smoke.c objs/libfreetype.la -o '
+           './builds/unix/libtool --tag=CC --mode=link cc -Iinclude ft-smoke.c objs/libfreetype.la -o '
            'ft-smoke\n'
            './ft-smoke']],
  'install': [['/bin/bash',
@@ -34,7 +35,7 @@
               '-c',
               'cd upstream/freetype-2.14.3\n'
               'test -n "$DESTDIR"\n'
-              'make DESTDIR="$DESTDIR" install\n'
+              'make -j2 DESTDIR="$DESTDIR" install\n'
               'install -d "$DESTDIR/usr/share/licenses/freetype"\n'
               'install -Dm644 LICENSE.TXT "$DESTDIR/usr/share/licenses/freetype/LICENSE.TXT"\n'
               'install -Dm644 docs/FTL.TXT "$DESTDIR/usr/share/licenses/freetype/docs/FTL.TXT"\n'

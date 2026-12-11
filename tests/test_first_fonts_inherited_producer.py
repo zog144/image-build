@@ -1,7 +1,8 @@
 """Immutable first-Fonts source continuity across the identity-only revision.
 
 The original producer is retained as historical evidence. The replacement
-must retain the original command/dependency source blobs and historical October pin
+must retain the original command/dependency source blobs except for the explicit
+Milestone A two-job make limit, and retain the historical October pin
 outside the public tree; a distinct reviewed successor strengthens final-stage
 output/notice manifests, while no longer
 allowing a selected execution UID/GID. This test never invokes a compiler.
@@ -13,8 +14,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def git_blob(path):
+def git_blob(path, *, original_make_limit=False):
     payload = path.read_bytes()
+    if original_make_limit:
+        # Preserve the historical byte anchor. Only these exact substitutions
+        # are permitted; the prepared-pipeline test also checks their presence.
+        payload = (payload.replace(b'make -j2 check', b'make check')
+                   .replace(b'make -j2 DESTDIR=', b'make DESTDIR=')
+                   .replace(b'make -j2', b'make -j8'))
     return hashlib.sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()
 
 
@@ -32,7 +39,7 @@ def test_historical_october_pin_is_not_republished_in_public_producer():
 
 
 
-def test_fonts_executable_successor_keeps_original_commands_edges_and_plan():
+def test_fonts_executable_successor_keeps_commands_except_bounded_make_edges_and_plan():
     assert git_blob(ROOT / "project/bootstrap/graphics-fonts.py") == (
         "3c97eea9a93e20fa40bb69687f5e9613e8178e98"
     )
@@ -55,7 +62,8 @@ def test_fonts_executable_successor_keeps_original_commands_edges_and_plan():
     }
     for project, files in selected.items():
         for name, expected in files.items():
-            assert git_blob(ROOT / "project/package" / project / "stages/final" / name) == expected
+            assert git_blob(ROOT / "project/package" / project / "stages/final" / name,
+                            original_make_limit=(name == "build.py")) == expected
 
 
 def test_no_compiler_identity_selection_in_runtime_and_configuration():

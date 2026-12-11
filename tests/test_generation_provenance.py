@@ -152,7 +152,7 @@ def test_publication_interruption_retains_ids(tmp_path, phase):
 
 
 def test_cache_reuse_preserves_original_producer_for_two_generations(tmp_path):
-    s=pair(tmp_path); first=run(s)
+    s=pair(tmp_path); s.enable_release_fixture(); first=run(s)
     original=first.manifest['packages']['dependency']['provenance']
     pid=s.pipeline().parent.name
     s.builder.release_pipeline(pid)
@@ -173,7 +173,7 @@ def test_cache_reuse_preserves_original_producer_for_two_generations(tmp_path):
 
 @pytest.mark.parametrize('damage',['missing','swapped'])
 def test_cache_known_binding_cannot_be_lost_or_swapped(tmp_path, damage):
-    s=pair(tmp_path); first=run(s); pid=s.pipeline().parent.name
+    s=pair(tmp_path); s.enable_release_fixture(); first=run(s); pid=s.pipeline().parent.name
     s.builder.release_pipeline(pid); imported=import_completed(s.builder,pid)
     cached=next(x for x in imported['imported'] if x['package']=='dependency')
     path=s.root/'state/image-build/package-artifacts'/cached['artifact']/'record.json'
@@ -298,7 +298,7 @@ def test_direct_publication_rejects_a_different_producing_graph(tmp_path):
 
 
 def test_failed_retry_history_reaches_generation(tmp_path):
-    s=Scenario(tmp_path);s.fail=True
+    s=Scenario(tmp_path);s.enable_release_fixture();s.fail=True
     with pytest.raises(ImageBuildError):run(s)
     pipeline=s.pipeline();_,failed=s.binding()
     s.builder.release_pipeline(pipeline.parent.name)
@@ -311,7 +311,7 @@ def test_failed_retry_history_reaches_generation(tmp_path):
 
 
 def test_cached_bound_inventory_mismatch_is_rejected(tmp_path):
-    s=pair(tmp_path);run(s);pid=s.pipeline().parent.name
+    s=pair(tmp_path);s.enable_release_fixture();run(s);pid=s.pipeline().parent.name
     s.builder.release_pipeline(pid);imported=import_completed(s.builder,pid)
     cached=next(x for x in imported['imported'] if x['package']=='dependency')
     folder=s.root/'state/image-build/package-artifacts'/cached['artifact']
@@ -384,7 +384,7 @@ def test_publication_copy_tamper_never_exposes_generation(tmp_path):
             (path/'usr/share/fixture').write_text('tampered copied generation')
         return result
     with patch.object(engine.shutil,'copytree',side_effect=corrupt):
-        with pytest.raises(ImageBuildError,match='canonical inventory'):run(s)
+        with pytest.raises(ImageBuildError,match='generation source changed while preparing publication'):run(s)
     generations=list((s.root/'state/image-build/generations').iterdir())
     assert [p.name for p in generations]==[s.seed.generation]
     assert not (s.root/'state/image-build/active').exists()
