@@ -1,8 +1,9 @@
 """Shared compilation producer port; controller owns the one imported root."""
 import json
+import os
 from pathlib import Path
 from .errors import ImageBuildError
-from .filesystem import ensure_directory, write_json
+from .filesystem import ensure_directory, sync_directory, write_json
 from .metadata import identity
 
 CONTRACT='zog-shared-compilation-v1'
@@ -75,6 +76,12 @@ class SharedCompilation:
                 raise ImageBuildError('shared compilation checkpoint differs: '+str(path))
             if 'receipt' in saved:
                 self._receipt(saved['receipt'],key,state)
+                # An earlier rename may have become visible before its parent
+                # directory barrier. Re-establish only this small record's
+                # durability before proceeding to another command/integration.
+                with path.open('rb') as stream:
+                    os.fsync(stream.fileno())
+                sync_directory(path.parent)
                 return saved['receipt']
         else:
             write_json(path,intent)

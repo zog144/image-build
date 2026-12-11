@@ -647,7 +647,8 @@ class ImageBuild(PipelineMixin):
                 available={n:r['outputs'] for n,r in toolchain.manifest.get('packages',{}).items()}
                 available.update({n:r['outputs'] for n,r in built.items()})
                 available[name]=outputs
-                result['dependency_diagnostics']=inspect(name,output,outputs,available,dependencies)
+                implicit_base=set(toolchain.manifest.get('packages',{}))-set(built)
+                result['dependency_diagnostics']=inspect(name,output,outputs,available,set(dependencies)|implicit_base)
             sync_tree(output)
             write_json(package_dir / "result.json", result)
             if self.provenance:

@@ -144,7 +144,9 @@ class FixtureController:
             if name!='gamma':
                 args+=['-fPIC','-shared','-Wl,-soname,lib'+name+'.so']
             if name!='alpha':args+=['-l'+NAMES[NAMES.index(name)-1]]
-            subprocess.run(args+['-o',str(req.source/'program')],check=True)
+            command=subprocess.run(args+['-o',str(req.source/'program')],check=False)
+            if command.returncode:
+                return BuildExecutionResult('fixture','failure-'+name,command.returncode,True,'fixture-log')
         else:
             target=req.output/('usr/bin/gamma' if name=='gamma' else 'usr/lib/lib'+name+'.so')
             target.parent.mkdir(parents=True,exist_ok=True)
@@ -287,3 +289,53 @@ def test_no_legacy_controller_fallback(tmp_path):
     with pytest.raises(ImageBuildError,match='shared-root contract'):
         b.ensure(['gamma'],toolchain=compiler)
     assert not (b.state/'image-build/pipelines').exists()
+
+
+def test_next_pipeline_replaces_inherited_packages(tmp_path):
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT)
+    first=b.ensure(['gamma'],toolchain=compiler)
+    next_control=FixtureController(tmp_path,first,DEVELOPMENT,'shared')
+    next_builder=ImageBuild(package_dir=b.package_dir,state_dir=b.state,
+        runner=BoxControlRunner(execute=next_control),provenance=b.provenance,
+        integrity_policy=DEVELOPMENT,compilation_environment='shared')
+    second=next_builder.ensure(['gamma'],toolchain=first)
+    assert first.generation!=second.generation
+    assert next_control.integrated==list(NAMES) and next_control.copies==1
+    assert (first.root/'usr/lib/libalpha.so').exists()
+    subprocess.run([str(second.root/'usr/bin/gamma')],
+        env=dict(os.environ,LD_LIBRARY_PATH=str(second.root/'usr/lib')),check=True)
+
+def test_undeclared_dependency_fails_fresh_isolated_compilation(tmp_path):
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT,undeclared=True)
+    b.ensure(list(NAMES),toolchain=compiler)
+    other=FixtureController(tmp_path,compiler,DEVELOPMENT,'isolated')
+    isolated=ImageBuild(package_dir=b.package_dir,state_dir=b.state,runner=BoxControlRunner(execute=other),
+        provenance=b.provenance,integrity_policy=DEVELOPMENT,compilation_environment='isolated',fresh_verification=True)
+    with pytest.raises(ImageBuildError,match='status 1'):
+        isolated.ensure(list(NAMES),toolchain=compiler)
+    assert ('compile','gamma') in other.calls and ('install','gamma') not in other.calls
+
+def test_shared_policy_change_refused(tmp_path):
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT)
+    pid=b.prepare_pipeline('image',compiler,targets=['gamma'])['pipeline_id']
+    other=ImageBuild(package_dir=b.package_dir,state_dir=b.state,runner=b.runner,
+        provenance=b.provenance,integrity_policy=DEVELOPMENT,compilation_environment='isolated')
+    with pytest.raises(ImageBuildError,match='execution policy changed'):
+        other.resume(pid)
+    assert not c.calls and c.copies==0
+
+def test_conflicting_package_output_blocks_integration(tmp_path):
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT)
+    original=c.shared_call
+    def shared_call(req,key):
+        if req['operation']=='integrate' and req['package']=='beta':
+            # A preexisting non-directory is a collision, never an overwrite.
+            target=c.root/'usr/lib/libbeta.so'
+            target.write_text('preexisting file')
+        return original(req,key)
+    c.shared_call=shared_call
+    with pytest.raises(ImageBuildError,match='output ownership conflict'):
+        b.ensure(['gamma'],toolchain=compiler)
+    assert ('compile','gamma') not in c.calls
+    assert (c.root/'usr/lib/libbeta.so').read_text()=='preexisting file'
+    assert b.inspect_pipeline(pipeline(b))['status']=='pending'
