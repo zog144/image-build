@@ -32,6 +32,7 @@ def _now():
 class Provenance:
     """Configure with a captured pin descriptor, explicit host/project and retry IDs."""
     def __init__(self, state_dir, *, host_id, project_id, pin, retry_of=None, generation_contract="rootfs-v1"):
+        self.integrity_policy = 'full'
         self.state = Path(state_dir).resolve()
         self.root = self.state / 'image-build/build-record'
         self.host_id, self.project_id = host_id, project_id
@@ -110,15 +111,32 @@ class Provenance:
             raise ImageBuildError('provenance binding scope differs')
         return raw
 
-    def _verify(self, roots):
+    def _verify(self, roots, *, integrity_policy=None):
         bundle = self.store.bundle(roots)
         from zog.build_record.model import artifact_references
         paths = {a['digest']: self.root/'artifacts'/a['digest'][7:]
                  for r in bundle['records'].values() for a in artifact_references(r)}
         if any(path.is_symlink() for path in paths.values()):
             raise ImageBuildError('retained provenance artifact symlink is unsupported')
+        value = self.integrity_policy if integrity_policy is None else integrity_policy
+        skipped=set()
+        if value!='full':
+            # Acquisition/capture already checks original pinned archive bytes.
+            # Do not re-read historical source archives or rootfs tar on every
+            # graph traversal. Metadata artifacts and record IDs stay hashed.
+            for record in bundle['records'].values():
+                data=record['data']
+                if record['kind']=='source-selection':
+                    skipped.update(a['digest'] for a in data['archives'])
+                elif record['kind']=='generation':
+                    skipped.add(data['artifact']['digest'])
+            for key in skipped:
+                path=paths[key]
+                if not path.is_file() or path.is_symlink():
+                    raise ImageBuildError('retained provenance archive unavailable')
+            paths={key:path for key,path in paths.items() if key not in skipped}
         report = self.library.verify_artifacts(bundle, paths)
-        if any(a['status'] != 'verified' for a in report['artifact_verification']):
+        if any(a['status'] != ('not-provided' if a['digest'] in skipped else 'verified') for a in report['artifact_verification']):
             raise ImageBuildError('required provenance artifact unavailable or changed')
         return bundle
 
@@ -276,7 +294,7 @@ class Provenance:
         from zog.build_record.model import ENVIRONMENT
         environment = {'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'C','LC_ALL':'C',**package.environment}
         excluded = sorted(set(environment)-ENVIRONMENT)
-        input_gaps = ['Package output is represented by a verified inventory artifact; output file bytes are retained by image-build, not this artifact store.',
+        input_gaps = [('Package output is represented by a content-unverified metadata inventory artifact (development policy); retained source archives are not rehashed during graph inspection.' if self.integrity_policy!='full' else 'Package output is represented by a verified inventory artifact; output file bytes are retained by image-build, not this artifact store.'),
                       'Controller/runtime implementation bytes, custom execution callbacks and host kernel are not captured.',
                       *patch_gaps]
         if excluded: input_gaps.append('Environment outside the canonical allowlist: '+', '.join(excluded))
@@ -340,7 +358,8 @@ class Provenance:
         if result is not None:
             outcome='succeeded'
             output=self._record('package-output',dict(package=binding['package'],attempt=binding['prepared'],
-                artifacts=[self._bytes('package-output-inventory.json',result['outputs'])]))
+                artifacts=[self._bytes('package-output-inventory.json',result['outputs'])]),
+                ['Development filesystem inventory: file contents not verified.'] if self.integrity_policy!='full' else None)
         if outcome not in ('succeeded','failed','cancelled'):
             raise ImageBuildError('unresolved execution cannot finalize provenance')
         jobs=[]
@@ -355,7 +374,7 @@ class Provenance:
         intent=package_dir/'provenance-finalizing.json'
         data=dict(attempt=binding['prepared'],outcome=outcome,outputs=[output] if output else [],
             jobs=jobs,traces=[dict(host_id=self.host_id,build_id=binding['build_id'])],
-            summary=summary or 'image-build verified package outputs')
+            summary=summary or ('image-build accepted package output metadata; file contents not verified' if self.integrity_policy!='full' else 'image-build verified package outputs'))
         if intent.exists():
             saved=json.loads(intent.read_text())
             if {k:v for k,v in saved['data'].items() if k != 'finished_at'} != data:
