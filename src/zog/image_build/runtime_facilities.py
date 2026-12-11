@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 from .errors import ImageBuildError
 from .filesystem import inventory
+from .integrity import matches,from_inputs
 
 CONTRACT = "image-build-runtime-facility-intent-v1"
 FIELD = "runtime_facility_intent"
@@ -97,7 +98,7 @@ def derive(built):
         if (
             not isinstance(record, dict)
             or not isinstance(record.get("outputs"), list)
-            or inventory(Path(record.get("root", ""))) != record["outputs"]
+            or not matches(Path(record.get("root", "")),record["outputs"],from_inputs(record.get('inputs',{})))
         ):
             raise ImageBuildError("runtime facility package output changed: " + str(package))
         for entry in record["outputs"]:

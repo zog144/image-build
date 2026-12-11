@@ -10,6 +10,7 @@ def main():
     parser.add_argument("--package-dir", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--controller-config", type=Path)
+    parser.add_argument("--integrity-policy",choices=("full","development","development-final-sha256"),default="full")
     parser.add_argument("--source-mirror-config", type=Path)
     sub = parser.add_subparsers(dest="operation", required=True)
     host = sub.add_parser("import-bootstrap")
@@ -43,6 +44,7 @@ def main():
         state_dir=args.state_dir,
         runner=runner,
         source_mirror=source_mirror,
+        integrity_policy=args.integrity_policy,
     )
     if args.operation == "inspect":
         print(json.dumps(builder.inspect_pipeline(args.pipeline_id), indent=2))
@@ -56,15 +58,15 @@ def main():
         )
     elif args.operation == "bootstrap":
         result = builder.bootstrap(
-            read_selection(args.host_generation), literal(args.stages)
+            builder._select(args.host_generation), literal(args.stages)
         )
     elif args.operation == "verify-seed":
-        result = builder.verify_seed(args.targets, host_bootstrap=read_selection(args.host_generation))
+        result = builder.verify_seed(args.targets, host_bootstrap=builder._select(args.host_generation))
     elif args.operation == "resume":
         result = builder.resume(args.pipeline_id)
     else:
         result = builder.ensure(
-            args.targets, toolchain=read_selection(args.toolchain_generation)
+            args.targets, toolchain=builder._select(args.toolchain_generation)
         )
     print(
         json.dumps(

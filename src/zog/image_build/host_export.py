@@ -188,6 +188,9 @@ def _payload(root, destination):
 
 def export(generation, destination, evidence, *, boot_tree=None, boot_provenance=None):
     selected = read_selection(generation)
+    from .integrity import from_inputs,FULL
+    if from_inputs(selected.manifest['inputs'])!=FULL:
+        raise ImageBuildError('full rootfs export requires full-integrity generation; development export is not implied')
     evidence = validate_evidence(evidence)
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink(): fail('export destination must be new')

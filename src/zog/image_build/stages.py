@@ -35,15 +35,18 @@ def stage_recipes(plan_path, catalogue, destination, *, pin_date=None):
     return plan
 
 
-def recorded_root(directory, binding, prepare):
+def recorded_root(directory, binding, prepare, *, integrity_policy='full'):
     directory = Path(directory)
+    from .integrity import tree
     marker = directory.with_suffix('.json')
+    def expected():
+        return {'binding':binding,'root':tree(directory,integrity_policy),**({'integrity_policy':integrity_policy} if integrity_policy!='full' else {})}
     if not marker.exists():
         if directory.exists(): discard_staging(directory)
         prepare(directory)
         sync_tree(directory)
-        write_json(marker, {'binding': binding, 'root': inventory(directory)})
-    if json.loads(marker.read_text()) != {'binding': binding, 'root': inventory(directory)}:
+        write_json(marker, expected())
+    if json.loads(marker.read_text()) != expected():
         raise ImageBuildError('recorded bootstrap root changed')
     return directory
 
