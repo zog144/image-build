@@ -135,7 +135,7 @@ def test_abandoned_refusal_blocks_next_admission(prepared,monkeypatch,fault):
     assert not (a/'abandoned-cleanup.json').exists()
 
 
-@pytest.mark.parametrize('fault',['live-job','unknown-job','foreign-peer','ready-root','missing-receipt','foreign-registration','released','pruned'])
+@pytest.mark.parametrize('fault',['live-job','unknown-job','foreign-peer','ready-root','missing-receipt','foreign-registration','orphan-live-job','released','pruned'])
 def test_controller_release_gate(prepared,fault):
     from zog.box_control.build_protocol import INHERITED_EXECUTION_CONTRACT
     b,_,_,r,a,p=failed(prepared)
@@ -158,13 +158,13 @@ def test_controller_release_gate(prepared,fault):
     if fault!='pruned':
         write_json(state/'build-resource'/f'{rid}.json',dict(schema=1,entity='resource:'+rid,
             resource_id=rid,execution_contract=INHERITED_EXECUTION_CONTRACT,intent=intent,state='released'))
-    if fault in ('live-job','unknown-job','released'):
+    if fault in ('live-job','unknown-job','released','orphan-live-job'):
         jid='b'*32
         write_json(state/'build-job'/f'{jid}.json',dict(schema=1,entity='job:'+jid,job_id=jid,
-            execution_contract=INHERITED_EXECUTION_CONTRACT,request={'build_root_id':rid},
-            state='running' if fault=='live-job' else 'completed',
+            execution_contract=INHERITED_EXECUTION_CONTRACT,request={'build_root_id':'d'*32 if fault=='orphan-live-job' else rid},
+            state='running' if fault in ('live-job','orphan-live-job') else 'completed',
             outcome='unknown' if fault=='unknown-job' else 'nonzero-exit',
-            process_cleanup_complete=fault!='live-job',resources_released=fault!='live-job'))
+            process_cleanup_complete=fault not in ('live-job','orphan-live-job'),resources_released=fault not in ('live-job','orphan-live-job')))
     if fault=='foreign-registration':
         other='c'*32
         write_json(state/'build-resource'/f'{other}.json',dict(schema=1,entity='resource:'+other,
@@ -174,7 +174,7 @@ def test_controller_release_gate(prepared,fault):
         assert not (p/'source').exists()
         assert (p/'controller-released.json').exists()
     else:
-        with pytest.raises(ImageBuildError,match=rid if fault!='foreign-registration' else 'overlaps'):
+        with pytest.raises(ImageBuildError,match='no authoritative resource mapping' if fault=='orphan-live-job' else rid if fault!='foreign-registration' else 'overlaps'):
             abandoned_workspaces(b,apply=True)
         assert (p/'source').exists()
 

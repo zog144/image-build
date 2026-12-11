@@ -214,7 +214,9 @@ def _controller_snapshot(builder):
     control.project.require_state_allowed()
     store = BuildJobs(control)
     for marker in (store.marker, builder.state/'session-recovery-pending.json',
-                   *builder.state.glob('mutation-incomplete.json.*.pending')):
+                   builder.state/'build-pruning.json',
+                   *builder.state.glob('mutation-incomplete.json.*.pending'),
+                   *builder.state.glob('build-pruning.json.*.pending')):
         if _present(marker):
             raise ImageBuildError(f'controller recovery required: {marker}')
     resources, jobs = {}, []
@@ -239,6 +241,12 @@ def _controller_snapshot(builder):
                 if record.get('job_id') != path.stem:
                     raise ImageBuildError(f'controller job identity differs: {path}')
                 jobs.append(record)
+    for job in jobs:
+        rid = job.get('request',{}).get('build_root_id')
+        if rid not in resources and not (job.get('state') == 'completed'
+                and job.get('process_cleanup_complete') is True
+                and job.get('resources_released') is True):
+            raise ImageBuildError(f'controller job {job.get("job_id")} has no authoritative resource mapping: {rid}')
     return control, resources, jobs
 
 
@@ -456,7 +464,8 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         for rid, resource in resources.items():
             for key in ('prepared_root','source_directory','output_directory'):
                 raw = resource.get('intent',{}).get(key)
-                if not isinstance(raw,str) or not Path(raw).is_absolute():
+                if (not isinstance(raw,str) or not Path(raw).is_absolute()
+                        or Path(raw).resolve() != Path(raw)):
                     raise ImageBuildError(f'{rid}: unclassifiable controller registration')
                 if _overlap(attempt,Path(raw)) and (resource.get('state')!='released' or rid not in known):
                     raise ImageBuildError(f'{rid}: foreign or unreleased controller registration overlaps {attempt}')
@@ -524,6 +533,10 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
                 guard = nullcontext()
             with guard:
                 control,resources,jobs = _controller_snapshot(builder) if has_abandoned else (None,{},[])
+                for rid, resource in resources.items():
+                    if resource.get('state') != 'released':
+                        report['protected'].append({'resource_id':rid,'allocated_bytes':None,
+                            'reason':'controller-owned resource '+str(resource.get('state'))+'; protected store not traversed'})
                 plans = _abandoned_plans(builder,report,control,resources,jobs)
                 report['estimated_reclaimable_bytes'] = sum(r['allocated_bytes'] for r in report['reclaimable'])
                 if apply:
