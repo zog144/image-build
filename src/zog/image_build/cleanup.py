@@ -8,10 +8,11 @@ import json
 import os
 import re
 import stat
+import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 from .errors import ImageBuildError
-from .filesystem import inventory, discard_staging, write_json
+from .filesystem import inventory, discard_staging, write_json, sync_directory
 from .metadata import identity
 
 
@@ -210,13 +211,17 @@ def _controller_snapshot(builder):
         raise ImageBuildError('cleanup controller Project differs from image-build state')
     control.project.require_state_allowed()
     store = BuildJobs(control)
-    if _present(store.marker):
-        raise ImageBuildError(f'controller recovery required: {store.marker}')
+    for marker in (store.marker, builder.state/'session-recovery-pending.json',
+                   *builder.state.glob('mutation-incomplete.json.*.pending')):
+        if _present(marker):
+            raise ImageBuildError(f'controller recovery required: {marker}')
     resources, jobs = {}, []
     for directory, kind in ((store.resources, 'resource'), (store.directory, 'job')):
         if not _present(directory):
             continue
         _owned(directory)
+        for pending in directory.glob('*.pending'):
+            raise ImageBuildError(f'incomplete controller publication: {pending}')
         for path in sorted(directory.glob('*.json')):
             _owned(path, directory=False)
             record = store.load(kind+':'+path.stem)
@@ -244,7 +249,9 @@ def _registration(owner, attempt, control, resources, jobs):
                                           'controller-released.json.pending')):
         raise ImageBuildError(f'incomplete controller registration/release: {owner}')
     if not _present(path):
-        if checkpoints or _present(receipt):
+        # The synchronous port can have execution evidence without controller
+        # registration only in unsupported/custom execution. It is not proof.
+        if checkpoints or _present(receipt) or list(owner.glob('*.execution.json')):
             raise ImageBuildError(f'controller evidence without registration: {owner}')
         return None
     resource = _json(path)
@@ -274,6 +281,8 @@ def _registration(owner, attempt, control, resources, jobs):
         remote = control.inspect_build_root(rid)
         if remote.get('resource_id') != rid or remote.get('state') not in ('released','absent'):
             raise ImageBuildError(f'{rid}: protected controller root still retained: {owner}')
+        if remote.get('state') == 'released' and remote.get('execution_identity') != {'uid':os.geteuid(),'gid':os.getegid()}:
+            raise ImageBuildError(f'{rid}: foreign authenticated execution identity: {owner}')
     # A pruned controller row is not evidence of release on its own. The
     # existing caller receipt is emitted only after successful public release.
     for checkpoint in checkpoints:
@@ -314,16 +323,66 @@ def _partial_output(package):
               'provenance.json.pending','provenance-finalizing.json.pending'))
 
 
-def _abandoned_plans(builder, report, control, resources, jobs):
-    base = builder.state.resolve()/'image-build'
-    if not _present(base):
-        return []
-    _owned(base)
-    attempts = base/'attempts'
+def _protected(path, reason, report):
+    # Inventory only. Never traverse symlink/mount targets or count another
+    # device; inaccessible data is explicitly unmeasured, not zero.
+    row = {'path':str(path),'reason':reason,'allocated_bytes':None}
+    if not report['apply']:
+        try:
+            if path.is_symlink():
+                raise ImageBuildError('symlink not traversed')
+            if path.is_dir():
+                mounts = _mounts()
+                if any(m == path or path in m.parents for m in mounts):
+                    raise ImageBuildError('mounted subtree not traversed')
+                device = path.lstat().st_dev
+                seen = set()
+                total = 0
+                def error(exc):
+                    raise exc
+                for current, dirs, files in os.walk(path,followlinks=False,onerror=error):
+                    parent = Path(current)
+                    for item in [parent, *(parent/n for n in dirs+files)]:
+                        st = item.lstat()
+                        if st.st_dev != device:
+                            raise ImageBuildError(f'foreign filesystem: {item}')
+                        key = (st.st_dev,st.st_ino)
+                        if key not in seen:
+                            total += st.st_blocks*512
+                            seen.add(key)
+                    dirs[:] = [n for n in dirs if not (parent/n).is_symlink()]
+                row['allocated_bytes'] = total
+        except (OSError,ImageBuildError) as error:
+            row['measurement_reason'] = str(error)
+    report['protected'].append(row)
+
+
+def _receipt_write(path, value):
+    # Unique exclusive temporary file, never follow a predictable .pending
+    # symlink. Replacing only this known metadata leaf is safe under both locks.
+    if _present(path):
+        _owned(path,directory=False)
+    fd,temp = tempfile.mkstemp(prefix=path.name+'.',suffix='.pending',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w') as stream:
+            json.dump(value,stream,sort_keys=True,indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp,path)
+        sync_directory(path.parent)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def _pipeline_records(base):
     owners = {}
-    plans = []
     for folder in _directories(base/'pipelines'):
         _owned(folder)
+        if not _present(folder/'pipeline.json'):
+            # Snapshot creation interrupted before durable pipeline record.
+            continue
         record = _json(folder/'pipeline.json')
         if record.get('schema') != 1 or record.get('pipeline_id') != folder.name:
             raise ImageBuildError(f'invalid pipeline cleanup binding: {folder}')
@@ -332,13 +391,30 @@ def _abandoned_plans(builder, report, control, resources, jobs):
             if name in owners:
                 raise ImageBuildError(f'ambiguous pipeline ownership of attempt: {name}')
             owners[name] = record
+    return owners
+
+
+def _abandoned_plans(builder, report, control, resources, jobs):
+    base = builder.state.resolve()/'image-build'
+    if not _present(base):
+        return []
+    _owned(base)
+    attempts = base/'attempts'
+    owners = _pipeline_records(base)
+    plans = []
+    for name in ('generations','sources','package-artifacts','build-record','publication','pipelines'):
+        if _present(base/name):
+            _protected(base/name,'shared immutable store or retained publication/evidence',report)
     for attempt in _directories(attempts):
-        _owned(attempt)
         record = owners.get(attempt.name)
         if not record or record.get('status') != 'released' or record.get('released') is not True:
-            report['protected'].append({'path':str(attempt),'reason':'not explicitly abandoned',
-                                        'allocated_bytes':None})
+            _protected(attempt,'not explicitly abandoned',report)
             continue
+        _owned(attempt)
+        if (record.get('policy') or {}).get('controller') and control is None:
+            raise ImageBuildError(f'{attempt}: original controller policy requires configured Project cleanup')
+        if _present(attempt/'status.json.pending'):
+            raise ImageBuildError(f'{attempt}: incomplete terminal status publication')
         status = _json(attempt/'status.json')
         if status.get('status') != 'released' or status.get('pipeline_id',record['pipeline_id']) != record['pipeline_id']:
             raise ImageBuildError(f'{attempt}: abandoned attempt is not terminal released')
@@ -351,9 +427,7 @@ def _abandoned_plans(builder, report, control, resources, jobs):
             if _partial_output(package):
                 names.append('output')
             elif _present(package/'output'):
-                report['protected'].append({'path':str(package/'output'),
-                    'reason':'retained package result or provenance recovery evidence',
-                    'allocated_bytes':_measure(package/'output',attempt,strict=False)})
+                _protected(package/'output','retained package result or provenance recovery evidence',report)
             scopes.append((package,tuple(names)))
             for name in ('test-fixture-cache','test-fixture-runtime'):
                 fixture = package/name
@@ -378,6 +452,8 @@ def _abandoned_plans(builder, report, control, resources, jobs):
                     raise ImageBuildError(f'{rid}: unclassifiable controller registration')
                 if _overlap(attempt,Path(raw)) and (resource.get('state')!='released' or rid not in known):
                     raise ImageBuildError(f'{rid}: foreign or unreleased controller registration overlaps {attempt}')
+        # Keep all non-whitelisted content (including retired stages and artifact
+        # restoration evidence) untouched. No recursive metadata discovery.
         binding = {'pipeline_id':record['pipeline_id'],'attempt_id':attempt.name,
                    'pipeline_identity':identity(record),'resources':known}
         # Use one immutable intent per attempt, not existing successful-package
@@ -410,32 +486,42 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
               'removed':[],'estimated_reclaimable_bytes':0}
     with (nullcontext() if locked else builder.locked()):
         try:
-            control = getattr(getattr(builder.runner,'execute',None),'control',None)
+            _owned(builder.state.absolute())
+            base = builder.state.absolute()/'image-build'
+            if not _present(base):
+                return report
+            _owned(base)
+            owners = _pipeline_records(base)
+            has_abandoned = any(r.get('status') == 'released' and r.get('released') is True for r in owners.values())
+            control = getattr(getattr(builder.runner,'execute',None),'control',None) if has_abandoned else None
             if control is not None:
                 from zog.box_control.locking import ProjectLock
                 guard = ProjectLock(control.project.lock_file,timeout_seconds=0)
             else:
                 guard = nullcontext()
             with guard:
-                control,resources,jobs = _controller_snapshot(builder)
+                control,resources,jobs = _controller_snapshot(builder) if has_abandoned else (None,{},[])
                 plans = _abandoned_plans(builder,report,control,resources,jobs)
                 report['estimated_reclaimable_bytes'] = sum(r['allocated_bytes'] for r in report['reclaimable'])
                 if apply:
                     for attempt,receipt,plan,targets in plans:
                         if _present(receipt) and _json(receipt)['phase']=='complete':
+                            # A visible completion may have lost its parent barrier.
+                            with receipt.open('rb') as stream:
+                                os.fsync(stream.fileno())
+                            sync_directory(receipt.parent)
                             continue
                         # The prior save may have renamed before its barrier;
                         # repeat the durable intent before any destructive step.
-                        write_json(receipt,dict(plan,phase='removing'))
+                        _receipt_write(receipt,dict(plan,phase='removing'))
                         for path in targets:
                             if _present(path):
                                 _measure(path,attempt)
                                 discard_staging(path)
                                 report['removed'].append(str(path))
-                        from .filesystem import sync_directory
                         for parent in sorted({p.parent for p in targets},key=str):
                             sync_directory(parent)
-                        write_json(receipt,dict(plan,phase='complete'))
+                        _receipt_write(receipt,dict(plan,phase='complete'))
         except (ImageBuildError,OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
             report['blocked'].append({'reason':str(error)})
             if apply:
