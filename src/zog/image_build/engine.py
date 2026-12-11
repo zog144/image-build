@@ -87,7 +87,10 @@ class ImageBuild(PipelineMixin):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
-        if provenance is not None and self.integrity_policy != FULL:
+        if (provenance is not None and self.integrity_policy != FULL
+                and getattr(provenance.library,'DEVELOPMENT_GENERATION_CONTRACT',None) != 'development-generation-v1'):
+            raise ImageBuildError('development generation Build Record companion required')
+        if provenance is not None and getattr(provenance,'integrity_policy',FULL) != self.integrity_policy:
             from copy import copy
             provenance = copy(provenance)
             provenance.integrity_policy = self.integrity_policy

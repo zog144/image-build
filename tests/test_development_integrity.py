@@ -199,3 +199,14 @@ def test_pipeline_refuses_policy_change(tmp_path,monkeypatch):
     other=ImageBuild(package_dir=b.package_dir,state_dir=b.state,runner=b.runner,provenance=b.provenance,integrity_policy=FINAL)
     with pytest.raises(ImageBuildError,match='execution policy changed'): other.resume(pid)
     assert not calls
+
+
+def test_provenance_policy_reset_and_required_companion(tmp_path,monkeypatch):
+    b,compiler,_,_,_=fixture(tmp_path,DEVELOPMENT,monkeypatch)
+    assert b.provenance.integrity_policy==DEVELOPMENT
+    full=ImageBuild(package_dir=b.package_dir,state_dir=b.state,runner=b.runner,provenance=b.provenance,integrity_policy=FULL)
+    assert full.provenance.integrity_policy==FULL
+    assert b.provenance.integrity_policy==DEVELOPMENT
+    monkeypatch.delattr(b.provenance.library,'DEVELOPMENT_GENERATION_CONTRACT')
+    with pytest.raises(ImageBuildError,match='development generation Build Record companion required'):
+        ImageBuild(package_dir=b.package_dir,state_dir=b.state,runner=b.runner,provenance=b.provenance,integrity_policy=DEVELOPMENT)

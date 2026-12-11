@@ -75,7 +75,7 @@ def package_workspace(directory, *, apply=True):
     directory = Path(directory)
     result = json.loads((directory / 'result.json').read_text())
     from .integrity import matches, from_inputs
-    if not matches(directory/'output',result['outputs'],from_inputs(result['inputs'])):
+    if not matches(directory/'output',result['outputs'],from_inputs(result.get('inputs',{}))):
         raise ImageBuildError('package outputs changed; refusing cleanup')
     from .test_fixtures import cleanup as cleanup_test_fixtures
     removed=cleanup_test_fixtures(directory,apply=apply)

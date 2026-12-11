@@ -20,7 +20,7 @@ DECLARED_COMPONENT_DEPENDENCIES = (
 BUILD_RECORD = {
     "component": "build-record",
     "repository": "zog144/build-record",
-    "validated_revision": "650097d2f71c16c3ffa140f90fafb9f09ddb9116",
+    "validated_revision": "e81b9cb6e3ceceeee56aa678bf0a7aaf10402fb7",
     "python_module": "zog.build_record",
     "version": "0.8.2",
     "source_subdir": "src",
