@@ -21,7 +21,7 @@ def replacement_plan(toolchain, dependencies):
     return {'policy': POLICY, 'packages': selected} if selected else {}
 
 
-def remove_inherited(environment, toolchain, plan):
+def remove_inherited(environment, toolchain, plan, *, integrity_policy='full'):
     """Validate the complete removal set before deleting any old package file.
 
     Shared non-directory ownership and composed files deliberately fail closed.
@@ -39,8 +39,10 @@ def remove_inherited(environment, toolchain, plan):
     if plan != replacement_plan(toolchain, plan.get('packages', {})):
         raise ImageBuildError('inherited dependency replacement plan changed')
     packages = toolchain.manifest['packages']
-    base = {e['path']: e for e in toolchain.manifest['outputs']}
-    actual = {e['path']: e for e in inventory(root)}
+    from .integrity import tree, metadata_rows, FULL
+    project = lambda rows: rows if integrity_policy==FULL else metadata_rows(rows)
+    base = {e['path']: e for e in project(toolchain.manifest['outputs'])}
+    actual = {e['path']: e for e in tree(root,integrity_policy)}
     owners = {}
     for name, record in packages.items():
         for entry in record['outputs']:
@@ -48,7 +50,7 @@ def remove_inherited(environment, toolchain, plan):
     removals = []
     directories = []
     for name in plan['packages']:
-        for entry in packages[name]['outputs']:
+        for entry in project(packages[name]['outputs']):
             path_name = relative(entry['path'])
             path = root/path_name
             if any((root/p).is_symlink() for p in path.relative_to(root).parents):

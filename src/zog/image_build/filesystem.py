@@ -16,7 +16,7 @@ def digest(path):
         return result.hexdigest()
 
 
-def inventory(root):
+def inventory(root, *, content_hashes=True):
     root = Path(root)
     if not root.is_dir() or root.is_symlink():
         raise ImageBuildError(f"not a real root directory: {root}")
@@ -29,7 +29,9 @@ def inventory(root):
         elif stat.S_ISDIR(mode):
             record.update(kind="directory")
         elif stat.S_ISREG(mode):
-            record.update(kind="file", sha256=digest(path))
+            record.update(kind="file")
+            if content_hashes:
+                record["sha256"] = digest(path)
         else:
             raise ImageBuildError(f"unsupported output file type: {path}")
         if mode & (stat.S_ISUID | stat.S_ISGID):
@@ -40,7 +42,7 @@ def inventory(root):
     return records
 
 
-def merge(source, destination, *, preserve_existing_directories=False, compose_info=False, copy_file=None, omit_empty_directory_trees=()):
+def merge(source, destination, *, preserve_existing_directories=False, compose_info=False, copy_file=None, omit_empty_directory_trees=(), content_hashes=True):
     """Merge into a caller-owned staging tree, restoring directory modes on exit.
 
     Build dependency overlays keep the toolchain's shared directory modes. Final
@@ -61,7 +63,7 @@ def merge(source, destination, *, preserve_existing_directories=False, compose_i
 
     try:
         writable(destination, stat.S_IMODE(destination.stat().st_mode))
-        for record in inventory(source):
+        for record in (inventory(source) if content_hashes else inventory(source,content_hashes=False)):
             name = relative(record["path"])
             if any(name == root or name.startswith(root + "/") for root in omitted):
                 if record["kind"] != "directory":

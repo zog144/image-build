@@ -74,7 +74,8 @@ def discard_work(directory, names, binding, *, apply):
 def package_workspace(directory, *, apply=True):
     directory = Path(directory)
     result = json.loads((directory / 'result.json').read_text())
-    if inventory(directory / 'output') != result['outputs']:
+    from .integrity import matches, from_inputs
+    if not matches(directory/'output',result['outputs'],from_inputs(result['inputs'])):
         raise ImageBuildError('package outputs changed; refusing cleanup')
     from .test_fixtures import cleanup as cleanup_test_fixtures
     removed=cleanup_test_fixtures(directory,apply=apply)

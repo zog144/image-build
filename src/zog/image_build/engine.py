@@ -19,6 +19,7 @@ from .sources import stage
 from .pipeline import PipelineMixin
 from .artifacts import restore as restore_artifact
 from .info_index import POLICY as INFO_INDEX_POLICY
+from .integrity import FULL, FINAL, policy, from_inputs, metadata_rows, validate_rows, describe, tree
 
 SCHEMA = 2
 
@@ -31,7 +32,7 @@ class ImageSelection:
     reused: bool = False
 
 
-def read_selection(directory):
+def read_selection(directory, *, integrity_policy=None):
     directory = Path(directory)
     try:
         manifest = json.loads((directory / "manifest.json").read_text())
@@ -54,7 +55,18 @@ def read_selection(directory):
             validate_manifest as validate_application_data_targets,
         )
         validate_application_data_targets(manifest['inputs'], manifest)
-        if inventory(directory / "root") != manifest["outputs"]:
+        recorded = from_inputs(manifest["inputs"])
+        if recorded != FULL and manifest.get("filesystem_integrity") != describe(recorded):
+            raise ImageBuildError("generation integrity policy metadata differs")
+        if recorded == FULL and "filesystem_integrity" in manifest and manifest["filesystem_integrity"] != describe(FULL):
+            raise ImageBuildError("generation integrity policy metadata differs")
+        requested = recorded if integrity_policy is None else policy(integrity_policy)
+        if requested == FULL and recorded != FULL:
+            raise ImageBuildError("development generation is not a full-integrity input")
+        validate_rows(manifest["outputs"],hashes=recorded in (FULL,FINAL))
+        expected = manifest["outputs"] if requested==FULL else metadata_rows(manifest["outputs"])
+        actual = inventory(directory/"root") if requested==FULL else tree(directory/"root",requested)
+        if actual != expected:
             raise ImageBuildError(f"generation outputs changed: {directory}")
         return ImageSelection(directory.name, directory / "root", manifest, True)
     except (OSError, KeyError, ValueError, TypeError) as error:
@@ -71,9 +83,14 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
+        self.integrity_policy = policy(integrity_policy)
+        if provenance is not None and self.integrity_policy != FULL:
+            from copy import copy
+            provenance = copy(provenance)
+            provenance.integrity_policy = self.integrity_policy
         self.provenance = provenance
         if source_mirror is None:
             from .archive_mirror import source_mirror_from_environment
@@ -89,6 +106,24 @@ class ImageBuild(PipelineMixin):
                                                    for r in record['outputs'])):
                 raise ImageBuildError('invalid bootstrap dependency replacement ownership')
         ensure_directory(self.state)
+
+    def _tree(self, root):
+        return inventory(root) if self.integrity_policy==FULL else tree(root,self.integrity_policy)
+
+    def _select(self, directory):
+        selection = (read_selection(directory) if self.integrity_policy==FULL
+                     else read_selection(directory,integrity_policy=self.integrity_policy))
+        self._require_selection_policy(selection)
+        return selection
+
+    def _require_selection_policy(self, selection):
+        if self.integrity_policy==FULL and from_inputs(selection.manifest['inputs'])!=FULL:
+            raise ImageBuildError('development generation is not a full-integrity input')
+
+    def _bind_integrity(self, inputs):
+        if self.integrity_policy!=FULL:
+            return dict(inputs,integrity_policy=self.integrity_policy)
+        return inputs
 
     @contextmanager
     def locked(self):
@@ -114,6 +149,7 @@ class ImageBuild(PipelineMixin):
         return path
 
     def _verify_generation(self, selection, *, repair_indexes=True):
+        self._require_selection_policy(selection)
         if self.provenance and self.provenance.generation_contract:
             from .generation_provenance import verify, index
             bundle = verify(self.provenance, selection)
@@ -128,6 +164,8 @@ class ImageBuild(PipelineMixin):
         return selection
 
     def _publish_observation_snapshot(self, selection, *, refresh=False, readelf="readelf"):
+        if from_inputs(selection.manifest['inputs'])!=FULL or self.integrity_policy!=FULL:
+            return None  # Full observation contract requires verified artifact bytes.
         if not (self.provenance and self.provenance.generation_contract):
             return None
         from .observation_snapshots import publish
@@ -143,7 +181,7 @@ class ImageBuild(PipelineMixin):
             )
         with self.locked():
             if not isinstance(selection, ImageSelection):
-                selection = read_selection(selection)
+                selection = self._select(selection)
             self._verify_generation(selection)
             return self._publish_observation_snapshot(
                 selection, refresh=True, readelf=readelf
@@ -169,7 +207,11 @@ class ImageBuild(PipelineMixin):
         with self.locked():
             return publications(self.provenance, generation, limit=limit)
 
-    def _publish(self, root, inputs, kind, details):
+    def _publish(self, root, inputs, kind, details, *, development_assembly=None):
+        inputs = self._bind_integrity(inputs)
+        if self.integrity_policy != FULL:
+            return self._publish_development(root, inputs, kind, details, development_assembly)
+
         from .rootfs_compatibility import validate_manifest, derive, FIELD
         validate_manifest(inputs, details)
         from .runtime_facilities import validate_manifest as validate_runtime_facilities
@@ -258,6 +300,81 @@ class ImageBuild(PipelineMixin):
             self._publish_observation_snapshot(selection)
         return selection
 
+    def _publish_development(self, root, inputs, kind, details, assembly):
+        """Metadata comparison on every path; one optional destination hash capture."""
+        from .rootfs_compatibility import validate_manifest, derive, FIELD
+        from .runtime_facilities import validate_manifest as validate_runtime_facilities
+        value=self.integrity_policy
+        validate_manifest(inputs,details)
+        validate_runtime_facilities(inputs,details)
+        if inputs.get('kind')!=kind:
+            raise ImageBuildError('generation publication kind mismatch')
+        if kind=='toolchain' and (type(inputs.get('stage')) is not int
+                or details.get('stage')!=inputs['stage']
+                or details.get('self_hosted')!=(inputs['stage']==2)):
+            raise ImageBuildError('toolchain stage mismatch')
+        outputs=self._tree(root)
+        if FIELD in inputs and derive({'candidate':{'root':str(root),'outputs':outputs}},
+                                     inputs[FIELD]['architecture'],integrity_policy=value)!=inputs[FIELD]:
+            raise ImageBuildError('rootfs compatibility differs from candidate contents')
+        fingerprint=identity(inputs)
+        store=self.state/'image-build/generations'
+        ensure_directory(store)
+        target=store/fingerprint
+        if self.provenance and self.provenance.generation_contract and kind!='host-bootstrap' and assembly is None:
+            raise ImageBuildError('development generation requires canonical development assembly')
+        if target.exists():
+            return self._verify_generation(self._select(target)) if kind!='host-bootstrap' else self._select(target)
+        if sum(p.is_dir() for p in store.iterdir())>=self.maximum_generations:
+            raise ImageBuildError('generation capacity reached; box-control must reclaim unused generations')
+        publication=store.parent/'publication'
+        ensure_directory(publication)
+        pending=publication/fingerprint
+        manifest=dict(schema=SCHEMA,generation=fingerprint,kind=kind,inputs=inputs,
+                      filesystem_integrity=describe(value),outputs=outputs,**details)
+        if pending.exists() or pending.is_symlink():
+            try:
+                retained=self._select(pending)
+            except ImageBuildError:
+                if (pending/'manifest.json').exists():
+                    raise ImageBuildError('retained development publication manifest is invalid')
+                discard_staging(pending)
+            else:
+                saved=dict(retained.manifest)
+                saved.pop('build_record',None)
+                saved['outputs']=metadata_rows(saved['outputs'])
+                if saved!=manifest:
+                    raise ImageBuildError('retained development publication candidate differs')
+                manifest=retained.manifest
+        if not pending.exists():
+            ensure_directory(pending)
+            shutil.copytree(root,pending/'root',symlinks=True)
+            if value==FINAL:
+                captured=inventory(pending/'root')
+                if metadata_rows(captured)!=outputs:
+                    raise ImageBuildError('generation metadata changed while preparing publication')
+                manifest['outputs']=captured
+            elif self._tree(pending/'root')!=outputs:
+                raise ImageBuildError('generation metadata changed while preparing publication')
+            if assembly is not None:
+                from .generation_provenance import finish_development
+                attempt,binding=assembly
+                manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest)
+            write_json(pending/'manifest.json',manifest)
+            sync_tree(pending)
+        candidate=self._select(pending)
+        if candidate.manifest!=manifest:
+            raise ImageBuildError('generation publication candidate differs')
+        if assembly is not None:
+            self._verify_generation(candidate,repair_indexes=False)
+        if target.exists():
+            raise ImageBuildError('generation appeared during publication')
+        _publish_generation_candidate(pending,target)
+        selection=ImageSelection(fingerprint,target/'root',manifest)
+        if assembly is not None:
+            self._verify_generation(selection)
+        return selection
+
     def _activate(self, selection, name):
         self._verify_generation(selection)
         directory = self.state / "image-build"
@@ -271,7 +388,7 @@ class ImageBuild(PipelineMixin):
         """Host assembly remains developer tooling; import snapshots its explicit inventory."""
         with self.locked():
             root = Path(root)
-            outputs = inventory(root)
+            outputs = self._tree(root)
             if not outputs:
                 raise ImageBuildError("empty host bootstrap")
             inputs = {
@@ -282,7 +399,7 @@ class ImageBuild(PipelineMixin):
                 "architecture": platform.machine(),
             }
             selection = self._publish(root, inputs, "host-bootstrap", {"host": host})
-            if selection.manifest["outputs"] != outputs:
+            if (metadata_rows(selection.manifest["outputs"]) if self.integrity_policy!=FULL else selection.manifest["outputs"]) != outputs:
                 raise ImageBuildError("host bootstrap changed while being imported")
             return selection
 
@@ -303,6 +420,7 @@ class ImageBuild(PipelineMixin):
                 "dependencies": {n: built[n]["identity"] for n in dependencies},
                 "architecture": platform.machine(),
             }
+            inputs = self._bind_integrity(inputs)
             replacements = {n: self.dependency_replacements[n]['identity'] for n in dependencies if n in self.dependency_replacements}
             if replacements:
                 inputs['dependency_replacements'] = replacements
@@ -323,7 +441,7 @@ class ImageBuild(PipelineMixin):
                 restore_artifact(self, inputs, package_dir)
             if result_path.exists():
                 result = json.loads(result_path.read_text())
-                if result["inputs"] != inputs or result["outputs"] != inventory(output):
+                if result["inputs"] != inputs or result["outputs"] != self._tree(output):
                     raise ImageBuildError(f"recorded package outputs changed: {name}")
                 if self.provenance and (package_dir/'provenance.json').exists():
                     provenance_binding=self.provenance.finish(package_dir,result=result)
@@ -350,12 +468,12 @@ class ImageBuild(PipelineMixin):
                 ensure_directory(package_dir)
                 environment = package_dir / "root"
                 shutil.copytree(toolchain.root, environment, symlinks=True)
-                remove_inherited(environment, toolchain, inherited_replacements)
+                remove_inherited(environment, toolchain, inherited_replacements, integrity_policy=self.integrity_policy)
                 for dependency in dependencies:
                     if dependency in self.dependency_replacements:
                         from .native import remove_owned
-                        remove_owned(environment, self.dependency_replacements[dependency]['outputs'])
-                    merge(built[dependency]["root"], environment, preserve_existing_directories=True, compose_info=True)
+                        remove_owned(environment, self.dependency_replacements[dependency]['outputs'], integrity_policy=self.integrity_policy)
+                    merge(built[dependency]["root"], environment, preserve_existing_directories=True, compose_info=True, content_hashes=self.integrity_policy==FULL)
                 # Reserved mounts are created only in the disposable root.
                 for reserved in (
                     "image-build",
@@ -387,10 +505,10 @@ class ImageBuild(PipelineMixin):
                     "changes": prepare_readability(package, source)})
                 output.mkdir()
                 sync_tree(package_dir)
-                write_json(prepared, {"inputs": inputs, "root": inventory(environment)})
+                write_json(prepared, {"inputs": inputs, "root": self._tree(environment)})
             else:
                 recorded = json.loads(prepared.read_text())
-                if recorded["inputs"] != inputs or recorded["root"] != inventory(package_dir / "root"):
+                if recorded["inputs"] != inputs or recorded["root"] != self._tree(package_dir / "root"):
                     raise ImageBuildError("prepared package inputs changed")
                 environment, source = package_dir / "root", package_dir / "source"
             if self.provenance:
@@ -453,7 +571,7 @@ class ImageBuild(PipelineMixin):
             # Preserve licensing evidence before successful workspace cleanup.
             from .licensing import preserve as preserve_licenses
             licensing = preserve_licenses(package, source, output, self.state)
-            outputs = inventory(output)
+            outputs = self._tree(output)
             license_paths = set()
             if licensing:
                 parent = str(Path(licensing['receipt']).parent)
@@ -502,16 +620,16 @@ class ImageBuild(PipelineMixin):
         binding = {"packages": {name: built[name]["identity"] for name in selected}, "composition_policy": INFO_INDEX_POLICY}
         if composition.exists():
             saved = json.loads(composition.read_text())
-            if saved["inputs"] != binding or saved["outputs"] != inventory(root):
+            if saved["inputs"] != binding or saved["outputs"] != self._tree(root):
                 raise ImageBuildError("recorded composition changed")
             return {name: {k: v for k, v in built[name].items() if k != "root"} for name in selected}
         if root.exists():
             discard_staging(root)
         root.mkdir()
         for name in selected:
-            merge(built[name]["root"], root, compose_info=True)
+            merge(built[name]["root"], root, compose_info=True, content_hashes=self.integrity_policy==FULL)
         sync_tree(root)
-        write_json(composition, {"inputs": binding, "outputs": inventory(root)})
+        write_json(composition, {"inputs": binding, "outputs": self._tree(root)})
         return {
             name: {k: v for k, v in built[name].items() if k != "root"}
             for name in selected
@@ -530,7 +648,7 @@ class ImageBuild(PipelineMixin):
                 "bootstrap requires exactly two nonempty source-build stages"
             )
         packages = load_packages(self.package_dir)
-        current = read_selection(Path(host_bootstrap.root).parent)
+        current = self._select(Path(host_bootstrap.root).parent)
         if current.manifest["kind"] != "host-bootstrap":
             raise ImageBuildError("bootstrap requires a recorded host bootstrap")
         if current.manifest["inputs"]["architecture"] != platform.machine():
@@ -570,9 +688,9 @@ class ImageBuild(PipelineMixin):
                     sync_tree(source)
                     sync_tree(output)
                     sync_tree(probe)
-                    write_json(probe_ready, {"root": inventory(probe)})
+                    write_json(probe_ready, {"root": self._tree(probe), **({"integrity_policy":self.integrity_policy} if self.integrity_policy!=FULL else {})})
                 probe = attempt / "probe-root"
-                if json.loads(probe_ready.read_text())["root"] != inventory(probe):
+                if json.loads(probe_ready.read_text())["root"] != self._tree(probe):
                     raise ImageBuildError("prepared probe root changed")
                 if not probe_done.exists():
                     for command_index, command in enumerate((
@@ -583,8 +701,8 @@ class ImageBuild(PipelineMixin):
                             probe, source, output, command, {}, attempt / ("probe-" + str(command_index) + ".log")
                         )
                     sync_tree(output)
-                    write_json(probe_done, {"outputs": inventory(output)})
-                elif json.loads(probe_done.read_text())["outputs"] != inventory(output):
+                    write_json(probe_done, {"outputs": self._tree(output)})
+                elif json.loads(probe_done.read_text())["outputs"] != self._tree(output):
                     raise ImageBuildError("probe outputs changed")
                 self._release_resources(attempt)
                 inputs = {
@@ -650,7 +768,7 @@ class ImageBuild(PipelineMixin):
         # (or received the same call's verified selection at initial submit).
         # Standalone callers still get their own full integrity check.
         if not _validated_toolchain:
-            toolchain = read_selection(Path(toolchain.root).parent)
+            toolchain = self._select(Path(toolchain.root).parent)
         if native_check:
             kind = toolchain.manifest["kind"]
             if kind not in {"native-temporary-toolchain", "native-final-libc", "native-compiler-candidate"}:
@@ -698,9 +816,10 @@ class ImageBuild(PipelineMixin):
             if not set(self.dependency_replacements).issubset(packages):
                 raise ImageBuildError('replacement names absent from recipe graph')
             inputs['dependency_replacements'] = {n: r['identity'] for n, r in self.dependency_replacements.items()}
+        inputs = self._bind_integrity(inputs)
         existing = self.state / "image-build" / "generations" / identity(inputs)
         if existing.exists():
-            result = self._verify_generation(read_selection(existing))
+            result = self._verify_generation(self._select(existing))
             self._publish_observation_snapshot(result)
             if not validation_only:
                 self._activate(result, "active")
@@ -710,12 +829,17 @@ class ImageBuild(PipelineMixin):
             built = self._build_set(packages, targets, toolchain, attempt)
             if self.provenance and self.provenance.generation_contract:
                 from .generation_provenance import prepare, finish
-                assembly = prepare(self.provenance, attempt, packages, targets, built, inputs)
+                assembly = prepare(self.provenance, attempt, packages, targets, built, inputs, integrity_policy=self.integrity_policy)
             records = self._compose(packages, targets, built, attempt / "composed")
             details = {"packages": records}
+            development_assembly = None
             if self.provenance and self.provenance.generation_contract:
-                details['build_record'] = finish(self.provenance, attempt, assembly, attempt / 'composed')
-            result = self._publish(attempt / "composed", inputs, inputs["kind"], details)
+                if self.integrity_policy==FULL:
+                    details['build_record'] = finish(self.provenance, attempt, assembly, attempt / 'composed')
+                else:
+                    development_assembly = (attempt,assembly)
+            result = (self._publish(attempt / "composed", inputs, inputs["kind"], details)
+                      if self.integrity_policy==FULL else self._publish(attempt / "composed",inputs,inputs["kind"],details,development_assembly=development_assembly))
             if not validation_only:
                 self._activate(result, "active")
             write_json(
