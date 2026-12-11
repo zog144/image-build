@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/build-record
-          ref: a866c9c4b0dd385045f00ce2de7d809f5b67c104
+          ref: 650097d2f71c16c3ffa140f90fafb9f09ddb9116
           path: companions/build-record
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1

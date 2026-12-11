@@ -91,7 +91,7 @@ def test_runtime_requirements_are_operation_aware():
     ]
     build_record = external["components"][0]
     assert build_record["validated_revision"] == (
-        "a866c9c4b0dd385045f00ce2de7d809f5b67c104"
+        "650097d2f71c16c3ffa140f90fafb9f09ddb9116"
     )
     assert build_record["version"] == "0.8.2"
     assert build_record["source_subdir"] == "src"
@@ -166,7 +166,7 @@ def test_build_record_api_smoke_succeeds_from_supplied_exact_source_root(tmp_pat
     assert report["mutation"] is False
     assert report["failures"] == []
     assert report["requirements"]["components"][0]["validated_revision"] == (
-        "a866c9c4b0dd385045f00ce2de7d809f5b67c104"
+        "650097d2f71c16c3ffa140f90fafb9f09ddb9116"
     )
     check = report["checks"][0]
     assert check["component"] == "build-record"

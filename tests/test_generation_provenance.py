@@ -384,7 +384,7 @@ def test_publication_copy_tamper_never_exposes_generation(tmp_path):
             (path/'usr/share/fixture').write_text('tampered copied generation')
         return result
     with patch.object(engine.shutil,'copytree',side_effect=corrupt):
-        with pytest.raises(ImageBuildError,match='canonical inventory'):run(s)
+        with pytest.raises(ImageBuildError,match='generation source changed while preparing publication'):run(s)
     generations=list((s.root/'state/image-build/generations').iterdir())
     assert [p.name for p in generations]==[s.seed.generation]
     assert not (s.root/'state/image-build/active').exists()
