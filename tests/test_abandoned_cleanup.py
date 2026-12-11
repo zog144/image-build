@@ -1,4 +1,5 @@
 """Abandoned workspace safety and admission regressions; no native Host."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -266,7 +267,7 @@ def test_cleanup_durability_boundaries(prepared,monkeypatch,boundary):
                     return real(path,*args,**kwargs)
                 def interrupt(name,*aa,**kk):
                     if deleted:
-                        raise OSError('injected partial rmtree')
+                        raise OSError(errno.EIO, 'injected partial rmtree')
                     result=unlink(name,*aa,**kk)
                     deleted.append(name)
                     return result
