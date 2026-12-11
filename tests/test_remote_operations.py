@@ -256,6 +256,41 @@ def test_terminal_failed_build_requires_explicit_new_retry_and_can_use_new_revis
             True, "journal:fixture",
         )
 
+    # The old fixture supplied only command completion. Model the existing
+    # release contract explicitly; a typed result alone cannot authorize deletion.
+    from types import SimpleNamespace
+    from zog.image_build.metadata import identity
+    from zog.image_build.filesystem import write_json
+    from zog.box_control.build_protocol import INHERITED_EXECUTION_CONTRACT
+    import os
+    rid='a'*32
+    state=builder.state
+    project=SimpleNamespace(state_dir=state,lock_file=state/'box-control.lock',
+        require_state_allowed=lambda:None,validate_external_state=lambda:None)
+    def inspect(resource_id):
+        assert resource_id==rid
+        return dict(resource_id=rid,state='released',
+                    execution_identity={'uid':os.geteuid(),'gid':os.getegid()})
+    control=SimpleNamespace(project=project,systemd_transport=None,inspect_build_root=inspect)
+    original=fail_compile
+    def fail_compile(build_request):
+        owner=build_request.root.parent
+        intent=dict(prepared_root=str(build_request.root),source_directory=str(build_request.source),
+                    output_directory=str(build_request.output),
+                    input_manifest_id=identity(json.loads((owner/'prepared.json').read_text())))
+        write_json(owner/'controller-resources.json',dict(resource_id=rid,registration=intent))
+        write_json(state/'build-resource'/f'{rid}.json',dict(schema=1,entity='resource:'+rid,
+                   resource_id=rid,execution_contract=INHERITED_EXECUTION_CONTRACT,intent=intent,state='ready'))
+        return original(build_request)
+    def release_resources(owner):
+        if not (owner/'controller-resources.json').exists():
+            return
+        path=state/'build-resource'/f'{rid}.json'
+        row=json.loads(path.read_text());row['state']='released'
+        write_json(path,row)
+        write_json(owner/'controller-released.json',{'resource_id':rid})
+    fail_compile.control=control
+    fail_compile.release_resources=release_resources
     builder.runner = BoxControlRunner(execute=fail_compile)
     first_remote = adapter(repository, builder, "a" * 40)
     first_snapshot = remote_recipe_snapshot(
@@ -292,6 +327,8 @@ def test_terminal_failed_build_requires_explicit_new_retry_and_can_use_new_revis
             target.write_text("library")
         return BuildExecutionResult("runtime", "invocation", 0, True, "journal:fixture")
 
+    succeed.control=control
+    succeed.release_resources=release_resources
     builder.runner = BoxControlRunner(execute=succeed)
     second_remote = adapter(repository, builder, "b" * 40)
     second_snapshot = remote_recipe_snapshot(

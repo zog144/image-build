@@ -7,6 +7,7 @@ import pytest
 from zog.image_build import ImageBuildError
 from zog.image_build.cleanup import abandoned_workspaces
 from zog.image_build.filesystem import write_json
+from zog.image_build.metadata import identity as cleanup_identity
 from test_source_build import prepared
 
 
@@ -141,7 +142,7 @@ def test_controller_release_gate(prepared,fault):
     b.release_pipeline(r['pipeline_id'])
     rid='a'*32
     intent=dict(prepared_root=str(p/'root'),source_directory=str(p/'source'),
-                output_directory=str(p/'output'),input_manifest_id='fixture')
+                output_directory=str(p/'output'),input_manifest_id=cleanup_identity(json.loads((p/'prepared.json').read_text())))
     write_json(p/'controller-resources.json',dict(resource_id=rid,registration=intent))
     if fault!='missing-receipt':
         write_json(p/'controller-released.json',{'resource_id':rid})
@@ -176,3 +177,33 @@ def test_controller_release_gate(prepared,fault):
         with pytest.raises(ImageBuildError,match=rid if fault!='foreign-registration' else 'overlaps'):
             abandoned_workspaces(b,apply=True)
         assert (p/'source').exists()
+
+
+def test_interrupted_target_replacement_refused(prepared,monkeypatch):
+    from zog.image_build import cleanup
+    b,_,_,r,a,p=failed(prepared)
+    b.release_pipeline(r['pipeline_id'])
+    real=cleanup.discard_staging
+    def interrupt(path):
+        if path==p/'source':
+            raise OSError('interrupt')
+        real(path)
+    with monkeypatch.context() as m:
+        m.setattr(cleanup,'discard_staging',interrupt)
+        with pytest.raises(ImageBuildError,match='interrupt'):
+            abandoned_workspaces(b,apply=True)
+    (p/'source').rename(p/'retained-original-source')
+    (p/'source').mkdir()
+    (p/'source/new').write_text('foreign replacement')
+    with pytest.raises(ImageBuildError,match='replaced or reappeared'):
+        abandoned_workspaces(b,apply=True)
+    assert (p/'source/new').read_text()=='foreign replacement'
+
+
+def test_unregistered_execution_evidence_is_not_release(prepared):
+    b,_,_,r,a,p=failed(prepared)
+    b.release_pipeline(r['pipeline_id'])
+    write_json(p/'build-0.execution.json',{'cleanup_complete':True})
+    with pytest.raises(ImageBuildError,match='without registration'):
+        abandoned_workspaces(b,apply=True)
+    assert (p/'root').exists()

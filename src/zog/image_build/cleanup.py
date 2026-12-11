@@ -183,7 +183,9 @@ def _measure(path, attempt, *, strict=True):
     checked_tree(path)
     device = path.lstat().st_dev
     total = 0
-    for current, dirs, files in os.walk(path, followlinks=False):
+    def error(exc):
+        raise exc
+    for current, dirs, files in os.walk(path, followlinks=False, onerror=error):
         parent = Path(current)
         for item in [parent, *(parent / n for n in dirs + files)]:
             st = item.lstat()
@@ -273,6 +275,9 @@ def _registration(owner, attempt, control, resources, jobs):
     for key, expected in (('prepared_root',root),('source_directory',source),('output_directory',output)):
         if intent[key] != str(expected) or expected.resolve() != expected:
             raise ImageBuildError(f'{rid}: controller registration path differs: {key} {owner}')
+    prepared = owner/('probe-prepared.json' if owner == attempt else 'prepared.json')
+    if not _present(prepared) or identity(_json(prepared)) != intent['input_manifest_id']:
+        raise ImageBuildError(f'{rid}: preparation manifest identity differs: {prepared}')
     local = resources.get(rid)
     if local is not None:
         if (local.get('state') != 'released' or local.get('intent') != intent
@@ -405,6 +410,9 @@ def _abandoned_plans(builder, report, control, resources, jobs):
     for name in ('generations','sources','package-artifacts','build-record','publication','pipelines'):
         if _present(base/name):
             _protected(base/name,'shared immutable store or retained publication/evidence',report)
+    for name, record in owners.items():
+        if record.get('status') == 'released' and record.get('released') is True and not _present(attempts/name):
+            raise ImageBuildError(f'missing released attempt: {attempts/name}')
     for attempt in _directories(attempts):
         record = owners.get(attempt.name)
         if not record or record.get('status') != 'released' or record.get('released') is not True:
@@ -462,16 +470,27 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         plan = {'schema':1,'binding':binding,
                 'targets':[p.relative_to(attempt).as_posix() for p in targets]}
         receipt = attempt/'abandoned-cleanup.json'
-        if _present(receipt):
-            saved = _json(receipt)
-            if saved != dict(plan,phase=saved.get('phase')) or saved.get('phase') not in ('removing','complete'):
-                raise ImageBuildError(f'abandoned cleanup intent changed: {receipt}')
-            if saved['phase']=='complete' and any(_present(p) for p in targets):
-                raise ImageBuildError(f'completed abandoned cleanup target reappeared: {attempt}')
+        current_ids = {}
         for path in targets:
             if _present(path):
                 size = _measure(path,attempt)
+                st = path.lstat()
+                current_ids[path.relative_to(attempt).as_posix()] = [st.st_dev,st.st_ino]
                 report['reclaimable'].append({'path':str(path),'allocated_bytes':size})
+        if _present(receipt):
+            saved = _json(receipt)
+            prior_ids = saved.get('target_identities')
+            if (not isinstance(prior_ids,dict) or not set(prior_ids)<=set(plan['targets'])
+                    or saved != dict(plan,phase=saved.get('phase'),target_identities=prior_ids)
+                    or saved.get('phase') not in ('removing','complete')):
+                raise ImageBuildError(f'abandoned cleanup intent changed: {receipt}')
+            if any(prior_ids.get(key)!=value for key,value in current_ids.items()):
+                raise ImageBuildError(f'abandoned cleanup target replaced or reappeared: {attempt}')
+            if saved['phase']=='complete' and current_ids:
+                raise ImageBuildError(f'completed abandoned cleanup target reappeared: {attempt}')
+            plan['target_identities'] = prior_ids
+        else:
+            plan['target_identities'] = current_ids
         plans.append((attempt,receipt,plan,targets))
     return plans
 
@@ -494,6 +513,10 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
             owners = _pipeline_records(base)
             has_abandoned = any(r.get('status') == 'released' and r.get('released') is True for r in owners.values())
             control = getattr(getattr(builder.runner,'execute',None),'control',None) if has_abandoned else None
+            if has_abandoned and control is None and any(
+                    _present(builder.state/name) and any((builder.state/name).iterdir())
+                    for name in ('build-job','build-resource')):
+                raise ImageBuildError('configured controller required to classify retained Project resources')
             if control is not None:
                 from zog.box_control.locking import ProjectLock
                 guard = ProjectLock(control.project.lock_file,timeout_seconds=0)
@@ -517,13 +540,23 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
                         for path in targets:
                             if _present(path):
                                 _measure(path,attempt)
+                                st=path.lstat()
+                                if plan['target_identities'].get(path.relative_to(attempt).as_posix()) != [st.st_dev,st.st_ino]:
+                                    raise ImageBuildError(f'abandoned cleanup target identity changed: {path}')
                                 discard_staging(path)
                                 report['removed'].append(str(path))
                         for parent in sorted({p.parent for p in targets},key=str):
                             sync_directory(parent)
                         _receipt_write(receipt,dict(plan,phase='complete'))
-        except (ImageBuildError,OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+        except Exception as error:
             report['blocked'].append({'reason':str(error)})
+            # An incomplete inventory must never advertise partially classified
+            # candidates as safe to delete.
+            if not apply:
+                for row in report['reclaimable']:
+                    report['protected'].append(dict(row,reason='incomplete cleanup proof'))
+                report['reclaimable'] = []
+                report['estimated_reclaimable_bytes'] = 0
             if apply:
                 raise ImageBuildError(f'abandoned workspace reclamation blocked: {error}') from error
     return report
