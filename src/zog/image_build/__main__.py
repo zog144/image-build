@@ -13,6 +13,7 @@ def main():
     parser.add_argument("--integrity-policy",choices=("full","development","development-final-sha256"),default="full")
     parser.add_argument("--compilation-environment",choices=("shared","isolated"),default="isolated")
     parser.add_argument("--fresh-verification",action="store_true")
+    parser.add_argument("--dependency-diagnostics", action=__import__("argparse").BooleanOptionalAction, default=None)
     parser.add_argument("--source-mirror-config", type=Path)
     sub = parser.add_subparsers(dest="operation", required=True)
     host = sub.add_parser("import-bootstrap")
@@ -49,6 +50,7 @@ def main():
         integrity_policy=args.integrity_policy,
         compilation_environment=args.compilation_environment,
         fresh_verification=args.fresh_verification,
+        dependency_diagnostics=args.dependency_diagnostics,
     )
     if args.operation == "inspect":
         print(json.dumps(builder.inspect_pipeline(args.pipeline_id), indent=2))

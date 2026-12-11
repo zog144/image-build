@@ -86,7 +86,9 @@ class SharedCompilation:
         else:
             write_json(path,intent)
         # An interrupted controller operation must reconcile the SAME identity.
-        receipt=self.execute.shared_call(request,key)
+        from .io_accounting import phase
+        with phase('shared-controller-'+operation,root_id=self.binding['root_id'],request_id=key):
+            receipt=self.execute.shared_call(request,key)
         self._receipt(receipt,key,state)
         write_json(path,dict(intent,receipt=receipt))
         return receipt

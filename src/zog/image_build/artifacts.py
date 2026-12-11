@@ -77,7 +77,11 @@ def import_completed(builder, pipeline_id):
                     try:
                         shutil.copytree(folder/'output', pending/'output', symlinks=True)
                         write_json(pending/'record.json', {'schema':1,'result':result,'policy':policy,'origin_pipeline':pipeline_id,'origin_package':str(folder)})
-                        validate(pending, inputs, policy);sync_tree(pending)
+                        validate(pending, inputs, policy)
+                        if from_inputs(inputs)=='full':sync_tree(pending)
+                        else:
+                            from .filesystem import sync_inventory
+                            sync_inventory(pending/'output',result['outputs']);sync_directory(pending)
                         pending.rename(target);sync_directory(store)
                     finally:
                         if pending.exists():discard_staging(pending)
@@ -106,7 +110,11 @@ def restore(builder, inputs, destination):
     try:
         shutil.copytree(artifact/'output', pending/'output', symlinks=True)
         write_json(pending/'artifact-reuse.json', {'artifact':artifact.name,'origin_pipeline':record['origin_pipeline'],'origin_package':record['origin_package'],'identity':record['result']['identity']})
-        write_json(pending/'result.json', record['result']);sync_tree(pending)
+        write_json(pending/'result.json', record['result'])
+        if from_inputs(inputs)=='full':sync_tree(pending)
+        else:
+            from .filesystem import sync_inventory
+            sync_inventory(pending/'output',record['result']['outputs']);sync_directory(pending)
         ensure_directory(destination.parent)
         pending.rename(destination);sync_directory(destination.parent)
     finally:
