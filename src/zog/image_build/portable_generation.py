@@ -19,7 +19,7 @@ from .filesystem import discard_staging, sync_directory, write_json
 from .generation_provenance import ASSEMBLY_PACKAGE, FORMAT
 from .integrity import DEVELOPMENT, FULL, FINAL, describe, from_inputs, validate_rows
 from .metadata import identity
-from .portable_root import CHUNK, FORMAT as ROOT_FORMAT, write_root, receive_root
+from .portable_root import CHUNK, FORMAT as ROOT_FORMAT, write_root, receive_root, validate_descriptor
 
 FORMAT_VERSION = "image-build-generation-transfer-v1"
 MAX_MANIFEST = 256 * 1024 * 1024
@@ -355,6 +355,7 @@ def _inspect(directory, *, expected_id, scope, architecture):
             or m["build_record"]["record"] != body["provenance_root"]
             or body["root"]["format"] != ROOT_FORMAT or body["root"]["inventory"] != identity(m["outputs"])):
         _fail("transfer generation binding differs")
+    validate_descriptor(m['outputs'], body['root'], expected_id=identity(body['root']))
     from zog.build_record.model import MAX_BUNDLE_BYTES, loads, canonical
     from zog.build_record import verify_artifacts
     raw_bundle = _read(directory / "records.json", MAX_BUNDLE_BYTES)
