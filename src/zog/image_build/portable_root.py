@@ -199,14 +199,9 @@ def write_root(root, stream, rows, *, source_owner):
     return descriptor
 
 
-def receive_root(stream, destination, rows, descriptor, *, expected_id, destination_owner):
-    """Verify while extracting into a NEW private staging root; never publish.
-
-    On failure the caller must retire the partial root using staging recovery.
-    The descriptor identity must come from an independently trusted channel.
-    """
-    owner = _owner(destination_owner)
-    metadata = _rows(rows)
+def validate_descriptor(rows, descriptor, *, expected_id):
+    """Validate the complete root transfer description without reading payload."""
+    _rows(rows)
     if (not isinstance(descriptor, dict) or set(descriptor) !=
             {"format", "bytes", "sha256", "inventory", "source_owner", "root_mode", "root_mtime_ns"}
             or identity(descriptor) != expected_id or descriptor["format"] != FORMAT
@@ -217,6 +212,18 @@ def receive_root(stream, destination, rows, descriptor, *, expected_id, destinat
             or type(descriptor["root_mtime_ns"]) is not int or abs(descriptor["root_mtime_ns"]) >= 2**63):
         _fail("invalid or unauthorized root transfer descriptor")
     _owner(descriptor["source_owner"])
+    return descriptor
+
+
+def receive_root(stream, destination, rows, descriptor, *, expected_id, destination_owner):
+    """Verify while extracting into a NEW private staging root; never publish.
+
+    On failure the caller must retire the partial root using staging recovery.
+    The descriptor identity must come from an independently trusted channel.
+    """
+    owner = _owner(destination_owner)
+    metadata = _rows(rows)
+    validate_descriptor(rows, descriptor, expected_id=expected_id)
     if owner != (os.geteuid(), os.getegid()):
         _fail("destination execution identity differs from selected Project owner")
     destination = Path(destination)
