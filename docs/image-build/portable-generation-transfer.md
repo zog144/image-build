@@ -127,13 +127,63 @@ has no accepted receipt or root; automated orphan collection is not provided.
 Candidate directory remains private (0700); destination peer traversal and
 mount/installation bindings must be reviewed before adoption.
 
-## Pending adoption and selection integration
+## Explicit adoption receipt and lineage verifier (review candidate)
 
-A separate destination adoption receipt must bind exact accepted foreign
-record IDs and local generation inode/backing/authority; new builds use
-actual destination scope. No general relaxation of provenance validation.
-Existing canonical provenance checks remain unchanged and still reject
-foreign origins and unavailable archives. No public CLI, supported activation,
-mixed-origin re-export or native compilation acceptance yet. Controller
-plan/grant remains independently authorized and capability stays off.
-No live Host operations.
+portable_adoption.inspect_adoption(builder, generation, expected_transfer_id=...,
+destination_owner=..., controller_peer=..., installation=...) reobserves the
+verified import and produces a selection subject, not an approval. The
+installation descriptor contains identity, canonical evidence_path and
+evidence_sha256; its JSON readback must identify the selected destination
+host_id and installation_id. This is an input from the independent installed
+identity verifier, not an installation attestation produced by Image-build.
+The production Host-install readback/approval distribution procedure still
+requires independent review. No trust is conferred by arbitrary evidence bytes.
+
+The subject freezes the import receipt and transfer identity, original
+manifest and graph, historical root and exact record IDs, omitted artifact
+occurrences (record ID + occurrence index + digest), destination scope and
+explicit numeric owner/peer, selected installation evidence, Project/STATE/
+generation/root backing (kernel mount ID, inode, mountinfo, boot ID). Checks
+mode-bit access for the selected peer and refuses nested generation mounts;
+no ACL inference, account assignment or permission change. Only ordinary image
+or promoted stage-2 toolchain and explicit development consumption are admitted
+to this review path; diagnostic/seed images and full consumption refuse.
+
+The independent destination authority selects the exact observed subject in
+a schema-1 portable-generation-adoption-approval-v1 document with authority
+reference. Its canonical approval ID must be conveyed independently; a hash
+alone is not authentication. adopt(..., approval=..., expected_approval_id=...)
+reobserves the subject under the Project lock and persists adoption.json in
+the local import journal. Exact repeat is idempotent; conflicting approval
+refuses. Status is accepted-custody-for-compiler-review, not execution
+authority. No mutation of the original generation or its import receipt.
+
+verify_lineage(builder, local_roots, adopted_generation=...,
+expected_approval_id=...) reopens that exact approval and receipt, reobserves
+backing, original graph and manifest, and combines the exact original root
+with strictly local ordinary attempt/generation roots. The existing local
+Provenance.verify_scope is unchanged. Any mandatory artifact occurrence in
+the combined graph wins over all omissions; any occurrence reached from the
+local roots requires normal local availability, even when the record is shared
+with the historical graph. This first implementation is deliberately
+conservative: local typed dependency graphs containing foreign attempts are
+not admitted. Previously included bytes cannot be newly classified omitted.
+Ordinary artifact role precedence is unchanged. No root content hashing is
+added to this verifier; mandatory provenance bytes are verified, historical
+archive-only availability reported separately. Explicit full consumption
+remains unsupported by this adoption path.
+
+## Pending actual compiler integration
+
+The current receipt and verifier are independently callable review-only APIs.
+The engine import-receipt/journal fence remains unconditional. Ordinary
+selection, pipeline/plan/resume identity, package and assembly receipt
+materials, generation lineage freezing, activation and descendant re-export
+are not enabled. The next implementation must freeze the independently
+approved adoption identity in pipeline and compiler selection and package/
+assembly materials before dispatch; preserve explicit lineage root sets in
+destination generation metadata, check recovery and no foreign retry/reuse,
+and verify a real ordinary build using the adopted image. Re-export mixed
+lineage or fail closed. No public CLI or native compilation acceptance yet.
+Controller plan/grant remains independently authorized and capability stays
+off. No live Host operations.
