@@ -1,0 +1,280 @@
+"""Explicit destination adoption receipt and isolated lineage verification.
+
+This is a review candidate, not the ordinary compiler-selection path. No
+controller grant, execution, activation or modification of ordinary provenance
+scope is performed. The independently approved selection ID must be supplied
+by the destination authority, not recovered from incoming transfer metadata.
+"""
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+
+from .artifact_roles import artifact_occurrences, verification_requirements
+from .errors import ImageBuildError
+from .filesystem import sync_directory, write_json
+from .integrity import DEVELOPMENT, FULL
+from .metadata import identity
+from .portable_generation import _hex, _json, _read, _graph, _manifest, MAX_MANIFEST
+from .portable_import import (_existing, _check_candidate, _check_retained_evidence,
+                              _read_json, _present, _inode)
+from .portable_root import _owner
+
+PURPOSE = "ordinary-compiler-input"
+
+
+def _fail(message):
+    raise ImageBuildError(message)
+
+
+def _backing(path):
+    """Read kernel mount ID and backing, including boot identity."""
+    path = Path(path)
+    if path.resolve() != path.absolute():
+        _fail("adoption backing path redirected")
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        fields = dict(line.split(":", 1) for line in
+                      Path("/proc/self/fdinfo", str(fd)).read_text().splitlines() if ":" in line)
+        mid = int(fields["mnt_id"])
+        row = next((line.split() for line in Path("/proc/self/mountinfo").read_text().splitlines()
+                    if line.split()[0] == str(mid)), None)
+        if row is None:
+            _fail("selected backing mount missing")
+        sep = row.index("-")
+        if _inode(path) != [info.st_dev, info.st_ino]:
+            _fail("selected backing replaced")
+        return dict(path=str(path), inode=[info.st_dev, info.st_ino], mount_id=mid,
+                    major_minor=row[2], root=row[3], source=row[sep+2], fstype=row[sep+1],
+                    boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+    finally:
+        os.close(fd)
+
+
+def _mode_access(path, peer, mask):
+    st = path.lstat()
+    if stat.S_ISLNK(st.st_mode):
+        _fail("adoption access path redirected")
+    bits = (st.st_mode >> (6 if st.st_uid == peer[0] else 3 if st.st_gid == peer[1] else 0)) & 7
+    if bits & mask != mask:
+        _fail("selected controller peer lacks mode-bit access: " + str(path))
+
+
+def _installation(value, scope):
+    """Bind owner-supplied installed identity readback bytes, not a grant.
+
+    The external installation verifier/authority must establish the truth of
+    this readback. This module only checks its selected identity and exact bytes.
+    """
+    if (not isinstance(value, dict) or set(value) != {"identity", "evidence_path", "evidence_sha256"}
+            or not isinstance(value["identity"], str) or not value["identity"]):
+        _fail("explicit destination installation evidence required")
+    path = Path(value["evidence_path"])
+    if not path.is_absolute() or path.resolve() != path:
+        _fail("installation evidence path must be canonical")
+    raw = _read(path, 1024 * 1024)
+    if hashlib.sha256(raw).hexdigest() != _hex(value["evidence_sha256"]):
+        _fail("destination installation evidence changed")
+    observed = _json(raw)
+    if observed.get("host_id") != scope[0] or observed.get("installation_id") != value["identity"]:
+        _fail("destination installation evidence identity differs")
+    return value
+
+
+def _omissions(bundle, transfer):
+    omitted = {a["digest"] for a in transfer["artifacts"]
+               if a["transfer"] == "omitted-unavailable"}
+    required, archives, _ = verification_requirements(bundle, development=True)
+    if omitted & required or not omitted <= archives:
+        _fail("adoption omission overlaps mandatory evidence")
+    return sorted([dict(record=key, occurrence=index, digest=a["digest"])
+                   for key, index, a, archive_only in artifact_occurrences(bundle, development=True)
+                   if archive_only and a["digest"] in omitted],
+                  key=lambda row: (row["record"], row["occurrence"]))
+
+
+def _subject(builder, generation, *, expected_transfer_id, destination_owner,
+             controller_peer, installation, recheck_evidence):
+    owner, peer = _owner(destination_owner), _owner(controller_peer)
+    base, store, op, intent = _existing(builder, _hex(generation), expected_transfer_id, owner)
+    target = store / generation
+    if _present(op / generation) or _present(op / "retirement.json"):
+        _fail("adoption requires completed publication")
+    receipt = _read_json(op / "verified.json")
+    _check_candidate(target, intent, receipt, owner)
+    if recheck_evidence:
+        _check_retained_evidence(builder, op, intent)
+    transfer = _read_json(op / "transfer.json")
+    body = {k: v for k, v in transfer.items() if k != "transfer_id"}
+    if transfer["transfer_id"] != expected_transfer_id or identity(body) != expected_transfer_id:
+        _fail("adoption transfer identity differs")
+    raw = _read(target / "manifest.json", MAX_MANIFEST)
+    manifest = _manifest(raw, intent["source_scope"], intent["destination"]["architecture"])
+    if (manifest["kind"] not in {"image", "toolchain"}
+            or (manifest["kind"] == "toolchain"
+                and (manifest.get("stage") != 2 or manifest.get("self_hosted") is not True))):
+        _fail("adoption requires ordinary image or promoted stage-2 toolchain")
+    if builder.integrity_policy != DEVELOPMENT:
+        _fail("initial adoption requires explicit development consumption policy")
+    p = builder.provenance
+    bundle = p.store.bundle([intent["provenance_root"]])
+    from zog.build_record import canonical
+    if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
+        _fail("adoption canonical graph differs")
+    _graph(manifest, bundle, intent["source_scope"])
+    project, state = p.state.parent, p.state
+    if state.name != "state":
+        _fail("adoption requires canonical Project/state layout")
+    backing = dict(project=_backing(project), state=_backing(state),
+                   generation=_backing(target), root=_backing(target / "root"))
+    if any(backing[k]["mount_id"] != backing["state"]["mount_id"] for k in ("generation", "root")):
+        _fail("imported generation is outside selected STATE mount")
+    # Mode bits only; do not infer ACL grants or change access automatically.
+    for path in [target / "root", *target.parents]:
+        _mode_access(path, peer, 1)
+    _mode_access(target, peer, 1)
+    _mode_access(target / "manifest.json", peer, 4)
+    return dict(schema=1, kind="portable-generation-adoption-subject-v1", purpose=PURPOSE,
+                consumption_policy=DEVELOPMENT, generation=generation,
+                import_receipt=identity(receipt), transfer_id=expected_transfer_id,
+                manifest_sha256=intent["manifest_sha256"], graph_sha256=intent["graph_sha256"],
+                provenance_root=intent["provenance_root"], source_scope=intent["source_scope"],
+                record_ids=sorted(bundle["records"]), omissions=_omissions(bundle, transfer),
+                destination_scope=intent["destination"]["scope"], destination_owner=list(owner),
+                controller_peer=list(peer), installation=_installation(installation, intent["destination"]["scope"]),
+                backing=backing)
+
+
+def inspect_adoption(builder, generation, *, expected_transfer_id, destination_owner,
+                     controller_peer, installation):
+    """Propose exact observed selection; does not approve it."""
+    with builder.locked():
+        return _subject(builder, generation, expected_transfer_id=expected_transfer_id,
+                        destination_owner=destination_owner, controller_peer=controller_peer,
+                        installation=installation, recheck_evidence=True)
+
+
+def _approval(value, expected_id):
+    if (not isinstance(value, dict) or set(value) != {"schema", "kind", "subject", "authority"}
+            or type(value["schema"]) is not int or value["schema"] != 1
+            or value["kind"] != "portable-generation-adoption-approval-v1"
+            or not isinstance(value["authority"], str) or not value["authority"].strip()
+            or identity(value) != _hex(expected_id)):
+        _fail("independently authorized adoption approval differs")
+    return value["subject"]
+
+
+def _reobserve(builder, generation, approval, expected_id, *, recheck_evidence):
+    subject = _approval(approval, expected_id)
+    observed = _subject(builder, generation, expected_transfer_id=subject["transfer_id"],
+                        destination_owner=subject["destination_owner"],
+                        controller_peer=subject["controller_peer"], installation=subject["installation"],
+                        recheck_evidence=recheck_evidence)
+    if subject != observed:
+        _fail("approved destination adoption binding changed")
+    return subject
+
+
+def adopt(builder, generation, *, approval, expected_approval_id):
+    """Persist distinct independently approved adoption evidence, never activate.
+
+    Ordinary selection remains fenced pending lineage/pipeline integration.
+    Approval identity is trusted caller input, not authority minted by this API.
+    """
+    with builder.locked():
+        subject = _reobserve(builder, generation, approval, expected_approval_id, recheck_evidence=True)
+        path = builder.state / "image-build/imports" / generation / "adoption.json"
+        receipt = dict(schema=1, kind="portable-generation-adoption-receipt-v1",
+                       approval=approval, approval_id=expected_approval_id,
+                       purpose=PURPOSE, status="accepted-custody-for-compiler-review")
+        if _present(path):
+            if _read_json(path) != receipt:
+                _fail("conflicting destination adoption receipt")
+        else:
+            write_json(path, receipt)
+        sync_directory(path.parent)
+        return receipt
+
+
+def _accepted(builder, generation, expected_approval_id):
+    path = builder.state / "image-build/imports" / _hex(generation) / "adoption.json"
+    receipt = _read_json(path)
+    if (set(receipt) != {"schema", "kind", "approval", "approval_id", "purpose", "status"}
+            or receipt["schema"] != 1 or receipt["kind"] != "portable-generation-adoption-receipt-v1"
+            or receipt["approval_id"] != expected_approval_id or receipt["purpose"] != PURPOSE
+            or receipt["status"] != "accepted-custody-for-compiler-review"):
+        _fail("destination adoption receipt differs")
+    subject = _reobserve(builder, generation, receipt["approval"], expected_approval_id,
+                         recheck_evidence=False)
+    return receipt, subject
+
+
+def verify_lineage(builder, local_roots, *, adopted_generation, expected_approval_id):
+    """Review-only combined graph verifier; ordinary verification stays strict.
+
+    Local roots must be actual local attempt/generation records. Explicitly
+    admitted original root is separately traversed. Conservatively require
+    availability of every archive occurrence reached by a new local root,
+    even where its digest/record is also in historical ancestry.
+    """
+    with builder.locked():
+        receipt, subject = _accepted(builder, adopted_generation, expected_approval_id)
+        p = builder.provenance
+        original_root = subject["provenance_root"]
+        original = p.store.bundle([original_root])
+        if sorted(original["records"]) != subject["record_ids"]:
+            _fail("adopted historical record set differs")
+        if not isinstance(local_roots, list) or len(set(local_roots)) != len(local_roots):
+            _fail("explicit local lineage roots required")
+        local = p.store.bundle(local_roots) if local_roots else {"records": {}}
+        # No foreign retry or ordinary graph exception: the initial lineage
+        # design supports the imported compiler as a separate historical root.
+        if local_roots:
+            p.verify_scope(local)
+            for key in local_roots:
+                row = local["records"][key]
+                if row["kind"] == "attempt-start":
+                    owner = _json(row["data"]["attempt_id"])
+                elif row["kind"] in {"generation", "development-generation"}:
+                    owner = _json(row["data"]["generation_id"])
+                else:
+                    _fail("local lineage root must be local attempt or generation")
+                if owner[:2] != [p.host_id, p.project_id]:
+                    _fail("local lineage root scope differs")
+        roots = local_roots + [original_root]
+        combined = p.store.bundle(roots)
+        if set(combined["records"]) != set(local["records"]) | set(subject["record_ids"]):
+            _fail("lineage contains unadmitted records")
+        required, archives, sizes = verification_requirements(combined, development=True)
+        allowed = {(r["record"], r["occurrence"], r["digest"]) for r in subject["omissions"]}
+        missing_allowed = set(archives)
+        for key, index, asset, archive_only in artifact_occurrences(combined, development=True):
+            if (not archive_only or key in local["records"]
+                    or (key, index, asset["digest"]) not in allowed):
+                missing_allowed.discard(asset["digest"])
+        paths = {}
+        availability = []
+        for digest in sorted(required | archives):
+            path = p.root / "artifacts" / digest[7:]
+            if not _present(path):
+                if digest not in missing_allowed:
+                    _fail("required or locally referenced lineage artifact unavailable: " + digest)
+                availability.append(dict(digest=digest, status="omitted-unavailable"))
+                continue
+            st = path.lstat()
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                    or st.st_uid != os.geteuid() or st.st_mode & 0o022
+                    or (digest in sizes and st.st_size != sizes[digest])):
+                _fail("lineage artifact custody differs: " + digest)
+            if digest in required:
+                paths[digest] = path
+            else:
+                availability.append(dict(digest=digest, status="available-not-content-verified"))
+        report = p.library.verify_artifacts(combined, paths)
+        statuses = {a["digest"]: a["status"] for a in report["artifact_verification"]}
+        if statuses != {d: ("verified" if d in required else "not-provided") for d in required | archives}:
+            _fail("lineage mandatory artifact content differs")
+        return dict(bundle=combined, report=report, archive_availability=availability,
+                    adoption_receipt=identity(receipt), lineage_roots=roots)
