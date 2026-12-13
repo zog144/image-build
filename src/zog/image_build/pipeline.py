@@ -241,7 +241,10 @@ class PipelineMixin:
                 if self.compilation_environment=='shared':
                     from .shared_compilation import abandon
                     abandon(self,attempt)
-                for registration in attempt.rglob('controller-resources.json'):
+                # Shared packages have fixed checkpoint owners and no isolated
+                # registrations. Avoid recursively walking every output/source.
+                registrations=() if self.compilation_environment=='shared' else attempt.rglob('controller-resources.json')
+                for registration in registrations:
                     owner = registration.parent
                     resource = json.loads(registration.read_text())
                     output = Path(resource['registration']['output_directory'])

@@ -57,11 +57,6 @@ jobs:
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
           python -B -m pytest -q -s tests/test_development_integrity.py tests/test_shared_compilation.py tests/test_development_io.py tests/test_integrated_development.py
-      - name: Existing full-integrity regressions
-        run: |
-          export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
-          python -B -m pytest -q tests/test_source_build.py tests/test_generation_provenance.py tests/test_provenance.py tests/test_licensing.py tests/test_cleanup.py tests/test_abandoned_cleanup.py tests/test_artifacts.py tests/test_remote_operations.py tests/test_test_fixtures.py tests/test_runtime_facilities.py tests/test_rootfs_compatibility.py tests/test_runtime_preflight.py tests/test_remote_gateway_readiness.py -k 'not test_remote_cli_pipeline_inspect_uses_explicit_real_monthly_pin and not test_remote_cli_external_pipeline_inspect_needs_no_controller'
-
       - name: Actual disposable daemon and PID1 eight-package compilation
         run: |
           test "$(ps -p 1 -o comm=)" = systemd
@@ -69,3 +64,9 @@ jobs:
           test "$(git -C companions/root-control rev-parse HEAD)" = 770f28254518cd2af07d9fcff1c60e7024005bfb
           test "$(git -C companions/build-record rev-parse HEAD)" = c2e7af62c78b0d7f8a9be66f697b169df5da0b72
           sudo env ZOG_INTEGRATED_PID1=1 ZOG_DEVELOPMENT_IO_METRICS=1 PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps" "$(command -v python)" -B -m pytest -q -s tests/test_integrated_pid1.py
+
+      - name: Existing full-integrity regressions
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
+          python -B -m pytest -q tests/test_source_build.py tests/test_generation_provenance.py tests/test_provenance.py tests/test_licensing.py tests/test_cleanup.py tests/test_abandoned_cleanup.py tests/test_artifacts.py tests/test_remote_operations.py tests/test_test_fixtures.py tests/test_runtime_facilities.py tests/test_rootfs_compatibility.py tests/test_runtime_preflight.py tests/test_remote_gateway_readiness.py -k 'not test_remote_cli_pipeline_inspect_uses_explicit_real_monthly_pin and not test_remote_cli_external_pipeline_inspect_needs_no_controller'
+

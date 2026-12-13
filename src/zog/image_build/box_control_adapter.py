@@ -147,6 +147,8 @@ class BoxControlExecutionAdapter:
         """Only explicit abandonment may cancel; never submit from cleanup."""
         from .trace_records import capture_observation
         from .shared_compilation import _read
+        from zog.box_control.errors import RuntimeOperationError
+        from zog.box_control.build_jobs import BuildJobs
         directory=Path(directory)
         opened=_read(directory/'shared-workspace.json')
         for checkpoint in sorted(directory.glob('*.controller.json')):
@@ -154,7 +156,21 @@ class BoxControlExecutionAdapter:
             if (saved.get('shared_binding',{}).get('root_id')!=opened['request']['root_id']
                     or saved['shared_binding'].get('workspace_request')!=opened['request_id']):
                 raise ImageBuildError('foreign shared workspace job checkpoint')
-            record=self._check_shared_record(self.control.inspect_shared_build_job(saved['job_id']),saved)
+            if BuildJobs.job_id(saved['request_id'])!=saved['job_id']:
+                raise ImageBuildError('shared cancellation request identity differs')
+            try:
+                record=self.control.inspect_shared_build_job(saved['job_id'])
+            except RuntimeOperationError as error:
+                if (not abandon or str(error)!='unknown build identity: job:'+saved['job_id']
+                        or not callable(getattr(self.control,'cancel_shared_build_request',None))):
+                    raise
+                # The newer controller's cancellation-only API explicitly
+                # retires a checkpoint whose local job row was never created.
+                # No prepare/start fallback from producer cleanup.
+                record=self.control.cancel_shared_build_request(request_id=saved['request_id'],
+                    root_id=saved['shared_binding']['root_id'],
+                    workspace_request=saved['shared_binding']['workspace_request'],**saved['arguments'])
+            record=self._check_shared_record(record,saved)
             if not record['process_cleanup_complete'] and abandon:
                 record=self._check_shared_record(self.control.cancel_shared_build_job(saved['job_id']),saved)
             if not record['process_cleanup_complete']:

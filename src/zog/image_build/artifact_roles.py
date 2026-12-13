@@ -72,7 +72,10 @@ def verify_retained_artifacts(library,bundle,paths,*,development):
     if set(paths)!=required|available:
         raise ImageBuildError('retained artifact path set differs from graph')
     for key,path in paths.items():
-        info=Path(path).lstat()
+        try:
+            info=Path(path).lstat()
+        except OSError as error:
+            raise ImageBuildError('required provenance artifact unavailable or changed: '+key) from error
         if not stat.S_ISREG(info.st_mode):
             raise ImageBuildError('retained provenance artifact is not a regular file: '+key)
         if key in available and key in sizes and info.st_size!=sizes[key]:
