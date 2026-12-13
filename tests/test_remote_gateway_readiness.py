@@ -137,16 +137,16 @@ def test_capability_contract_declares_generic_submit_and_worker_boundary(tmp_pat
     build_record = runtime["profiles"]["provenance"]["components"][0]
     assert build_record["repository"] == "zog144/build-record"
     assert build_record["validated_revision"] == (
-        "e81b9cb6e3ceceeee56aa678bf0a7aaf10402fb7"
+        "c2e7af62c78b0d7f8a9be66f697b169df5da0b72"
     )
-    assert build_record["version"] == "0.8.2"
+    assert build_record["version"] == "0.9.0"
     assert build_record["source_subdir"] == "src"
     assert build_record["component_dependencies"] == []
     assert build_record["external_dependencies"] == []
     box_control = runtime["profiles"]["controller"]["components"][0]
     assert box_control["repository"] == "zog144/box-control"
     assert box_control["validated_revision"] == (
-        "b5903779e72ea852a125a268dcd35189339dc4ae"
+        "c189a60ea0697feb1059b8b580b74de5503990a8"
     )
     assert box_control["version"] == "0.1.0"
     assert box_control["source_subdir"] == "box-control/src"

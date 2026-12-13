@@ -50,7 +50,7 @@ def _fake_build_record(root):
     package.mkdir(parents=True)
     (package / "__init__.py").write_text(
         """
-__version__ = "0.8.2"
+__version__ = "0.9.0"
 
 class Store:
     def __init__(self, *args, **kwargs):
@@ -91,9 +91,9 @@ def test_runtime_requirements_are_operation_aware():
     ]
     build_record = external["components"][0]
     assert build_record["validated_revision"] == (
-        "e81b9cb6e3ceceeee56aa678bf0a7aaf10402fb7"
+        "c2e7af62c78b0d7f8a9be66f697b169df5da0b72"
     )
-    assert build_record["version"] == "0.8.2"
+    assert build_record["version"] == "0.9.0"
     assert build_record["source_subdir"] == "src"
     assert external["external"] == []
 
@@ -108,7 +108,7 @@ def test_runtime_requirements_are_operation_aware():
     ]
     box_control = controller["components"][1]
     assert box_control["validated_revision"] == (
-        "b5903779e72ea852a125a268dcd35189339dc4ae"
+        "c189a60ea0697feb1059b8b580b74de5503990a8"
     )
     assert box_control["version"] == "0.1.0"
     assert box_control["source_subdir"] == "box-control/src"
@@ -166,11 +166,11 @@ def test_build_record_api_smoke_succeeds_from_supplied_exact_source_root(tmp_pat
     assert report["mutation"] is False
     assert report["failures"] == []
     assert report["requirements"]["components"][0]["validated_revision"] == (
-        "e81b9cb6e3ceceeee56aa678bf0a7aaf10402fb7"
+        "c2e7af62c78b0d7f8a9be66f697b169df5da0b72"
     )
     check = report["checks"][0]
     assert check["component"] == "build-record"
-    assert check["version"] == "0.8.2"
+    assert check["version"] == "0.9.0"
     assert check["api_evidence"]["record_kind"] == "source-selection"
     assert check["api_evidence"]["artifact_reference_count"] == 2
     assert not list(companion.rglob("__pycache__"))

@@ -258,7 +258,7 @@ def test_integration_recovery(tmp_path,cut):
     assert c.integrated==list(NAMES) and c.copies==1
     assert result.root.is_dir() and not c.root.exists()
 
-def test_failure_abandonment_and_isolated_verification(tmp_path):
+def test_failure_abandonment_and_isolated_verification(tmp_path,monkeypatch):
     b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT);c.fail='beta'
     with pytest.raises(ImageBuildError,match='status 7'):b.ensure(['gamma'],toolchain=compiler)
     pid=pipeline(b);assert c.root.exists()
@@ -267,6 +267,12 @@ def test_failure_abandonment_and_isolated_verification(tmp_path):
     assert c.root.exists()
     c.uncertain=False
     assert b.release_pipeline(pid)['status']=='released' and not c.root.exists()
+    # Fixture receipts lack protected custody. Actual cleanup must refuse.
+    from zog.image_build import cleanup
+    assert cleanup.abandoned_workspaces(b)['blocked']
+    # Only this simulated-runner test bypasses cleanup to exercise independent
+    # artifact identities. Real PID1 test covers fresh admission.
+    monkeypatch.setattr(cleanup,'abandoned_workspaces',lambda *a,**kw: {})
     # A fresh isolated verification cannot reuse the shared result or root.
     other=FixtureController(tmp_path,compiler,DEVELOPMENT,'isolated')
     isolated=ImageBuild(package_dir=b.package_dir,state_dir=b.state,runner=BoxControlRunner(execute=other),
