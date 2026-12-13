@@ -17,14 +17,18 @@ OWNER = (os.geteuid(), os.getegid())
 SCOPE = ("host-a", "project-a")
 
 
-def make_transfer(tmp_path, policy=FULL, include_archives=False):
+def make_transfer(tmp_path, policy=FULL, include_archives=False, ordinary=False):
     project = tmp_path / "source"
     project.mkdir()
     s = Scenario(project)
     if policy != FULL:
         s.builder = ImageBuild(package_dir=s.builder.package_dir, state_dir=s.builder.state,
                                runner=s.builder.runner, provenance=s.provenance, integrity_policy=policy)
-    result = s.builder.verify_seed(["fixture"], host_bootstrap=s.seed)
+    if ordinary:
+        from test_generation_provenance import promoted_fixture
+        result = s.builder.ensure(["fixture"], toolchain=promoted_fixture(s))
+    else:
+        result = s.builder.verify_seed(["fixture"], host_bootstrap=s.seed)
     directory = tmp_path / "transfer"
     stream = io.BytesIO()
     descriptor = export(s.builder, result.generation, directory, stream,
