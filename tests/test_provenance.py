@@ -347,7 +347,8 @@ def test_abandoned_provenance_uncertainty_preserves_partial_output(tmp_path,dama
         assert path.exists() and (path.parent/'provenance-preparing.json').exists()
 
 
-def test_development_same_size_required_evidence_preserves_partial_output(tmp_path):
+@pytest.mark.parametrize('damage',[False,True])
+def test_development_same_size_required_evidence_preserves_partial_output(tmp_path,damage):
     """Mandatory bytes, not availability-only archive checks, gate removal."""
     from zog.image_build.cleanup import abandoned_workspaces
     from zog.image_build.integrity import DEVELOPMENT
@@ -363,9 +364,13 @@ def test_development_same_size_required_evidence_preserves_partial_output(tmp_pa
     data=s.provenance.store.get(binding['inputs'])['data']
     evidence=s.provenance.root/'artifacts'/data['recipe']['digest'][7:]
     assert evidence.stat().st_size>0
-    with evidence.open('r+b') as stream:
-        raw=stream.read(1);stream.seek(0);stream.write(bytes([raw[0]^1]))
+    if damage:
+        with evidence.open('r+b') as stream:
+            raw=stream.read(1);stream.seek(0);stream.write(bytes([raw[0]^1]))
     report=abandoned_workspaces(s.builder,apply=True)
     assert not report['blocked']
-    assert partial.read_bytes()==b'retain mandatory evidence uncertainty'
+    if damage:
+        assert partial.read_bytes()==b'retain mandatory evidence uncertainty'
+    else:
+        assert not partial.exists()
     assert not (path.parent/'root').exists()

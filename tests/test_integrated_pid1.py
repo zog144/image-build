@@ -68,6 +68,19 @@ def recipes_at(base,count=8):
     original=base/'original-pin.py';original.write_text(repr(monthly))
     return recipes,original,names
 
+
+def select_grant(builder,compiler,targets,project,approvals,execution,storage):
+    """TEST owner: approve the exact read-only plan before capability check."""
+    plan=builder.plan_shared_open(targets,toolchain=compiler)
+    grant=dict(schema='zog-shared-execution-selection-v1',project=str(project),peer=[0,0],
+        selection=plan,project_backing=execution.backing_identity(project,(0,0)),
+        state_backing=execution.backing_identity(project/'state',(0,0)),
+        generation_inode=storage.inode(compiler.root.stat()))
+    path=approvals/(hashlib.sha256(str(project).encode()).hexdigest()+'-'+plan['root_id']+'.json')
+    assert not path.exists()
+    write_json(path,grant);path.chmod(0o600)
+    return plan
+
 def test_actual_integrated_pipeline(monkeypatch):
     from zog.root_control import shared_execution as e
     from zog.root_control import shared_compilation as s
@@ -114,9 +127,11 @@ def test_actual_integrated_pipeline(monkeypatch):
                 input_manifest_id=input_manifest)
             assert adapter.shared_root_contract is None
             monkeypatch.setattr(shared_builds,'CLIENT_COMPLETE',True)
-            assert adapter.shared_root_contract=='zog-shared-compilation-v1'
+            assert adapter.shared_root_contract is None  # no selected grant yet
             b=ImageBuild(package_dir=recipes,state_dir=state,runner=BoxControlRunner(execute=adapter,timeout=30),
                 provenance=p,integrity_policy=DEVELOPMENT,compilation_environment='shared')
+            plan=select_grant(b,compiler,[names[-1]],project,approvals,e,s)
+            assert adapter.shared_root_contract=='zog-shared-compilation-v1'
             counts,paths=instrument(monkeypatch,state)
             copy=shutil.copytree
             def checked_copy(source,dest,*a,**kw):
@@ -134,13 +149,9 @@ def test_actual_integrated_pipeline(monkeypatch):
                     assert req['package_order']==expected_order
                     record=b.inspect_pipeline(req['pipeline_id'])
                     assert req['attempt_id'] in record['attempts'].values()
-                    grant=dict(schema='zog-shared-execution-selection-v1',project=str(project),peer=[0,0],
-                        selection=req,project_backing=e.backing_identity(project,(0,0)),
-                        state_backing=e.backing_identity(state,(0,0)),generation_inode=s.inode(compiler.root.stat()))
                     path=approvals/(hashlib.sha256(str(project).encode()).hexdigest()+'-'+req['root_id']+'.json')
-                    if not path.exists():
-                        write_json(path,grant);path.chmod(0o600)
-                        roots.append(req['root_id'])
+                    assert json.loads(path.read_text())['selection']==req
+                    if req['root_id'] not in roots:roots.append(req['root_id'])
                 value=real_call(req,key)
                 if req['operation']=='integrate' and cut[0]:
                     cut[0]=False
@@ -148,7 +159,7 @@ def test_actual_integrated_pipeline(monkeypatch):
                 return value
             monkeypatch.setattr(adapter,'shared_call',grant_and_call)
             with pytest.raises(OSError,match='lost integration reply'):
-                b.ensure([names[-1]],toolchain=compiler)
+                b.ensure([names[-1]],toolchain=compiler,shared_open_plan=plan)
             pid1=next((state/'image-build/pipelines').iterdir()).name
             result=b.resume(pid1)
             assert len(roots)==1
@@ -171,6 +182,7 @@ def test_actual_integrated_pipeline(monkeypatch):
             # Interrupt after composition, abandon, and prove fresh admission
             # reclaims only disposable workspace and unpublished staging bytes.
             expected_order[:]=names[:1]
+            plan=select_grant(b,compiler,[names[0]],project,approvals,e,s)
             original_compose=b._compose
             with monkeypatch.context() as m:
                 def interrupted(*args,**kwargs):
@@ -178,7 +190,7 @@ def test_actual_integrated_pipeline(monkeypatch):
                     raise OSError('cut before publication')
                 m.setattr(b,'_compose',interrupted)
                 with pytest.raises(OSError,match='cut before publication'):
-                    b.ensure([names[0]],toolchain=compiler)
+                    b.ensure([names[0]],toolchain=compiler,shared_open_plan=plan)
             records=[json.loads(f.read_text()) for f in (state/'image-build/pipelines').glob('*/pipeline.json')]
             abandoned=next(x for x in records if x['status']=='pending')
             attempt=state/'image-build/attempts'/next(iter(abandoned['attempts'].values()))
@@ -273,17 +285,14 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
                 input_manifest_id=input_manifest)
             b=ImageBuild(package_dir=recipes,state_dir=state,runner=BoxControlRunner(execute=adapter,timeout=30),
                 provenance=p,integrity_policy=DEVELOPMENT,compilation_environment='shared')
+            plan=select_grant(b,compiler,[names[-1]],project,approvals,e,s)
             roots=[]
             original=SharedCompilation._call
             def cut_call(owner,path,operation,arguments,status,**kwargs):
                 if operation=='open':
                     req=dict(operation='open',**arguments)
                     rid=req['root_id'];roots.append(rid)
-                    grant=dict(schema='zog-shared-execution-selection-v1',project=str(project),peer=[0,0],
-                        selection=req,project_backing=e.backing_identity(project,(0,0)),
-                        state_backing=e.backing_identity(state,(0,0)),generation_inode=s.inode(compiler.root.stat()))
-                    grant_path=approvals/(hashlib.sha256(str(project).encode()).hexdigest()+'-'+rid+'.json')
-                    write_json(grant_path,grant);grant_path.chmod(0o600)
+                    assert req==plan
                     if cut=='binding-only':raise OSError('recovery cut')
                 return original(owner,path,operation,arguments,status,**kwargs)
             real_call=adapter.shared_call
@@ -299,7 +308,7 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
                 if cut=='checkpoint-only':
                     m.setattr(control,'submit_shared_build_job',no_submit)
                 with pytest.raises(OSError,match='recovery cut'):
-                    b.ensure([names[-1]],toolchain=compiler)
+                    b.ensure([names[-1]],toolchain=compiler,shared_open_plan=plan)
             assert len(roots)==1
             rid=roots[0]
             record=next(json.loads(f.read_text()) for f in (state/'image-build/pipelines').glob('*/pipeline.json'))

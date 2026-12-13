@@ -119,3 +119,23 @@ def test_canonical_historical_generation_archive_not_rehashed(tmp_path,monkeypat
         original=stream.read(1);stream.seek(0);stream.write(bytes([original[0]^1]))
     with pytest.raises(ImageBuildError,match='required provenance artifact'):
         verify_retained_artifacts(lib,overlap,paths_by_digest,development=True)
+
+
+def test_opening_plan_is_not_authority_and_binds_exact_attempt(tmp_path):
+    from zog.image_build.runner import BoxControlRunner
+    b,compiler,c=setup(tmp_path,'shared',DEVELOPMENT)
+    plan=b.plan_shared_open(['gamma'],toolchain=compiler)
+    assert not (b.state/'image-build/pipelines').exists()
+    assert c.copies==0 and not c.calls
+    runner=b.runner;b.runner=BoxControlRunner(execute=lambda request:None)
+    with pytest.raises(ImageBuildError,match='shared-root contract'):
+        b.ensure(['gamma'],toolchain=compiler,shared_open_plan=plan)
+    assert not (b.state/'image-build/pipelines').exists()
+    b.runner=runner
+    with pytest.raises(ImageBuildError,match='opening plan differs'):
+        b.ensure(['beta'],toolchain=compiler,shared_open_plan=plan)
+    assert c.copies==0
+    result=b.ensure(['gamma'],toolchain=compiler,shared_open_plan=plan)
+    record=b.inspect_pipeline(plan['pipeline_id'])
+    assert record['attempts']['image']==plan['attempt_id'] and record['shared_open_plan']==plan
+    assert result.generation==record['generation'] and c.copies==1

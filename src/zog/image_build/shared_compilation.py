@@ -41,6 +41,28 @@ def admit(builder,operation,packages,targets):
         if packages[name].integration.get('test_fixtures'):
             raise ImageBuildError('shared compilation requires scoped controller test-fixture support: '+name)
 
+def opening_binding(selection, value, package_order, pipeline, attempt):
+    """Pure opening metadata, not an authorization or execution capability."""
+    return dict(contract=CONTRACT,pipeline_id=pipeline,attempt_id=attempt,
+        root_id=identity({'pipeline':pipeline,'attempt':attempt,'contract':CONTRACT})[:32],
+        compiler_generation=selection.generation,compiler_root=str(Path(selection.root).resolve()),
+        compiler_manifest_identity=identity(selection.manifest),
+        integrity_policy=value,package_order=list(package_order))
+
+def validate_open_plan(builder, selection, packages, targets, plan):
+    import re
+    from .metadata import order
+    if (not isinstance(plan,dict) or not isinstance(plan.get('pipeline_id'),str)
+            or not re.fullmatch('[0-9a-f]{32}',plan['pipeline_id'])
+            or not isinstance(plan.get('attempt_id'),str)
+            or not re.fullmatch('image-[0-9a-f]{32}',plan['attempt_id'])):
+        raise ImageBuildError('invalid shared opening plan identity')
+    expected=dict(operation='open',**opening_binding(selection,builder.integrity_policy,
+        order(packages,targets),plan['pipeline_id'],plan['attempt_id']))
+    if plan!=expected:
+        raise ImageBuildError('shared opening plan differs from selected compiler/graph')
+    return expected
+
 def _read(path):
     if path.is_symlink() or not path.is_file():
         raise ImageBuildError('missing or redirected shared compilation record: '+str(path))
@@ -64,11 +86,10 @@ class SharedCompilation:
         self.directory=self.attempt/'shared-compilation'
         ensure_directory(self.directory)
         pipeline=builder._pipeline_record['pipeline_id']
-        self.binding=dict(contract=CONTRACT,pipeline_id=pipeline,attempt_id=self.attempt.name,
-            root_id=identity({'pipeline':pipeline,'attempt':self.attempt.name,'contract':CONTRACT})[:32],
-            compiler_generation=selection.generation,compiler_root=str(Path(selection.root).resolve()),
-            compiler_manifest_identity=identity(selection.manifest),
-            integrity_policy=builder.integrity_policy,package_order=list(package_order))
+        self.binding=opening_binding(selection,builder.integrity_policy,package_order,pipeline,self.attempt.name)
+        plan=builder._pipeline_record.get('shared_open_plan')
+        if plan is not None and plan!=dict(operation='open',**self.binding):
+            raise ImageBuildError('retained shared opening plan differs')
         self.selection=selection
         _persist(self.directory/'binding.json',self.binding)
         self.prefix=[]
@@ -141,7 +162,7 @@ class SharedCompilation:
         # The immutable receipt is replayed without attempting job operations
         # against a closed workspace.
         release_path=package_dir/'shared-workspace-release.json'
-        if (not release_path.exists() or 'receipt' not in _read(release_path)) and hasattr(self.execute,'release_shared_workspace_jobs'):
+        if not release_path.exists() and hasattr(self.execute,'release_shared_workspace_jobs'):
             self.execute.release_shared_workspace_jobs(package_dir,abandon=abandon)
         return self._call(package_dir/'shared-workspace-release.json','workspace-release',
             dict(root_id=self.binding['root_id'],package=package_dir.name,

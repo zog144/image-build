@@ -19,13 +19,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/box-control
-          ref: c189a60ea0697feb1059b8b580b74de5503990a8
+          ref: 184b54a2a3c7ee2f7966ddef6377e863daba4b9e
           path: companions/box-control
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/root-control
-          ref: 770f28254518cd2af07d9fcff1c60e7024005bfb
+          ref: 6d75a571bb3cc87d4d7fb026ee7405966f122032
           path: companions/root-control
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09

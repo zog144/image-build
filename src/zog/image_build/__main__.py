@@ -25,6 +25,10 @@ def main():
     build = sub.add_parser("build")
     build.add_argument("toolchain_generation", type=Path)
     build.add_argument("targets", nargs="+")
+    build.add_argument("--shared-open-plan",type=Path)
+    plan = sub.add_parser("plan-shared")
+    plan.add_argument("toolchain_generation",type=Path)
+    plan.add_argument("targets",nargs="+")
     check = sub.add_parser("verify-seed")
     check.add_argument("host_generation", type=Path)
     check.add_argument("targets", nargs="+")
@@ -33,7 +37,7 @@ def main():
         command.add_argument("pipeline_id")
     args = parser.parse_args()
     runner = None
-    if args.operation not in ("import-bootstrap", "inspect"):
+    if args.operation not in ("import-bootstrap", "inspect", "plan-shared"):
         if args.controller_config is None:
             parser.error("--controller-config is required for execution and release")
         from .configuration import configured_runner
@@ -52,6 +56,9 @@ def main():
         fresh_verification=args.fresh_verification,
         dependency_diagnostics=args.dependency_diagnostics,
     )
+    if args.operation == "plan-shared":
+        print(json.dumps(builder.plan_shared_open(args.targets,toolchain=builder._select(args.toolchain_generation)),indent=2))
+        return
     if args.operation == "inspect":
         print(json.dumps(builder.inspect_pipeline(args.pipeline_id), indent=2))
         return
@@ -72,7 +79,8 @@ def main():
         result = builder.resume(args.pipeline_id)
     else:
         result = builder.ensure(
-            args.targets, toolchain=builder._select(args.toolchain_generation)
+            args.targets, toolchain=builder._select(args.toolchain_generation),
+            **({"shared_open_plan":json.loads(args.shared_open_plan.read_text())} if args.shared_open_plan else {})
         )
     print(
         json.dumps(
