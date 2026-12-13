@@ -665,13 +665,30 @@ def _shared_release_proof(builder, attempt, record, control, packages):
             raise ImageBuildError(f'{rid}: shared operation identity differs: {path}')
         receipt(saved['receipt'],req,key,peer)
         return saved
-    opened=checkpoint(directory/'open.json','open',binding)
+    # An opening-only abandonment deliberately retains the original open
+    # intent without inventing an accepted import receipt.
+    opened=_json(directory/'open.json')
+    open_request=dict(operation='open',**binding)
+    if (opened.get('schema')!=1 or opened.get('request')!=open_request
+            or opened.get('request_id')!=identity(open_request)):
+        raise ImageBuildError(f'{rid}: shared opening intent differs')
+    opening_only='receipt' not in opened
+    if not opening_only:
+        opened=checkpoint(directory/'open.json','open',binding)
     released=checkpoint(directory/'release.json','release',{})
     if released['request'].get('reason') not in ('complete','abandoned'):
         raise ImageBuildError(f'{rid}: invalid shared release reason')
     status=control.shared_reclamation_status(rid)
     if (status.get('root_id')!=rid or status.get('binding')!=peer or not cleanup_proven(status)):
         raise ImageBuildError(f'{rid}: shared root cleanup/footprint unproven')
+    if opening_only and (released['request'].get('reason')!='abandoned'
+            or status.get('state')!='released' or status.get('jobs')
+            or status.get('prefix') or status.get('integrations')
+            or any(_present(p/n) for p in packages
+                   for n in ('shared-workspace.json','shared-workspace-release.json'))
+            or any(list(p.glob('*.controller.json')) for p in packages)
+            or any(directory.glob('integration-*.json'))):
+        raise ImageBuildError(f'{rid}: opening-only abandonment has execution evidence')
     # Match all retained privileged jobs against local command intent, not
     # merely absence of isolated registrations. Preserve records on mismatch.
     jobs={}

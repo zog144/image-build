@@ -20,6 +20,16 @@ def require_port(builder):
         raise ImageBuildError('shared compilation requires the reviewed controller shared-root contract; no isolated fallback')
     return execute
 
+def recovery_port(builder):
+    """Recovery is not permission to execute. Actual controller checks its
+    local review gate and authenticated privileged grant on every RPC."""
+    execute=getattr(builder.runner,'execute',None)
+    if callable(getattr(execute,'shared_recovery_call',None)):
+        return execute
+    # The existing in-process fixture port has no separate recovery RPC.
+    # It may only release while its explicit full capability is present.
+    return require_port(builder)
+
 def admit(builder,operation,packages,targets):
     if builder.compilation_environment!='shared':
         return
@@ -66,7 +76,7 @@ class SharedCompilation:
         if not self.closed:
             self._call(self.directory/'open.json','open',self.binding,'ready')
 
-    def _call(self,path,operation,arguments,state):
+    def _call(self,path,operation,arguments,state,*,recovery=False,opening=None):
         request=dict(operation=operation,**arguments)
         key=identity(request)
         intent=dict(schema=1,request=request,request_id=key)
@@ -88,7 +98,15 @@ class SharedCompilation:
         # An interrupted controller operation must reconcile the SAME identity.
         from .io_accounting import phase
         with phase('shared-controller-'+operation,root_id=self.binding['root_id'],request_id=key):
-            receipt=self.execute.shared_call(request,key)
+            if opening is not None:
+                method=getattr(self.execute,'shared_abandon_open',None)
+                if not callable(method):
+                    raise ImageBuildError('exact opening abandonment recovery unavailable')
+                receipt=method(opening,identity(opening))
+            elif recovery and callable(getattr(self.execute,'shared_recovery_call',None)):
+                receipt=self.execute.shared_recovery_call(request,key)
+            else:
+                receipt=self.execute.shared_call(request,key)
         self._receipt(receipt,key,state)
         write_json(path,dict(intent,receipt=receipt))
         return receipt
@@ -123,11 +141,11 @@ class SharedCompilation:
         # The immutable receipt is replayed without attempting job operations
         # against a closed workspace.
         release_path=package_dir/'shared-workspace-release.json'
-        if not release_path.exists() and hasattr(self.execute,'release_shared_workspace_jobs'):
+        if (not release_path.exists() or 'receipt' not in _read(release_path)) and hasattr(self.execute,'release_shared_workspace_jobs'):
             self.execute.release_shared_workspace_jobs(package_dir,abandon=abandon)
         return self._call(package_dir/'shared-workspace-release.json','workspace-release',
             dict(root_id=self.binding['root_id'],package=package_dir.name,
-                 workspace_request=opened['request_id']),'released')
+                 workspace_request=opened['request_id']),'released',recovery=abandon)
 
     def integrate(self,package_dir,result):
         name=package_dir.name
@@ -154,28 +172,56 @@ class SharedCompilation:
         self.closed=True
 
 def abandon(builder,attempt):
-    """Controller release proof is required; never delete uncertain workspaces."""
+    """Retire exact prior intent, never import a root in order to release it."""
     directory=Path(attempt)/'shared-compilation'
-    if not directory.exists():
+    if not directory.exists() and not directory.is_symlink():
         return
+    if directory.is_symlink() or directory.resolve()!=directory.absolute():
+        raise ImageBuildError('shared abandonment directory redirected')
     binding=_read(directory/'binding.json')
     owner=SharedCompilation.__new__(SharedCompilation)
     owner.builder=builder
-    owner.execute=require_port(builder)
+    owner.execute=recovery_port(builder)
     owner.binding=binding
     owner.directory=directory
     owner.attempt=Path(attempt)
-    if binding['attempt_id']!=owner.attempt.name or binding['contract']!=CONTRACT:
+    rid=identity(dict(pipeline=binding['pipeline_id'],attempt=owner.attempt.name,contract=CONTRACT))[:32]
+    if (binding['attempt_id']!=owner.attempt.name or binding['contract']!=CONTRACT
+            or binding['root_id']!=rid):
         raise ImageBuildError('shared abandonment owner differs')
+    opening=dict(operation='open',**binding)
+    open_path=directory/'open.json'
+    open_intent=dict(schema=1,request=opening,request_id=identity(opening))
+    if open_path.exists() or open_path.is_symlink():
+        saved=_read(open_path)
+        if {k:saved.get(k) for k in open_intent}!=open_intent:
+            raise ImageBuildError('shared opening intent differs')
+        accepted='receipt' in saved
+        if accepted:
+            owner._receipt(saved['receipt'],open_intent['request_id'],'ready')
+    else:
+        accepted=False
+    packages=sorted((owner.attempt/'packages').glob('*'))
     release=directory/'release.json'
-    if release.exists():
+    if not accepted:
+        # Never infer absence from a missing producer receipt. The privileged
+        # controller retires this exact opening even if its reply was lost.
+        if any((p/n).exists() or (p/n).is_symlink() for p in packages
+               for n in ('shared-workspace.json','shared-workspace-release.json')) or any(
+                   list(p.glob('*.controller.json')) for p in packages) or any(directory.glob('integration-*.json')):
+            raise ImageBuildError('unaccepted opening has package/job/integration evidence')
+        _persist(open_path,open_intent)
+        owner._call(release,'release',dict(root_id=rid,reason='abandoned'),'released',
+                    recovery=True,opening=opening)
+        return
+    if release.exists() or release.is_symlink():
         saved=_read(release)
         request=dict(saved['request'])
-        if request.pop('operation')!='release':
+        if request.pop('operation')!='release' or request.get('root_id')!=rid:
             raise ImageBuildError('invalid shared root release intent')
-        owner._call(release,'release',request,'released')
+        owner._call(release,'release',request,'released',recovery=True)
         return
-    for package in sorted((owner.attempt/'packages').glob('*')):
-        if (package/'shared-workspace.json').exists():
+    for package in packages:
+        if (package/'shared-workspace.json').exists() or (package/'shared-workspace.json').is_symlink():
             owner.release_workspace(package,abandon=True)
-    owner._call(release,'release',dict(root_id=binding['root_id'],reason='abandoned'),'released')
+    owner._call(release,'release',dict(root_id=rid,reason='abandoned'),'released',recovery=True)

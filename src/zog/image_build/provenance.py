@@ -110,12 +110,36 @@ class Provenance:
         This does not merge the two physical stores or change retention.
         """
         source=Path(path)
-        target=self.root/'artifacts'/expected[7:]
+        from zog.build_record.model import digest
+        digest(expected)
+        directory=self.root/'artifacts'
+        target=directory/expected[7:]
         if self.integrity_policy!='full' and (target.exists() or target.is_symlink()):
-            if (source.is_symlink() or target.is_symlink() or not source.is_file()
-                    or not target.is_file() or source.stat().st_size!=target.stat().st_size):
-                raise ImageBuildError('retained source artifact unavailable or size differs')
-            return dict(name=name,digest=expected,size=target.stat().st_size)
+            # The enclosing producer Project lock serializes cache and graph
+            # publication. Open without following links; recheck both inode
+            # identities and regular-file custody across the directory barrier.
+            if directory.resolve()!=directory.absolute() or directory.is_symlink():
+                raise ImageBuildError('retained source artifact directory redirected')
+            flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK
+            try:
+                with os.fdopen(os.open(source,flags),'rb') as original, os.fdopen(os.open(target,flags),'rb') as retained:
+                    before=os.fstat(retained.fileno())
+                    src=os.fstat(original.fileno())
+                    if (not stat.S_ISREG(src.st_mode) or not stat.S_ISREG(before.st_mode)
+                            or before.st_uid!=os.geteuid() or before.st_mode&0o022
+                            or src.st_size!=before.st_size):
+                        raise ImageBuildError('retained source artifact unavailable or size differs')
+                    # Initial capture fsyncs the file before linking it. A
+                    # visible link may have lost its directory sync on crash.
+                    sync_directory(directory)
+                    if (_content_stat(os.fstat(retained.fileno()))!=_content_stat(before)
+                            or _content_stat(target.lstat())!=_content_stat(before)
+                            or _content_stat(os.fstat(original.fileno()))!=_content_stat(src)
+                            or _content_stat(source.lstat())!=_content_stat(src)):
+                        raise ImageBuildError('retained source artifact custody changed')
+                    return dict(name=name,digest=expected,size=before.st_size)
+            except OSError as error:
+                raise ImageBuildError('retained source artifact availability/barrier unresolved') from error
         return self._file(name,source,expected)
 
     def _record(self, kind, data, gaps=None):

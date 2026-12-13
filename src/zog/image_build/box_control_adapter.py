@@ -77,7 +77,27 @@ class BoxControlExecutionAdapter:
         # and preserves the full logical request identity. No second bulk file.
         return self.control.shared_call(request,request_id)
 
+    def shared_recovery_call(self, request, request_id):
+        """Authenticated release-only RPC, independent of execution capability.
+
+        Box-control enforces its local reviewed ABI gate, Project lock and
+        exact authenticated privileged status/grant. No prepare/start/open
+        or new integration can be issued here.
+        """
+        from .metadata import identity
+        if (request.get('operation') not in ('release','workspace-release')
+                or identity(request)!=request_id):
+            raise ImageBuildError('shared recovery only permits exact release operations')
+        return self.control.shared_call(request,request_id)
+
+    def shared_abandon_open(self, request, request_id):
+        from .metadata import identity
+        if request.get('operation')!='open' or identity(request)!=request_id:
+            raise ImageBuildError('exact shared opening required for abandonment')
+        return self.control.shared_abandon_open(request,request_id)
+
     def shared_reclamation_status(self, root_id):
+        # Authoritative authenticated footprint proof, not execution admission.
         return self.control.shared_reclamation_status(root_id)
 
     def _check_shared_record(self, record, saved):
