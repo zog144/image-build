@@ -131,6 +131,12 @@ class ImageBuild(PipelineMixin):
         return selection
 
     def _require_selection_policy(self, selection):
+        # Import is custody, not compiler admission. The destination-local
+        # journal also fences a missing receipt until explicit adoption exists.
+        receipt = Path(selection.root).parent / "import-receipt.json"
+        journal = self.state / "image-build/imports" / selection.generation
+        if (receipt.exists() or receipt.is_symlink() or journal.exists() or journal.is_symlink()):
+            raise ImageBuildError("imported generation requires explicit destination adoption")
         if self.integrity_policy==FULL and from_inputs(selection.manifest['inputs'])!=FULL:
             raise ImageBuildError('development generation is not a full-integrity input')
 
