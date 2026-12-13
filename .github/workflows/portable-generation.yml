@@ -54,4 +54,4 @@ jobs:
       - name: Transfer envelope and unchanged Host-install regression
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
-          python -B -m pytest -q -rs tests/test_portable_root.py tests/test_portable_generation.py tests/test_portable_import.py tests/test_host_export.py
+          python -B -m pytest -q -rs tests/test_portable_root.py tests/test_portable_generation.py tests/test_portable_import.py tests/test_portable_adoption.py tests/test_host_export.py
