@@ -104,7 +104,7 @@ def completed_workspaces(builder, *, apply=False):
             if record['status'] != 'complete':
                 report['retained'].append(str(path.parent))
                 continue
-            read_selection(base / 'generations' / record['generation'])
+            read_selection(base / 'generations' / record['generation'],integrity_policy=(record.get('policy') or {}).get('integrity_policy','full'))
             for name in record['attempts'].values():
                 if Path(name).name != name or name in {'.', '..'}:
                     raise ImageBuildError('invalid attempt name')
@@ -186,7 +186,7 @@ def validate_cleanup_mounts(state):
     state = Path(state).absolute()
     _owned(state)
     namespaces = [state/name for name in (
-        'image-build','build-job','build-resource','build-shared','image-build.lock',
+        'image-build','build-job','build-resource','build-shared','build-shared-job','image-build.lock',
         'box-control.lock','mutation-incomplete.json','session-recovery-pending.json',
         'build-pruning.json')]
     for mount in _mounts():
@@ -638,6 +638,170 @@ def _pipeline_records(base):
     return owners
 
 
+
+def _shared_release_proof(builder, attempt, record, control, packages):
+    """Read-only proof under both Project locks; no forgetting or mutation."""
+    from .shared_compilation import CONTRACT
+    from zog.box_control.shared_protocol import cleanup_proven, receipt
+    directory=attempt/'shared-compilation'
+    _owned(directory)
+    binding=_json(directory/'binding.json')
+    rid=identity(dict(pipeline=record['pipeline_id'],attempt=attempt.name,contract=CONTRACT))[:32]
+    if (binding.get('root_id')!=rid or binding.get('attempt_id')!=attempt.name
+            or binding.get('pipeline_id')!=record['pipeline_id'] or binding.get('contract')!=CONTRACT
+            or binding.get('compiler_root')!=str(Path(record['selection'])/'root')
+            or binding.get('compiler_generation')!=Path(record['selection']).name):
+        raise ImageBuildError(f'{rid}: shared compiler/attempt ownership differs')
+    if control is None:
+        raise ImageBuildError(f'{rid}: configured controller required for shared reclamation')
+    _controller_lineage(builder,record,rid)
+    peer=dict(project_root=str(control.project.path),uid=os.geteuid(),gid=os.getegid())
+    def checkpoint(path,operation,expected):
+        saved=_json(path)
+        req=saved['request'];key=saved['request_id']
+        if (saved.get('schema')!=1 or req.get('operation')!=operation
+                or req.get('root_id')!=rid or identity(req)!=key
+                or any(req.get(k)!=v for k,v in expected.items())):
+            raise ImageBuildError(f'{rid}: shared operation identity differs: {path}')
+        receipt(saved['receipt'],req,key,peer)
+        return saved
+    opened=checkpoint(directory/'open.json','open',binding)
+    released=checkpoint(directory/'release.json','release',{})
+    if released['request'].get('reason') not in ('complete','abandoned'):
+        raise ImageBuildError(f'{rid}: invalid shared release reason')
+    status=control.shared_reclamation_status(rid)
+    if (status.get('root_id')!=rid or status.get('binding')!=peer or not cleanup_proven(status)):
+        raise ImageBuildError(f'{rid}: shared root cleanup/footprint unproven')
+    # Match all retained privileged jobs against local command intent, not
+    # merely absence of isolated registrations. Preserve records on mismatch.
+    jobs={}
+    for row in status['jobs']:
+        key=row['job_id']
+        if key in jobs:raise ImageBuildError(f'{rid}: duplicate privileged job')
+        jobs[key]=row
+    proven={}
+    workspace_keys={}
+    for p in packages:
+        _owned(p)
+        _controller_pending(p)
+        if _present(p/'controller-resources.json') or _present(p/'controller-released.json'):
+            raise ImageBuildError(f'{rid}: mixed isolated/shared workspace: {p}')
+        work=p/'shared-workspace.json'
+        for leaf in p.iterdir():
+            if leaf.name.startswith('shared-workspace') and leaf.name.endswith('.pending'):
+                raise ImageBuildError(f'{rid}: incomplete shared workspace publication')
+        if not _present(work):
+            if any(p.glob('*.controller.json')) or _present(p/'shared-workspace-release.json'):
+                raise ImageBuildError(f'{rid}: missing shared workspace owner')
+            continue
+        prepared=_json(p/'prepared.json')
+        w=checkpoint(work,'workspace-open',dict(package=p.name,source=str(p/'source'),
+                     output=str(p/'output'),preparation_identity=identity(prepared)))
+        wkey=w['request_id']
+        end=checkpoint(p/'shared-workspace-release.json','workspace-release',
+                       dict(package=p.name,workspace_request=wkey))
+        workspace_keys[p.name]=dict(open=wkey,release=end['request_id'])
+        for cp in sorted(p.glob('*.controller.json')):
+            saved=_json(cp);jid=saved['job_id'];token=saved['request_id']
+            from zog.box_control.build_jobs import BuildJobs
+            expected=dict(root_id=rid,workspace_id=wkey[:32],workspace_request=wkey)
+            if (BuildJobs.job_id(token)!=jid or saved.get('shared_binding')!=expected
+                    or saved.get('resource_id')!=rid or jid in proven):
+                raise ImageBuildError(f'{rid}: foreign shared command checkpoint: {cp}')
+            local=control.inspect_shared_build_job(jid)
+            if (local.get('request_id')!=token or local.get('shared_binding')!=expected
+                    or local.get('request')!=saved['arguments']
+                    or local.get('process_cleanup_complete') is not True
+                    or local.get('resources_released') is not True):
+                raise ImageBuildError(f'{rid}: shared job not authoritatively released: {jid}')
+            if status['state']=='released':
+                remote=jobs.get(jid,{})
+                if remote.get('request_id')!=token or remote.get('workspace_request')!=wkey:
+                    raise ImageBuildError(f'{rid}: privileged shared job evidence differs: {jid}')
+            proven[jid]=token
+    if not set(jobs)<=set(proven):
+        raise ImageBuildError(f'{rid}: retained privileged job has no attempt checkpoint')
+    # Store only stable identities in reclamation intent (telemetry may differ
+    # after a later authorized physical forget, not required for reclamation).
+    return dict(root_id=rid,open=opened['request_id'],release=released['request_id'],
+                workspaces=workspace_keys,jobs=proven)
+
+
+def _direct_staging_plan(base,attempt,record,report):
+    """Retire only the attempt-owned pending generation, retaining metadata."""
+    intent=attempt/'direct-publication.json'
+    if not _present(intent):
+        return None
+    binding=_json(intent)
+    generation=binding.get('generation')
+    if (not isinstance(generation,str) or not re.fullmatch('[0-9a-f]{64}',generation)
+            or binding!=dict(schema=1,attempt=attempt.name,pipeline=record['pipeline_id'],
+                             generation=generation,inputs=binding.get('inputs'))
+            or identity(binding['inputs'])!=generation):
+        raise ImageBuildError(f'{attempt}: direct publication binding differs')
+    pending=base/'publication'/generation
+    retired=attempt/'abandoned-publication'
+    journal=attempt/'abandoned-publication-cleanup.json'
+    saved=_json(journal) if _present(journal) else None
+    if saved is not None and (saved.get('binding')!=binding or saved.get('phase') not in ('removing','complete')):
+        raise ImageBuildError(f'{attempt}: direct publication cleanup intent differs')
+    if _present(retired):
+        if saved is None:raise ImageBuildError(f'{attempt}: unowned retired publication')
+        location=retired
+    elif _present(pending):
+        location=pending
+    else:
+        if saved is not None:raise ImageBuildError(f'{attempt}: retired publication disappeared')
+        return None
+    st=_owned(location)
+    if _json(location/'owner.json')!=binding:
+        raise ImageBuildError(f'{attempt}: foreign unpublished generation staging')
+    # After rename, a new attempt may create its own pending tree. Never touch it.
+    root=location/'root'
+    inode=[st.st_dev,st.st_ino]
+    root_id=None
+    if _present(root):
+        info=_owned(root);root_id=[info.st_dev,info.st_ino]
+        size=_measure(root,location)
+        report['reclaimable'].append(dict(path=str(root),allocated_bytes=size))
+    plan=dict(schema=1,binding=binding,staging_inode=inode,root_inode=root_id)
+    if saved is not None:
+        if (saved!=dict(plan,root_inode=saved.get('root_inode'),phase=saved['phase'])
+                or (root_id is not None and root_id!=saved['root_inode'])
+                or (saved['phase']=='complete' and root_id is not None)):
+            raise ImageBuildError(f'{attempt}: direct publication cleanup target changed')
+        plan['root_inode']=saved['root_inode']
+    return (pending,retired,journal,plan)
+
+
+def _reclaim_direct_staging(state,direct,report):
+    if direct is None:return
+    pending,retired,journal,plan=direct
+    validate_cleanup_mounts(state)
+    _receipt_write(journal,dict(plan,phase='removing'))
+    if not _present(retired):
+        st=_owned(pending)
+        if [st.st_dev,st.st_ino]!=plan['staging_inode'] or _json(pending/'owner.json')!=plan['binding']:
+            raise ImageBuildError('direct publication staging changed before retirement')
+        os.rename(pending,retired)
+    sync_directory(pending.parent)
+    sync_directory(retired.parent)
+    st=_owned(retired)
+    if [st.st_dev,st.st_ino]!=plan['staging_inode'] or _json(retired/'owner.json')!=plan['binding']:
+        raise ImageBuildError('retired publication ownership differs')
+    root=retired/'root'
+    if _present(root):
+        validate_cleanup_mounts(state)
+        _measure(root,retired)
+        st=root.lstat()
+        if [st.st_dev,st.st_ino]!=plan['root_inode']:
+            raise ImageBuildError('retired publication root identity differs')
+        discard_staging(root)
+        report['removed'].append(str(root))
+    sync_directory(retired)
+    _receipt_write(journal,dict(plan,phase='complete'))
+
+
 def _abandoned_plans(builder, report, control, resources, jobs):
     base = builder.state.resolve()/'image-build'
     if not _present(base):
@@ -665,15 +829,13 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         status = _json(attempt/'status.json')
         if status.get('status') != 'released' or status.get('pipeline_id',record['pipeline_id']) != record['pipeline_id']:
             raise ImageBuildError(f'{attempt}: abandoned attempt is not terminal released')
-        # Provisional shared lifecycle receipts do not prove finite-job cleanup
-        # or protected footprint absence. Fail closed until the actual reviewed
-        # shared job/status/prune contract is available.
-        if ((record.get('policy') or {}).get('compilation_environment')=='shared'
-                or _present(attempt/'shared-compilation')
-                or any(_present(p/'shared-workspace.json') for p in _directories(attempt/'packages'))):
-            raise ImageBuildError(f'{attempt}: shared reclamation requires authoritative job, workspace and root footprint release evidence')
-        # Only these fixed metadata owners are known to the current producer.
         packages = _directories(attempt/'packages')
+        shared=(record.get('policy') or {}).get('compilation_environment')=='shared'
+        if not shared and (_present(attempt/'shared-compilation')
+                or any(_present(p/'shared-workspace.json') for p in packages)):
+            raise ImageBuildError(f'{attempt}: shared records under isolated policy')
+        proof=_shared_release_proof(builder,attempt,record,control,packages) if shared else None
+        direct=_direct_staging_plan(base,attempt,record,report)
         scopes = [(attempt, ('composed','probe-root','probe-source','probe-output'))]
         for package in packages:
             _owned(package)
@@ -693,6 +855,8 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         known = {}
         for owner, names in scopes:
             _owned(owner)
+            if shared and owner in packages:
+                continue # independently validated shared workspace/job evidence
             resource = _registration(owner,attempt,control,resources,jobs,builder,record,base)
             if resource:
                 rid = resource['resource_id']
@@ -711,6 +875,7 @@ def _abandoned_plans(builder, report, control, resources, jobs):
         # restoration evidence) untouched. No recursive metadata discovery.
         binding = {'pipeline_id':record['pipeline_id'],'attempt_id':attempt.name,
                    'pipeline_identity':identity(record),'resources':known}
+        if proof is not None:binding['shared_release']=proof
         # Use one immutable intent per attempt, not existing successful-package
         # cleanup receipts. The target list includes absent trees for retry.
         targets = [owner/name for owner,names in scopes for name in names]
@@ -738,7 +903,7 @@ def _abandoned_plans(builder, report, control, resources, jobs):
             plan['target_identities'] = prior_ids
         else:
             plan['target_identities'] = current_ids
-        plans.append((attempt,receipt,plan,targets))
+        plans.append((attempt,receipt,plan,targets,direct))
     return plans
 
 
@@ -771,7 +936,7 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
             control = getattr(getattr(builder.runner,'execute',None),'control',None) if has_abandoned else None
             if has_abandoned and control is None and any(
                     _present(builder.state/name) and any((builder.state/name).iterdir())
-                    for name in ('build-job','build-resource','build-shared')):
+                    for name in ('build-job','build-resource','build-shared','build-shared-job')):
                 raise ImageBuildError('configured controller required to classify retained Project resources')
             if control is not None:
                 from zog.box_control.locking import ProjectLock
@@ -788,8 +953,9 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
                 plans = _abandoned_plans(builder,report,control,resources,jobs)
                 report['estimated_reclaimable_bytes'] = sum(r['allocated_bytes'] for r in report['reclaimable'])
                 if apply:
-                    for attempt,receipt,plan,targets in plans:
+                    for attempt,receipt,plan,targets,direct in plans:
                         validate_cleanup_mounts(builder.state)
+                        _reclaim_direct_staging(builder.state,direct,report)
                         if _present(receipt) and _json(receipt)['phase']=='complete':
                             # A visible completion may have lost its parent barrier.
                             with receipt.open('rb') as stream:
