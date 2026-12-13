@@ -1,8 +1,8 @@
 """Actual producer graph portability, no destination authority or activation."""
 import io
+import hashlib
 import json
 import os
-import platform
 
 import pytest
 from zog.build_record import canonical
@@ -121,3 +121,35 @@ def test_corrupt_root_after_valid_envelope(tmp_path):
                 destination_owner=OWNER, **args(descriptor))
     # Caller-owned incomplete staging may remain, but never a publication or receipt.
     assert not (tmp_path / "active").exists()
+
+
+def reauthorize(directory, descriptor):
+    body = {k: v for k, v in descriptor.items() if k != "transfer_id"}
+    descriptor["transfer_id"] = identity(body)
+    (directory / "transfer.json").write_text(json.dumps(descriptor))
+    return args(descriptor)
+
+
+@pytest.mark.parametrize("damage", ["missing-record", "foreign-claim", "root-descriptor"])
+def test_consistent_transfer_identity_does_not_waive_original_contract(tmp_path, damage):
+    _, _, directory, _, descriptor = make_transfer(tmp_path)
+    if damage == "missing-record":
+        bundle = json.loads((directory / "records.json").read_bytes())
+        bundle["records"].pop(descriptor["provenance_root"])
+        raw = canonical(bundle)
+        (directory / "records.json").write_bytes(raw)
+        descriptor["graph_sha256"] = hashlib.sha256(raw).hexdigest()
+    elif damage == "foreign-claim":
+        manifest = json.loads((directory / "manifest.json").read_bytes())
+        manifest["build_record"]["host_id"] = "different-origin"
+        raw = json.dumps(manifest).encode()
+        (directory / "manifest.json").write_bytes(raw)
+        descriptor.update(source_scope=["different-origin", SCOPE[1]],
+                          manifest_sha256=hashlib.sha256(raw).hexdigest(),
+                          manifest_identity=identity(manifest))
+    else:
+        descriptor["root"]["bytes"] = -1
+    options = reauthorize(directory, descriptor)
+    options["expected_source"] = descriptor["source_scope"]
+    with pytest.raises(ImageBuildError):
+        inspect(directory, **options)
