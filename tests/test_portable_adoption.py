@@ -112,3 +112,70 @@ def test_missing_included_artifact_is_not_an_omission(tmp_path):
     (b.provenance.root / "artifacts" / asset["digest"][7:]).unlink()
     with pytest.raises(ImageBuildError, match="artifact unavailable"):
         verify_lineage(b, [], adopted_generation=source.generation, expected_approval_id=aid)
+
+
+def test_local_and_historical_roots_and_local_archive_role(tmp_path):
+    import platform
+    from zog.image_build.runner import BoxControlRunner, BuildExecutionResult
+    b, source, transfer, options = prepared(tmp_path)
+    approval, aid = approve(b, source, options)
+    adopt(b, source.generation, approval=approval, expected_approval_id=aid)
+    # Independent local compiler fixture, NOT execution from imported root.
+    seed = tmp_path / "local-compiler"
+    seed.mkdir()
+    (seed / "local-compiler").write_text("independent local fixture")
+    plain = ImageBuild(package_dir=b.package_dir, state_dir=b.state)
+    toolchain = plain._publish(seed, dict(schema=2, kind="toolchain", stage=2,
+                        architecture=platform.machine(), fixture="local"), "toolchain",
+                        dict(stage=2, self_hosted=True))
+    def execute(req):
+        if req.command[-1] == "install":
+            out = req.output / "usr/share/fixture"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text("destination output")
+        return BuildExecutionResult("runtime", "local-"+req.command[-1], 0, True, "journal")
+    b.runner = BoxControlRunner(execute=execute)
+    local = b.ensure(["fixture"], toolchain=toolchain)
+    root = local.manifest["build_record"]["record"]
+    combined = verify_lineage(b, [root], adopted_generation=source.generation, expected_approval_id=aid)
+    assert combined["lineage_roots"] == [root, transfer["provenance_root"]]
+    assert combined["bundle"]["records"][root]["data"]["generation_id"].startswith('["host-b","project-b",')
+    assert combined["bundle"]["records"][transfer["provenance_root"]]["data"]["generation_id"].startswith('["host-a","project-a",')
+    from zog.image_build.artifact_roles import verification_requirements
+    local_bundle = b.provenance.store.bundle([root])
+    _, archives, _ = verification_requirements(local_bundle, development=True)
+    old_omissions = {a["digest"] for a in transfer["artifacts"] if a["transfer"] == "omitted-unavailable"}
+    shared = archives & old_omissions
+    assert shared
+    digest = next(iter(shared))
+    path = b.provenance.root / "artifacts" / digest[7:]
+    raw = path.read_bytes()
+    path.unlink()
+    with pytest.raises(ImageBuildError, match="locally referenced"):
+        verify_lineage(b, [root], adopted_generation=source.generation, expected_approval_id=aid)
+    path.write_bytes(raw)
+    # Real canonical graph adds a mandatory material occurrence of the same
+    # digest. The omission cannot exempt even same-size corrupt local bytes.
+    pointer = local.manifest["build_record"]
+    records = local_bundle["records"]
+    inputs = dict(records[pointer["inputs"]]["data"])
+    from zog.build_record.model import artifact_references
+    asset = next(a for row in local_bundle["records"].values()
+                 for a in artifact_references(row) if a["digest"] == digest)
+    inputs["materials"] = inputs["materials"] + [asset]
+    new_inputs = b.provenance._record("build-inputs", inputs)
+    start = dict(records[pointer["prepared"]]["data"], inputs=new_inputs)
+    owner = json.loads(start["attempt_id"])
+    owner[2] = "independent-overlap-test"
+    start["attempt_id"] = json.dumps(owner, separators=(",", ":"))
+    local_start = b.provenance._record("attempt-start", start)
+    path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    with pytest.raises(ImageBuildError, match="mandatory artifact content"):
+        verify_lineage(b, [local_start], adopted_generation=source.generation, expected_approval_id=aid)
+
+
+def test_full_consumption_not_implicitly_downgraded(tmp_path):
+    b, source, _, options = prepared(tmp_path)
+    b.integrity_policy = FULL
+    with pytest.raises(ImageBuildError, match="explicit development consumption"):
+        approve(b, source, options)
