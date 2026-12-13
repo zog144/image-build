@@ -93,7 +93,7 @@ def test_actual_integrated_pipeline(monkeypatch):
     from zog.box_control.runtime.root_control import RootControlSystemdTransport
     from zog.image_build.cleanup import abandoned_workspaces
     with tempfile.TemporaryDirectory(dir='/var/lib',prefix='zog-integrated-test-') as d:
-        base=Path(d);project=base/('project-'+base.name[-8:]);state=project/'state'
+        base=Path(d);project=base/('project-'+hashlib.sha256(base.name.encode()).hexdigest()[:8]);state=project/'state'
         recipes,pinfile,names=recipes_at(base)
         root=base/'compiler';size=compiler_files(root)
         old=ImageBuild(package_dir=recipes,state_dir=state)
@@ -221,14 +221,15 @@ def test_actual_integrated_pipeline(monkeypatch):
             verified=verify(b.provenance,b._select(result.root.parent))
             assert verified['roots']==[result.manifest['build_record']['record']]
             kept=json.loads((attempt/'packages'/names[0]/'result.json').read_text())
-            b.provenance.verify_output(kept['provenance'],names[0],kept)
+            binding=json.loads((attempt/'packages'/names[0]/'provenance.json').read_text())
+            b.provenance.verify_output({'output':binding['output'],'result':binding['result']},names[0],kept)
             assert counts['tree_hash_passes']==counts['rootfs_archive_creations']==counts['rootfs_archive_verifications']==0
         finally:
             os.kill(pid,signal.SIGTERM)
             os.waitpid(pid,0)
 
 
-@pytest.mark.parametrize('cut',['binding-only','before-open','lost-open-reply','checkpoint-only'])
+@pytest.mark.parametrize('cut',['binding-only','before-open','lost-open-reply','checkpoint-only','applying'])
 def test_actual_producer_recovery_only(cut,monkeypatch):
     """Actual daemon restart: new work refused; exact retirement, no replay."""
     from zog.root_control import shared_execution as e
@@ -244,7 +245,7 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
     from zog.image_build.cleanup import abandoned_workspaces
     monkeypatch.setattr(shared_builds,'CLIENT_COMPLETE',True)
     with tempfile.TemporaryDirectory(dir='/var/lib',prefix='zog-producer-recovery-') as d:
-        base=Path(d);project=base/('project-'+base.name[-8:]);state=project/'state'
+        base=Path(d);project=base/('project-'+hashlib.sha256(base.name.encode()).hexdigest()[:8]);state=project/'state'
         recipes,pinfile,names=recipes_at(base,count=2)
         root=base/'compiler';size=compiler_files(root)
         old=ImageBuild(package_dir=recipes,state_dir=state)
@@ -260,6 +261,15 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
             if child==0:
                 try:
                     e.CAPABILITY_COMPLETE=True
+                    if cut=='applying' and not recovery:
+                        real_replace=os.replace
+                        def replace(src,dst,*args,**kwargs):
+                            value=real_replace(src,dst,*args,**kwargs)
+                            target=Path(dst)
+                            if target.name=='pkg0.o' and target.parent.name=='root' and target.is_relative_to(store):
+                                os._exit(73)
+                            return value
+                        os.replace=replace
                     systemd=BusctlSystemdBackend()
                     ordinary=BuildBackend(systemd,directory=base/'ordinary')
                     shared=e.SharedExecution(systemd,store,approvals,ordinary,
@@ -307,19 +317,34 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
                 m.setattr(adapter,'shared_call',cut_rpc)
                 if cut=='checkpoint-only':
                     m.setattr(control,'submit_shared_build_job',no_submit)
-                with pytest.raises(OSError,match='recovery cut'):
-                    b.ensure([names[-1]],toolchain=compiler,shared_open_plan=plan)
+                if cut=='applying':
+                    from zog.box_control.errors import RecoveryRequired
+                    with pytest.raises(RecoveryRequired):
+                        b.ensure([names[-1]],toolchain=compiler,shared_open_plan=plan)
+                else:
+                    with pytest.raises(OSError,match='recovery cut'):
+                        b.ensure([names[-1]],toolchain=compiler,shared_open_plan=plan)
             assert len(roots)==1
             rid=roots[0]
             record=next(json.loads(f.read_text()) for f in (state/'image-build/pipelines').glob('*/pipeline.json'))
             attempt=state/'image-build/attempts'/next(iter(record['attempts'].values()))
             open_path=attempt/'shared-compilation/open.json'
             if cut=='binding-only':assert not open_path.exists()
-            elif cut!='checkpoint-only':assert 'receipt' not in json.loads(open_path.read_text())
-            old_status=control.shared_root_status(rid)
+            elif cut not in ('checkpoint-only','applying'):assert 'receipt' not in json.loads(open_path.read_text())
+            if cut=='applying':
+                assert os.waitstatus_to_exitcode(os.waitpid(child,0)[1])==73
+                child=daemon(recovery=True)
+                old_status=control.shared_root_status(rid)
+                pending=old_status['pending']
+                assert pending is not None
+                integration=attempt/'shared-compilation/integration-000000.json'
+                intent=json.loads(integration.read_text())
+                assert 'receipt' not in intent
+            else:
+                old_status=control.shared_root_status(rid)
+                stop();child=daemon(recovery=True)
             if cut in ('binding-only','before-open'):assert old_status['import_io'] is None
             else:assert old_status['import_io']['completed_full_imports']==1
-            stop();child=daemon(recovery=True)
             assert adapter.shared_root_contract is None
             operations=[]
             orig_rpc=transport.shared_compilation
@@ -327,7 +352,10 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
             def recovery_rpc(operation,**kw):
                 if operation=='call':
                     action=kw['request']['operation'];operations.append(action)
-                    assert action in ('release','workspace-release')
+                    if cut=='applying' and action=='integrate':
+                        # Compact payload may carry inventory_ref; exact RPC ID remains the same.
+                        assert kw['request_id']==intent['request_id']
+                    else:assert action in ('release','workspace-release')
                 return orig_rpc(operation,**kw)
             def recovery_job(operation,**kw):
                 operations.append(operation)
@@ -344,12 +372,16 @@ def test_actual_producer_recovery_only(cut,monkeypatch):
                 receipt=json.loads((attempt/'shared-compilation/release.json').read_text())
                 assert receipt['receipt']['state']=='released'
                 assert receipt['receipt']==control.shared_status(receipt['request'],receipt['request_id'])
-                assert 'receipt' in json.loads(open_path.read_text()) if cut=='checkpoint-only' else 'receipt' not in json.loads(open_path.read_text())
+                assert ('receipt' in json.loads(open_path.read_text()))==(cut in ('checkpoint-only','applying'))
                 proof=control.shared_reclamation_status(rid)
                 assert proof['state']=='released' and proof['cleanup_verified'] and proof['footprint_absent']
                 assert proof['import_io']==old_status['import_io']
                 if cut=='checkpoint-only':
                     assert len(proof['jobs'])==1 and proof['jobs'][0]['resources_released']
+                elif cut=='applying':
+                    assert len(proof['jobs'])==2 and all(j['resources_released'] for j in proof['jobs'])
+                    assert len(proof['integrations'])==1 and proof['pending'] is None
+                    assert json.loads(integration.read_text())['receipt']['state']=='integrated'
                 else:assert not proof['jobs']
                 assert not abandoned_workspaces(b)['blocked']
                 assert not abandoned_workspaces(b,apply=True)['blocked']

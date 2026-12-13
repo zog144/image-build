@@ -39,7 +39,7 @@ BUILD_RECORD = {
 BOX_CONTROL = {
     "component": "box-control",
     "repository": "zog144/box-control",
-    "validated_revision": "184b54a2a3c7ee2f7966ddef6377e863daba4b9e",
+    "validated_revision": "de44fc95945bb957bc3799f784bdf36679b16117",
     "python_module": "zog.box_control",
     "version": "0.1.0",
     "source_subdir": "box-control/src",

@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/box-control
-          ref: 184b54a2a3c7ee2f7966ddef6377e863daba4b9e
+          ref: de44fc95945bb957bc3799f784bdf36679b16117
           path: companions/box-control
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -60,7 +60,7 @@ jobs:
       - name: Actual disposable daemon and PID1 eight-package compilation
         run: |
           test "$(ps -p 1 -o comm=)" = systemd
-          test "$(git -C companions/box-control rev-parse HEAD)" = 184b54a2a3c7ee2f7966ddef6377e863daba4b9e
+          test "$(git -C companions/box-control rev-parse HEAD)" = de44fc95945bb957bc3799f784bdf36679b16117
           test "$(git -C companions/root-control rev-parse HEAD)" = 6d75a571bb3cc87d4d7fb026ee7405966f122032
           test "$(git -C companions/build-record rev-parse HEAD)" = c2e7af62c78b0d7f8a9be66f697b169df5da0b72
           sudo env ZOG_INTEGRATED_PID1=1 ZOG_DEVELOPMENT_IO_METRICS=1 PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps" "$(command -v python)" -B -m pytest -q -s tests/test_integrated_pid1.py

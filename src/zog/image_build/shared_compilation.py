@@ -115,6 +115,8 @@ class SharedCompilation:
                 sync_directory(path.parent)
                 return saved['receipt']
         else:
+            if recovery and operation=='integrate':
+                raise ImageBuildError('recovery may not create an integration intent')
             write_json(path,intent)
         # An interrupted controller operation must reconcile the SAME identity.
         from .io_accounting import phase
@@ -124,6 +126,11 @@ class SharedCompilation:
                 if not callable(method):
                     raise ImageBuildError('exact opening abandonment recovery unavailable')
                 receipt=method(opening,identity(opening))
+            elif recovery and operation=='integrate':
+                method=getattr(self.execute,'shared_reconcile_integration',None)
+                if not callable(method):
+                    raise ImageBuildError('exact retained integration recovery unavailable')
+                receipt=method(request,key)
             elif recovery and callable(getattr(self.execute,'shared_recovery_call',None)):
                 receipt=self.execute.shared_recovery_call(request,key)
             else:
@@ -192,6 +199,42 @@ class SharedCompilation:
             dict(root_id=self.binding['root_id'],reason='complete',prefix=list(self.prefix)),'released')
         self.closed=True
 
+
+def _recover_integrations(owner):
+    """Reconcile only existing exact integration intents before release.
+
+    Controller proves a retained exact request and privileged applying phase
+    or terminal receipt. A never-accepted or merely staged operation fails
+    closed; recovery never begins a new delta.
+    """
+    owner.prefix=[]
+    for index,path in enumerate(sorted(owner.directory.glob('integration-*.json'))):
+        if path.name!=f'integration-{index:06d}.json' or index>=len(owner.binding['package_order']):
+            raise ImageBuildError('shared recovery integration sequence differs')
+        saved=_read(path)
+        name=owner.binding['package_order'][index]
+        package=owner.attempt/'packages'/name
+        result=_read(package/'result.json')
+        released=_read(package/'shared-workspace-release.json')
+        workspace=_read(package/'shared-workspace.json')
+        owner._receipt(released['receipt'],released['request_id'],'released')
+        expected_release=dict(operation='workspace-release',root_id=owner.binding['root_id'],
+                              package=name,workspace_request=workspace['request_id'])
+        req=saved['request']
+        expected=dict(operation='integrate',root_id=owner.binding['root_id'],package=name,
+                      index=index,prefix=list(owner.prefix),output=str(package/'output'),
+                      result_identity=result['identity'],output_inventory=result['outputs'],
+                      replacement=req.get('replacement'),workspace_release=identity(released['receipt']))
+        if (req!=expected or saved.get('request_id')!=identity(req)
+                or saved.get('schema')!=1 or released['request']!=expected_release
+                or released['request_id']!=identity(expected_release)
+                or result.get('inputs',{}).get('shared_prefix')!=owner.prefix
+                or workspace.get('request_id')!=identity(workspace['request'])):
+            raise ImageBuildError('retained shared integration recovery binding differs')
+        receipt=owner._call(path,'integrate',{k:v for k,v in req.items() if k!='operation'},
+                            'integrated',recovery=True)
+        owner.prefix.append(dict(package=name,result=result['identity'],integration=identity(receipt)))
+
 def abandon(builder,attempt):
     """Retire exact prior intent, never import a root in order to release it."""
     directory=Path(attempt)/'shared-compilation'
@@ -242,6 +285,7 @@ def abandon(builder,attempt):
             raise ImageBuildError('invalid shared root release intent')
         owner._call(release,'release',request,'released',recovery=True)
         return
+    _recover_integrations(owner)
     for package in packages:
         if (package/'shared-workspace.json').exists() or (package/'shared-workspace.json').is_symlink():
             owner.release_workspace(package,abandon=True)

@@ -90,6 +90,12 @@ class BoxControlExecutionAdapter:
             raise ImageBuildError('shared recovery only permits exact release operations')
         return self.control.shared_call(request,request_id)
 
+    def shared_reconcile_integration(self, request, request_id):
+        from .metadata import identity
+        if request.get('operation')!='integrate' or identity(request)!=request_id:
+            raise ImageBuildError('exact retained integration required for recovery')
+        return self.control.shared_reconcile_integration(request,request_id)
+
     def shared_abandon_open(self, request, request_id):
         from .metadata import identity
         if request.get('operation')!='open' or identity(request)!=request_id:
