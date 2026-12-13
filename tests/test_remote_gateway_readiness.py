@@ -146,7 +146,7 @@ def test_capability_contract_declares_generic_submit_and_worker_boundary(tmp_pat
     box_control = runtime["profiles"]["controller"]["components"][0]
     assert box_control["repository"] == "zog144/box-control"
     assert box_control["validated_revision"] == (
-        "c189a60ea0697feb1059b8b580b74de5503990a8"
+        "184b54a2a3c7ee2f7966ddef6377e863daba4b9e"
     )
     assert box_control["version"] == "0.1.0"
     assert box_control["source_subdir"] == "box-control/src"

@@ -345,3 +345,27 @@ def test_abandoned_provenance_uncertainty_preserves_partial_output(tmp_path,dama
     assert not (path.parent/'root').exists()
     if damage!='missing-all-markers':
         assert path.exists() and (path.parent/'provenance-preparing.json').exists()
+
+
+def test_development_same_size_required_evidence_preserves_partial_output(tmp_path):
+    """Mandatory bytes, not availability-only archive checks, gate removal."""
+    from zog.image_build.cleanup import abandoned_workspaces
+    from zog.image_build.integrity import DEVELOPMENT
+    s=Scenario(tmp_path);s.enable_release_fixture();s.fail=True
+    s.builder=ImageBuild(package_dir=s.builder.package_dir,state_dir=s.builder.state,
+        runner=s.builder.runner,provenance=s.provenance,integrity_policy=DEVELOPMENT)
+    with pytest.raises(ImageBuildError):
+        s.builder.verify_seed(['fixture'],host_bootstrap=s.seed)
+    path,binding=s.binding()
+    partial=path.parent/'output/partial'
+    partial.write_bytes(b'retain mandatory evidence uncertainty')
+    s.builder.release_pipeline(s.pipeline().parent.name)
+    data=s.provenance.store.get(binding['inputs'])['data']
+    evidence=s.provenance.root/'artifacts'/data['recipe']['digest'][7:]
+    assert evidence.stat().st_size>0
+    with evidence.open('r+b') as stream:
+        raw=stream.read(1);stream.seek(0);stream.write(bytes([raw[0]^1]))
+    report=abandoned_workspaces(s.builder,apply=True)
+    assert not report['blocked']
+    assert partial.read_bytes()==b'retain mandatory evidence uncertainty'
+    assert not (path.parent/'root').exists()

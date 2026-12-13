@@ -135,3 +135,39 @@ def test_development_retained_source_reuse_avoids_copy(tmp_path,monkeypatch):
     target.write_bytes(b'short')
     with pytest.raises(ImageBuildError,match='size differs'):
         p._source_artifact('archive',source,expected)
+
+
+def test_retained_source_directory_barrier_recovery(tmp_path,monkeypatch):
+    import hashlib
+    import os
+    from zog.image_build import provenance
+    b,_,_=setup(tmp_path,'shared',DEVELOPMENT)
+    p=b.provenance
+    source=tmp_path/'archive';raw=b'pinned bytes';source.write_bytes(raw)
+    expected='sha256:'+hashlib.sha256(raw).hexdigest()
+    target=p.root/'artifacts'/expected[7:]
+    real=provenance.sync_directory
+    with b.locked():
+        with monkeypatch.context() as m:
+            def cut(path):
+                if path==target.parent and target.exists():raise OSError('cut after link')
+                return real(path)
+            m.setattr(provenance,'sync_directory',cut)
+            with pytest.raises(OSError,match='cut after link'):
+                p._source_artifact('archive',source,expected)
+        inode=target.stat().st_ino
+        barriers=[]
+        with monkeypatch.context() as m:
+            def barrier(path):
+                barriers.append(path);return real(path)
+            m.setattr(provenance,'sync_directory',barrier)
+            m.setattr(p,'_file',lambda *a,**kw:pytest.fail('retained bytes recaptured'))
+            assert p._source_artifact('archive',source,expected)['size']==len(raw)
+        assert barriers==[target.parent] and target.stat().st_ino==inode
+        with monkeypatch.context() as m:
+            def replace(path):
+                new=target.with_name('replacement')
+                new.write_bytes(raw);os.replace(new,target);return real(path)
+            m.setattr(provenance,'sync_directory',replace)
+            with pytest.raises(ImageBuildError,match='custody changed'):
+                p._source_artifact('archive',source,expected)

@@ -69,3 +69,53 @@ def test_fixture_shared_release_cannot_authorize_reclamation(tmp_path):
     b.release_pipeline(pipeline(b))
     report=abandoned_workspaces(b)
     assert report['blocked'] and not report['reclaimable']
+
+
+def test_canonical_historical_generation_archive_not_rehashed(tmp_path,monkeypatch):
+    """Real prior canonical full archive, not a synthetic role graph."""
+    from test_generation_provenance import pair,run
+    from test_development_integrity import instrument
+    from zog.image_build import ImageBuild
+    from zog.image_build.generation_provenance import verify
+    import zog.build_record as lib
+    s=pair(tmp_path);published=run(s)
+    pointer=published.manifest['build_record']
+    canonical=s.provenance.store.get(pointer['record'])
+    assert canonical['kind']=='generation'
+    archive=canonical['data']['artifact']['digest']
+    b=ImageBuild(package_dir=s.builder.package_dir,state_dir=s.builder.state,
+        runner=s.builder.runner,provenance=s.provenance,integrity_policy=DEVELOPMENT)
+    counts,paths=instrument(monkeypatch,b.state)
+    checked=[]
+    real=lib.verify_artifacts
+    def checked_assets(bundle,paths):
+        assert archive not in paths
+        checked.extend(paths)
+        return real(bundle,paths)
+    monkeypatch.setattr(lib,'verify_artifacts',checked_assets)
+    with b.locked():
+        selection=b._select(published.root.parent)
+        bundle=verify(b.provenance,selection)
+        assert pointer['record'] in bundle['records']
+        assert canonical['data']['content_manifest']['digest'] in checked
+    assert counts['tree_hash_passes']==counts['rootfs_archive_verifications']==0,paths
+    # The same archive digest in an actual required material is verified.
+    from zog.image_build.artifact_roles import verify_retained_artifacts
+    from zog.build_record.model import artifact_references
+    records=dict(bundle['records'])
+    # Create a canonical required artifact record, with actual graph closure.
+    from zog.build_record import make_record
+    extra=make_record('package-output',dict(package='additional-evidence',attempt=None,
+        artifacts=[canonical['data']['artifact']]),gaps=['Independent retained artifact'])
+    key=b.provenance.store.put(extra)
+    overlap=b.provenance.store.bundle([pointer['record'],key])
+    paths_by_digest={a['digest']:b.provenance.root/'artifacts'/a['digest'][7:]
+                     for row in overlap['records'].values() for a in artifact_references(row)}
+    monkeypatch.setattr(lib,'verify_artifacts',real)
+    report=verify_retained_artifacts(lib,overlap,paths_by_digest,development=True)
+    assert next(a for a in report['artifact_verification'] if a['digest']==archive)['status']=='verified'
+    path=paths_by_digest[archive]
+    with path.open('r+b') as stream:
+        original=stream.read(1);stream.seek(0);stream.write(bytes([original[0]^1]))
+    with pytest.raises(ImageBuildError,match='required provenance artifact'):
+        verify_retained_artifacts(lib,overlap,paths_by_digest,development=True)
