@@ -99,10 +99,20 @@ def test_canonical_historical_generation_archive_not_rehashed(tmp_path,monkeypat
         assert pointer['record'] in bundle['records']
         assert canonical['data']['content_manifest']['digest'] in checked
     assert counts['tree_hash_passes']==counts['rootfs_archive_verifications']==0,paths
-    # The same archive digest in an actual required material is verified.
+    # Availability is NOT content verification: same-size archive-only
+    # corruption does not fail development readback, but full mode rejects.
     from zog.image_build.artifact_roles import verify_retained_artifacts
     from zog.build_record.model import artifact_references
-    records=dict(bundle['records'])
+    archive_path=b.provenance.root/'artifacts'/archive[7:]
+    with archive_path.open('r+b') as stream:
+        original=stream.read(1);stream.seek(0);stream.write(bytes([original[0]^1]))
+    with b.locked():
+        assert pointer['record'] in verify(b.provenance,b._select(published.root.parent))['records']
+    monkeypatch.setattr(lib,'verify_artifacts',real)
+    with pytest.raises(ImageBuildError,match='required provenance artifact'):
+        b.provenance._verify([pointer['record']],integrity_policy='full')
+    with archive_path.open('r+b') as stream:stream.write(original)
+    # The same archive digest in a required role must be verified.
     # Create a canonical required artifact record, with actual graph closure.
     from zog.build_record import make_record
     extra=make_record('package-output',dict(package='additional-evidence',attempt=None,

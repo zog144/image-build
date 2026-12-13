@@ -129,11 +129,16 @@ class Provenance:
                             or before.st_uid!=os.geteuid() or before.st_mode&0o022
                             or src.st_size!=before.st_size):
                         raise ImageBuildError('retained source artifact unavailable or size differs')
+                    if before.st_nlink!=1:
+                        raise ImageBuildError('retained source artifact has an unresolved linked alias')
                     # Initial capture fsyncs the file before linking it. A
                     # visible link may have lost its directory sync on crash.
                     sync_directory(directory)
-                    if (_content_stat(os.fstat(retained.fileno()))!=_content_stat(before)
-                            or _content_stat(target.lstat())!=_content_stat(before)
+                    after=os.fstat(retained.fileno());named=target.lstat()
+                    if (after.st_nlink!=1 or named.st_nlink!=1
+                            or after.st_uid!=before.st_uid or after.st_mode!=before.st_mode
+                            or _content_stat(after)!=_content_stat(before)
+                            or _content_stat(named)!=_content_stat(before)
                             or _content_stat(os.fstat(original.fileno()))!=_content_stat(src)
                             or _content_stat(source.lstat())!=_content_stat(src)):
                         raise ImageBuildError('retained source artifact custody changed')

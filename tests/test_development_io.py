@@ -171,3 +171,20 @@ def test_retained_source_directory_barrier_recovery(tmp_path,monkeypatch):
             m.setattr(provenance,'sync_directory',replace)
             with pytest.raises(ImageBuildError,match='custody changed'):
                 p._source_artifact('archive',source,expected)
+
+
+def test_retained_source_linked_object_refused(tmp_path,monkeypatch):
+    import hashlib
+    import os
+    b,_,_=setup(tmp_path,'shared',DEVELOPMENT)
+    source=tmp_path/'archive';raw=b'pinned bytes';source.write_bytes(raw)
+    expected='sha256:'+hashlib.sha256(raw).hexdigest()
+    p=b.provenance
+    with b.locked():
+        p._source_artifact('archive',source,expected)
+        target=p.root/'artifacts'/expected[7:]
+        alias=tmp_path/'retained-alias';os.link(target,alias)
+        monkeypatch.setattr(p,'_file',lambda *a,**kw:pytest.fail('retained history must not be repaired'))
+        with pytest.raises(ImageBuildError,match='unresolved linked alias'):
+            p._source_artifact('archive',source,expected)
+        assert target.stat().st_ino==alias.stat().st_ino
