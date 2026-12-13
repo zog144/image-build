@@ -10,6 +10,10 @@ def main():
     parser.add_argument("--package-dir", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--controller-config", type=Path)
+    parser.add_argument("--integrity-policy",choices=("full","development","development-final-sha256"),default="full")
+    parser.add_argument("--compilation-environment",choices=("shared","isolated"),default="isolated")
+    parser.add_argument("--fresh-verification",action="store_true")
+    parser.add_argument("--dependency-diagnostics", action=__import__("argparse").BooleanOptionalAction, default=None)
     parser.add_argument("--source-mirror-config", type=Path)
     sub = parser.add_subparsers(dest="operation", required=True)
     host = sub.add_parser("import-bootstrap")
@@ -21,6 +25,10 @@ def main():
     build = sub.add_parser("build")
     build.add_argument("toolchain_generation", type=Path)
     build.add_argument("targets", nargs="+")
+    build.add_argument("--shared-open-plan",type=Path)
+    plan = sub.add_parser("plan-shared")
+    plan.add_argument("toolchain_generation",type=Path)
+    plan.add_argument("targets",nargs="+")
     check = sub.add_parser("verify-seed")
     check.add_argument("host_generation", type=Path)
     check.add_argument("targets", nargs="+")
@@ -29,7 +37,7 @@ def main():
         command.add_argument("pipeline_id")
     args = parser.parse_args()
     runner = None
-    if args.operation not in ("import-bootstrap", "inspect"):
+    if args.operation not in ("import-bootstrap", "inspect", "plan-shared"):
         if args.controller_config is None:
             parser.error("--controller-config is required for execution and release")
         from .configuration import configured_runner
@@ -43,7 +51,14 @@ def main():
         state_dir=args.state_dir,
         runner=runner,
         source_mirror=source_mirror,
+        integrity_policy=args.integrity_policy,
+        compilation_environment=args.compilation_environment,
+        fresh_verification=args.fresh_verification,
+        dependency_diagnostics=args.dependency_diagnostics,
     )
+    if args.operation == "plan-shared":
+        print(json.dumps(builder.plan_shared_open(args.targets,toolchain=builder._select(args.toolchain_generation)),indent=2))
+        return
     if args.operation == "inspect":
         print(json.dumps(builder.inspect_pipeline(args.pipeline_id), indent=2))
         return
@@ -56,15 +71,16 @@ def main():
         )
     elif args.operation == "bootstrap":
         result = builder.bootstrap(
-            read_selection(args.host_generation), literal(args.stages)
+            builder._select(args.host_generation), literal(args.stages)
         )
     elif args.operation == "verify-seed":
-        result = builder.verify_seed(args.targets, host_bootstrap=read_selection(args.host_generation))
+        result = builder.verify_seed(args.targets, host_bootstrap=builder._select(args.host_generation))
     elif args.operation == "resume":
         result = builder.resume(args.pipeline_id)
     else:
         result = builder.ensure(
-            args.targets, toolchain=read_selection(args.toolchain_generation)
+            args.targets, toolchain=builder._select(args.toolchain_generation),
+            **({"shared_open_plan":json.loads(args.shared_open_plan.read_text())} if args.shared_open_plan else {})
         )
     print(
         json.dumps(

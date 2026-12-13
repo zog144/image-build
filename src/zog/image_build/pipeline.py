@@ -13,8 +13,27 @@ class PipelineMixin:
     def bootstrap(self, host_bootstrap, stages):
         return self._new_pipeline('bootstrap', host_bootstrap, stages=stages)
 
-    def ensure(self, targets, *, toolchain):
-        return self._new_pipeline('image', toolchain, targets=list(targets))
+    def ensure(self, targets, *, toolchain, shared_open_plan=None):
+        return self._new_pipeline('image', toolchain, targets=list(targets),
+                                  **({'shared_open_plan':shared_open_plan} if shared_open_plan is not None else {}))
+
+    def plan_shared_open(self, targets, *, toolchain):
+        """Return an exact prospective open request without allocating a
+        pipeline, sending RPCs or granting authority. The independent
+        privileged owner must select it before normal capability admission.
+        """
+        from .shared_compilation import opening_binding
+        from .metadata import order
+        if self.compilation_environment!='shared':
+            raise ImageBuildError('shared opening plan requires shared compilation')
+        self._require_selection_policy(toolchain)
+        with self.locked():
+            selected=self._select(Path(toolchain.root).parent)
+            packages=load_packages(self.package_dir)
+            from .pins import validate
+            validate(self.package_dir,packages)
+            return dict(operation='open',**opening_binding(selected,self.integrity_policy,
+                order(packages,targets),uuid.uuid4().hex,'image-'+uuid.uuid4().hex))
 
     def verify_seed(self, targets, *, host_bootstrap):
         """Integration check only; never promotes a seed to a self-hosted toolchain."""
@@ -33,6 +52,15 @@ class PipelineMixin:
             policy=dict(policy or {},provenance=self.provenance.configuration())
         if self.source_mirror is not None:
             policy=dict(policy or {},source_mirror=self.source_mirror.configuration())
+        if self.integrity_policy!='full':
+            policy=dict(policy or {},integrity_policy=self.integrity_policy)
+        if self.compilation_environment=='shared':
+            policy=dict(policy or {},compilation_environment='shared',shared_root_contract='zog-shared-compilation-v1')
+        if self.fresh_verification:
+            policy=dict(policy or {},compilation_environment='isolated',fresh_verification=True)
+        default_diagnostics=self.integrity_policy=='full' and self.compilation_environment=='shared'
+        if self.dependency_diagnostics!=default_diagnostics:
+            policy=dict(policy or {},dependency_diagnostics=self.dependency_diagnostics)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -47,7 +75,10 @@ class PipelineMixin:
         with self.locked():
             return self._prepare_pipeline(operation, selection, owner=owner, **arguments)
 
-    def _prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
+    def _prepare_pipeline(self, operation, selection, *, owner=None, shared_open_plan=None, **arguments):
+        from .cleanup import validate_cleanup_mounts
+        validate_cleanup_mounts(self.state)
+        self._require_selection_policy(selection)
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:
@@ -57,8 +88,10 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline owner metadata must be JSON data') from error
             if not isinstance(owner, dict):
                 raise ImageBuildError('pipeline owner metadata must be an object')
-        from .cleanup import validate_cleanup_mounts
-        validate_cleanup_mounts(self.state)
+        if self.fresh_verification and operation!='image':
+            raise ImageBuildError('fresh isolated verification currently supports ordinary image pipelines')
+        from .shared_compilation import admit
+        admit(self,operation,load_packages(self.package_dir),arguments.get('targets',[]))
         from .pins import validate
         pins = validate(self.package_dir, load_packages(self.package_dir))
         pipelines = self.state / 'image-build' / 'pipelines'
@@ -71,8 +104,21 @@ class PipelineMixin:
                 raise ImageBuildError(f'unfinished attempt {path.parent}; use its pipeline resume identity')
         from .cleanup import abandoned_workspaces
         abandoned_workspaces(self, apply=True, locked=True)
-        pipeline_id = uuid.uuid4().hex
+        if shared_open_plan is not None:
+            if self.compilation_environment!='shared' or operation!='image':
+                raise ImageBuildError('shared opening plan requires an ordinary shared image')
+            from .shared_compilation import validate_open_plan
+            shared_open_plan=validate_open_plan(self,selection,load_packages(self.package_dir),
+                                                arguments['targets'],shared_open_plan)
+            pipeline_id=shared_open_plan['pipeline_id']
+            attempt=self.state/'image-build/attempts'/shared_open_plan['attempt_id']
+            if attempt.exists() or attempt.is_symlink():
+                raise ImageBuildError('planned shared attempt already exists')
+        else:
+            pipeline_id = uuid.uuid4().hex
         directory = pipelines / pipeline_id
+        if directory.exists() or directory.is_symlink():
+            raise ImageBuildError('pipeline identity already exists')
         ensure_directory(directory)
         # Snapshot definitions, including optional integration metadata. Sources
         # remain checksum-verified by the source cache, not implicitly copied.
@@ -84,6 +130,8 @@ class PipelineMixin:
                       selection=str(Path(selection.root).resolve().parent),
                       arguments=arguments, recipes=inventory(directory / 'package'),
                       policy=self._policy(), source_pins=identity(pins), attempts={}, status='prepared')
+        if shared_open_plan is not None:
+            record['shared_open_plan']=shared_open_plan
         if owner is not None:
             record['owner'] = owner
         write_json(directory / 'pipeline.json', record)
@@ -142,7 +190,7 @@ class PipelineMixin:
         if record['policy'] != self._policy():
             raise ImageBuildError('pipeline execution policy changed')
         if record['status'] == 'complete':
-            return self._verify_generation(read_selection(self.state / 'image-build' / 'generations' / record['generation']))
+            return self._verify_generation(self._select(self.state / 'image-build' / 'generations' / record['generation']))
         old_packages = self.package_dir
         self.package_dir = directory / 'package'
         self._pipeline_path, self._pipeline_record = directory, record
@@ -153,7 +201,7 @@ class PipelineMixin:
             # the remote adapter already read this immutable generation before
             # prepare_pipeline. Fresh-process resume always reads it here.
             selection = (_validated_selection if _validated_selection is not None
-                         else read_selection(record['selection']))
+                         else self._select(record['selection']))
             if record['operation'] == 'bootstrap':
                 result = self._bootstrap(selection, record['arguments']['stages'])
             elif record['operation'] in ('image', 'seed-check', 'native-check'):
@@ -193,7 +241,10 @@ class PipelineMixin:
     def _pipeline_candidate(self, kind):
         record = self._pipeline_record
         if kind not in record['attempts']:
-            record['attempts'][kind] = kind + '-' + uuid.uuid4().hex
+            plan=record.get('shared_open_plan')
+            if plan is not None and kind!='image':
+                raise ImageBuildError('shared opening plan attempt kind differs')
+            record['attempts'][kind] = plan['attempt_id'] if plan is not None else kind + '-' + uuid.uuid4().hex
             write_json(self._pipeline_path / 'pipeline.json', record)
         directory = self.state / 'image-build' / 'attempts' / record['attempts'][kind]
         ensure_directory(directory)
@@ -224,16 +275,26 @@ class PipelineMixin:
             write_json(directory / 'pipeline.json', record)
             for name in record['attempts'].values():
                 attempt = self.state / 'image-build' / 'attempts' / name
-                for registration in attempt.rglob('controller-resources.json'):
+                if self.compilation_environment=='shared':
+                    from .shared_compilation import abandon
+                    abandon(self,attempt)
+                # Shared packages have fixed checkpoint owners and no isolated
+                # registrations. Avoid recursively walking every output/source.
+                registrations=() if self.compilation_environment=='shared' else attempt.rglob('controller-resources.json')
+                for registration in registrations:
                     owner = registration.parent
                     resource = json.loads(registration.read_text())
                     output = Path(resource['registration']['output_directory'])
-                    sync_tree(output)
-                    write_json(owner / 'retained-output.json', {'outputs': inventory(output)})
                     self._release_resources(owner)
-                status_path = attempt / 'status.json'
-                status = json.loads(status_path.read_text()) if status_path.exists() else {}
-                write_json(status_path, dict(status, status='released', pipeline_id=pipeline_id))
+                    rows=self._tree(output)
+                    if self.integrity_policy=='full':sync_tree(output)
+                    else:
+                        from .filesystem import sync_inventory
+                        sync_inventory(output,rows)
+                    write_json(owner / 'retained-output.json', {'outputs': rows})
+                status_path=attempt/'status.json'
+                status=json.loads(status_path.read_text()) if status_path.exists() else {}
+                write_json(status_path,dict(status,status='released',pipeline_id=pipeline_id))
             record['status'] = 'released'
             write_json(directory / 'pipeline.json', record)
             return record

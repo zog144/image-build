@@ -18,7 +18,7 @@ def sha(path):
     return digest.hexdigest()
 
 
-def scan(root, entries, owners, *, readelf='readelf'):
+def scan(root, entries, owners, *, readelf='readelf',content_hashes=True):
     root=Path(root).resolve();tool=shutil.which(readelf)
     tool_id={'name':'readelf','sha256':sha(Path(tool))} if tool else None
     relationships=[];issues=[];elf_count=0;script_count=0
@@ -30,10 +30,11 @@ def scan(root, entries, owners, *, readelf='readelf'):
         path=root/entry['path']
         if path.is_symlink() or not path.resolve().is_relative_to(root):
             raise ImageBuildError('artifact scan escapes generation')
-        expected=entry['sha256']
-        if sha(path)!=expected:raise ImageBuildError('artifact bytes changed before inspection')
-        subject={'kind':'artifact','path':'/'+entry['path'],'digest':'sha256:'+expected,
+        expected=entry.get('sha256')
+        if content_hashes and sha(path)!=expected:raise ImageBuildError('artifact bytes changed before inspection')
+        subject={'kind':'artifact','path':'/'+entry['path'],
                  'packages':owners.get(entry['path'],[])}
+        if content_hashes: subject['digest']='sha256:'+expected
         with path.open('rb') as stream:head=stream.read(4096)
         if head.startswith(b'\x7fELF'):
             elf_count+=1
@@ -69,7 +70,7 @@ def scan(root, entries, owners, *, readelf='readelf'):
                 'argument':parts[1] if len(parts)>1 else None})
             # /usr/bin/env is the interpreter; its argument is not resolved via
             # the inspection host's PATH or treated as a proven Python dependency.
-        if sha(path)!=expected:raise ImageBuildError('artifact bytes changed during inspection')
+        if content_hashes and sha(path)!=expected:raise ImageBuildError('artifact bytes changed during inspection')
     return dict(relationships=sorted(relationships,key=lambda r:r['id']),issues=issues,
         coverage={'elf_files':elf_count,'script_files':script_count,'readelf':tool_id,
                   'symlinks':'not-followed','resolution':'interfaces-only',

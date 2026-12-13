@@ -7,6 +7,7 @@ from .errors import ImageBuildError
 from .filesystem import inventory, ensure_directory, write_json, sync_tree, sync_directory, discard_staging
 from .metadata import identity, load_packages
 from .cleanup import released, checked_tree
+from .integrity import matches, from_inputs
 
 
 def key(inputs, policy):
@@ -18,7 +19,7 @@ def validate(directory, inputs, policy):
     result = record['result']
     if record['policy'] != policy or result['inputs'] != inputs:
         raise ImageBuildError('cached package input or policy mismatch')
-    if result['outputs'] != inventory(directory/'output'):
+    if not matches(directory/'output',result['outputs'],from_inputs(inputs)):
         raise ImageBuildError('cached package outputs changed')
     if result['identity'] != identity({'inputs': inputs, 'outputs': result['outputs']}):
         raise ImageBuildError('cached package identity mismatch')
@@ -51,7 +52,7 @@ def import_completed(builder, pipeline_id):
                 inputs = result['inputs']
                 if inputs['package'] != packages[folder.name].fingerprint:
                     raise ImageBuildError('artifact recipe fingerprint differs')
-                if result['outputs'] != inventory(folder/'output') or result['identity'] != identity({'inputs': inputs, 'outputs': result['outputs']}):
+                if not matches(folder/'output',result['outputs'],from_inputs(inputs)) or result['identity'] != identity({'inputs': inputs, 'outputs': result['outputs']}):
                     raise ImageBuildError('artifact source outputs changed')
                 if builder.provenance:
                     pointer = folder/'provenance.json'
@@ -76,7 +77,11 @@ def import_completed(builder, pipeline_id):
                     try:
                         shutil.copytree(folder/'output', pending/'output', symlinks=True)
                         write_json(pending/'record.json', {'schema':1,'result':result,'policy':policy,'origin_pipeline':pipeline_id,'origin_package':str(folder)})
-                        validate(pending, inputs, policy);sync_tree(pending)
+                        validate(pending, inputs, policy)
+                        if from_inputs(inputs)=='full':sync_tree(pending)
+                        else:
+                            from .filesystem import sync_inventory
+                            sync_inventory(pending/'output',result['outputs']);sync_directory(pending)
                         pending.rename(target);sync_directory(store)
                     finally:
                         if pending.exists():discard_staging(pending)
@@ -105,7 +110,11 @@ def restore(builder, inputs, destination):
     try:
         shutil.copytree(artifact/'output', pending/'output', symlinks=True)
         write_json(pending/'artifact-reuse.json', {'artifact':artifact.name,'origin_pipeline':record['origin_pipeline'],'origin_package':record['origin_package'],'identity':record['result']['identity']})
-        write_json(pending/'result.json', record['result']);sync_tree(pending)
+        write_json(pending/'result.json', record['result'])
+        if from_inputs(inputs)=='full':sync_tree(pending)
+        else:
+            from .filesystem import sync_inventory
+            sync_inventory(pending/'output',record['result']['outputs']);sync_directory(pending)
         ensure_directory(destination.parent)
         pending.rename(destination);sync_directory(destination.parent)
     finally:

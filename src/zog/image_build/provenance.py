@@ -32,6 +32,7 @@ def _now():
 class Provenance:
     """Configure with a captured pin descriptor, explicit host/project and retry IDs."""
     def __init__(self, state_dir, *, host_id, project_id, pin, retry_of=None, generation_contract="rootfs-v1"):
+        self.integrity_policy = 'full'
         self.state = Path(state_dir).resolve()
         self.root = self.state / 'image-build/build-record'
         self.host_id, self.project_id = host_id, project_id
@@ -101,6 +102,51 @@ class Provenance:
     def _file(self, name, path, expected=None):
         return _publish_artifact(self.root, source=Path(path), expected=expected, name=name)
 
+    def _source_artifact(self, name, path, expected):
+        """Avoid a redundant retained-source recopy in development.
+
+        Source acquisition has independently validated the pinned cache bytes.
+        Historical archive contents are not reverified under this policy.
+        This does not merge the two physical stores or change retention.
+        """
+        source=Path(path)
+        from zog.build_record.model import digest
+        digest(expected)
+        directory=self.root/'artifacts'
+        target=directory/expected[7:]
+        if self.integrity_policy!='full' and (target.exists() or target.is_symlink()):
+            # The enclosing producer Project lock serializes cache and graph
+            # publication. Open without following links; recheck both inode
+            # identities and regular-file custody across the directory barrier.
+            if directory.resolve()!=directory.absolute() or directory.is_symlink():
+                raise ImageBuildError('retained source artifact directory redirected')
+            flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK
+            try:
+                with os.fdopen(os.open(source,flags),'rb') as original, os.fdopen(os.open(target,flags),'rb') as retained:
+                    before=os.fstat(retained.fileno())
+                    src=os.fstat(original.fileno())
+                    if (not stat.S_ISREG(src.st_mode) or not stat.S_ISREG(before.st_mode)
+                            or before.st_uid!=os.geteuid() or before.st_mode&0o022
+                            or src.st_size!=before.st_size):
+                        raise ImageBuildError('retained source artifact unavailable or size differs')
+                    if before.st_nlink!=1:
+                        raise ImageBuildError('retained source artifact has an unresolved linked alias')
+                    # Initial capture fsyncs the file before linking it. A
+                    # visible link may have lost its directory sync on crash.
+                    sync_directory(directory)
+                    after=os.fstat(retained.fileno());named=target.lstat()
+                    if (after.st_nlink!=1 or named.st_nlink!=1
+                            or after.st_uid!=before.st_uid or after.st_mode!=before.st_mode
+                            or _content_stat(after)!=_content_stat(before)
+                            or _content_stat(named)!=_content_stat(before)
+                            or _content_stat(os.fstat(original.fileno()))!=_content_stat(src)
+                            or _content_stat(source.lstat())!=_content_stat(src)):
+                        raise ImageBuildError('retained source artifact custody changed')
+                    return dict(name=name,digest=expected,size=before.st_size)
+            except OSError as error:
+                raise ImageBuildError('retained source artifact availability/barrier unresolved') from error
+        return self._file(name,source,expected)
+
     def _record(self, kind, data, gaps=None):
         return self.store.put(self.library.make_record(kind, data, gaps=gaps))
 
@@ -110,24 +156,26 @@ class Provenance:
             raise ImageBuildError('provenance binding scope differs')
         return raw
 
-    def _verify(self, roots):
+    def _verify(self, roots, *, integrity_policy=None):
         bundle = self.store.bundle(roots)
         from zog.build_record.model import artifact_references
         paths = {a['digest']: self.root/'artifacts'/a['digest'][7:]
                  for r in bundle['records'].values() for a in artifact_references(r)}
         if any(path.is_symlink() for path in paths.values()):
             raise ImageBuildError('retained provenance artifact symlink is unsupported')
-        report = self.library.verify_artifacts(bundle, paths)
-        if any(a['status'] != 'verified' for a in report['artifact_verification']):
-            raise ImageBuildError('required provenance artifact unavailable or changed')
+        value = self.integrity_policy if integrity_policy is None else integrity_policy
+        from .integrity import policy
+        policy(value)
+        from .artifact_roles import verify_retained_artifacts
+        verify_retained_artifacts(self.library,bundle,paths,development=value!='full')
         return bundle
 
-    def verify_output(self, binding, package, result):
+    def verify_output(self, binding, package, result, *, integrity_policy=None):
         """Validate a retained output/result against the actual owner inventory."""
         if not isinstance(binding, dict) or set(binding) != {'output', 'result'}:
             raise ImageBuildError('invalid package provenance reference')
         roots = [binding['output']] + ([binding['result']] if binding['result'] else [])
-        bundle = self._verify(roots)
+        bundle = self._verify(roots,integrity_policy=integrity_policy)
         output = bundle['records'][binding['output']]
         if output['kind'] != 'package-output' or output['data']['package'] != package:
             raise ImageBuildError('package provenance output differs')
@@ -237,7 +285,7 @@ class Provenance:
         entry = selected['packages'][package.name]
         if entry['sources'] != list(package.sources) or original['packages'][entry['project']]['recipes'][entry['recipe']] != entry['sources']:
             raise ImageBuildError('package sources differ from original monthly selection')
-        archives = [self._file(source['destination'], self.state/'image-build/sources'/source['sha256'],
+        archives = [self._source_artifact(source['destination'], self.state/'image-build/sources'/source['sha256'],
                     'sha256:'+source['sha256']) for source in package.sources]
         from .source_provenance import upstream_for, patch_sources
         declared_patches, patch_gaps = patch_sources(package, self.state)
@@ -276,7 +324,7 @@ class Provenance:
         from zog.build_record.model import ENVIRONMENT
         environment = {'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'C','LC_ALL':'C',**package.environment}
         excluded = sorted(set(environment)-ENVIRONMENT)
-        input_gaps = ['Package output is represented by a verified inventory artifact; output file bytes are retained by image-build, not this artifact store.',
+        input_gaps = [('Package output is represented by a content-unverified metadata inventory artifact (development policy); retained source archives are not rehashed during graph inspection.' if self.integrity_policy!='full' else 'Package output is represented by a verified inventory artifact; output file bytes are retained by image-build, not this artifact store.'),
                       'Controller/runtime implementation bytes, custom execution callbacks and host kernel are not captured.',
                       *patch_gaps]
         if excluded: input_gaps.append('Environment outside the canonical allowlist: '+', '.join(excluded))
@@ -286,6 +334,7 @@ class Provenance:
             step=package.integration.get('stage_id','package-build'),purpose='package',sources=sources,recipe=recipe,
             patches=patches, target=inputs['architecture'], options={'recipe_identity':package.fingerprint,'owner_inputs':identity(inputs),
                      'toolchain_generation':toolchain.generation,
+                     **({'compilation_environment':'shared','shared_prefix':json.dumps(inputs['shared_prefix'],sort_keys=True,separators=(',',':'))} if inputs.get('compilation_environment')=='shared' else {}),
                      'dependency_identities':json.dumps(inputs['dependencies'],sort_keys=True,separators=(',',':'))},
             environment={k:v for k,v in environment.items() if k in ENVIRONMENT},materials=materials,dependencies=bindings),input_gaps)
         previous = self.retry_of.get(package.name)
@@ -340,7 +389,8 @@ class Provenance:
         if result is not None:
             outcome='succeeded'
             output=self._record('package-output',dict(package=binding['package'],attempt=binding['prepared'],
-                artifacts=[self._bytes('package-output-inventory.json',result['outputs'])]))
+                artifacts=[self._bytes('package-output-inventory.json',result['outputs'])]),
+                ['Development filesystem inventory: file contents not verified.'] if self.integrity_policy!='full' else None)
         if outcome not in ('succeeded','failed','cancelled'):
             raise ImageBuildError('unresolved execution cannot finalize provenance')
         jobs=[]
@@ -355,7 +405,7 @@ class Provenance:
         intent=package_dir/'provenance-finalizing.json'
         data=dict(attempt=binding['prepared'],outcome=outcome,outputs=[output] if output else [],
             jobs=jobs,traces=[dict(host_id=self.host_id,build_id=binding['build_id'])],
-            summary=summary or 'image-build verified package outputs')
+            summary=summary or ('image-build accepted package output metadata; file contents not verified' if self.integrity_policy!='full' else 'image-build verified package outputs'))
         if intent.exists():
             saved=json.loads(intent.read_text())
             if {k:v for k,v in saved['data'].items() if k != 'finished_at'} != data:

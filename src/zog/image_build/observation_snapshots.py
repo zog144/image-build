@@ -272,6 +272,9 @@ def _write_immutable(path, value, label):
 
 def publish(p, selection, *, refresh=False, readelf="readelf"):
     """Publish/select one canonical snapshot, resuming an exact pending intent first."""
+    from .integrity import from_inputs,FULL
+    if from_inputs(selection.manifest["inputs"])!=FULL:
+        raise ImageBuildError("full observation snapshot deferred for development generation")
     if p.generation_contract is None:
         raise ImageBuildError(
             "observation snapshots require canonical generation provenance"

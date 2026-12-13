@@ -327,7 +327,8 @@ def prepare_readability(package, source):
 
 def prepare_finalization(package, output, checkpoint, inputs):
     """Freeze installed outputs before releasing their controller registration."""
-    current = inventory(output)
+    from .integrity import tree,from_inputs
+    current = tree(output,from_inputs(inputs))
     checkpoint = Path(checkpoint)
     if not checkpoint.exists():
         write_json(checkpoint, {'inputs': inputs, 'outputs': current})
@@ -444,7 +445,7 @@ def _supplementary_source_roles(package, state, record, notices):
     return supplementary_sources,nested_sources
 
 
-def preserve(package, source, output, state):
+def preserve(package, source, output, state, *, integrity_policy='full'):
     """Verify exact original source-cache evidence, then retain it before cleanup.
 
     Build scripts can patch their extracted files; license notices are checked
@@ -467,7 +468,8 @@ def preserve(package, source, output, state):
     generated |= {_supplementary_installed_path(name,item) for item in notices}
     supplementary_sources,nested_sources=_supplementary_source_roles(
         package,state,record,notices)
-    existing=inventory(output)
+    from .integrity import tree
+    existing=tree(output,integrity_policy)
     if any(r['kind']!='directory' and r['path'].startswith(name+'/') and r['path'] not in generated for r in existing):
         raise ImageBuildError('unexpected file in reserved license output')
     owned_outputs=[r for r in existing if r['kind']!='directory' and r['path'] not in generated]
@@ -559,7 +561,7 @@ def preserve(package, source, output, state):
 def release_check(directory,state):
     """Audit all shipped regular files and retained notices without network access."""
     from .engine import read_selection
-    selection=read_selection(directory);issues=[];packages=[];covered=set()
+    selection=read_selection(directory,integrity_policy='full');issues=[];packages=[];covered=set()
     actual={r['path']:r for r in inventory(selection.root) if r['kind']!='directory'}
     for receipt in selection.root.rglob('usr/share/licenses/zog-packages/*/record.json'):
         if any(p.is_symlink() for p in [receipt,*receipt.parents]):raise ImageBuildError('release receipt traverses a symlink')

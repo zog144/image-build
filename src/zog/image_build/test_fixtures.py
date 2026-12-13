@@ -47,7 +47,7 @@ def prepare(builder,package,directory):
                 raise ImageBuildError('fixture path traverses a symlink')
             if path.exists() and not path.is_file():raise ImageBuildError('fixture replaces non-file')
             path.parent.mkdir(parents=True,exist_ok=True);path.write_text(contents);path.chmod(0o644)
-    cache_root=recorded_root(cache_dir/'root',identity(binding),fixtures)
+    cache_root=recorded_root(cache_dir/'root',identity(binding),fixtures,integrity_policy=getattr(builder,'integrity_policy','full'))
     controller_preparation(cache_dir)
     if not supplied:
         return cache_root,cache_dir
@@ -68,7 +68,7 @@ def prepare(builder,package,directory):
             raise ImageBuildError('cache destination traverses a symlink')
         if target.exists():target.unlink()
         target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(cache,target);target.chmod(0o644)
-    root=recorded_root(runtime/'root',{'fixtures':identity(binding),'cache':digest(cache)},cached)
+    root=recorded_root(runtime/'root',{'fixtures':identity(binding),'cache':digest(cache)},cached,integrity_policy=getattr(builder,'integrity_policy','full'))
     controller_preparation(runtime)
     return root,runtime
 

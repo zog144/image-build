@@ -20,9 +20,9 @@ DECLARED_COMPONENT_DEPENDENCIES = (
 BUILD_RECORD = {
     "component": "build-record",
     "repository": "zog144/build-record",
-    "validated_revision": "a866c9c4b0dd385045f00ce2de7d809f5b67c104",
+    "validated_revision": "c2e7af62c78b0d7f8a9be66f697b169df5da0b72",
     "python_module": "zog.build_record",
-    "version": "0.8.2",
+    "version": "0.9.0",
     "source_subdir": "src",
     "component_dependencies": [],
     "external_dependencies": [],
@@ -39,7 +39,7 @@ BUILD_RECORD = {
 BOX_CONTROL = {
     "component": "box-control",
     "repository": "zog144/box-control",
-    "validated_revision": "b5903779e72ea852a125a268dcd35189339dc4ae",
+    "validated_revision": "de44fc95945bb957bc3799f784bdf36679b16117",
     "python_module": "zog.box_control",
     "version": "0.1.0",
     "source_subdir": "box-control/src",
@@ -57,7 +57,7 @@ BOX_CONTROL = {
 # dependency. Native acceptance must authenticate its listening release.
 ROOT_CONTROL_PEER = {
     "repository": "zog144/root-control",
-    "validated_revision": "4d1e3c0e18f9474f328d13fadb0688d8a63898a4",
+    "validated_revision": "6d75a571bb3cc87d4d7fb026ee7405966f122032",
     "python_module": "zog.root_control",
     "version": "0.1.0",
     "source_subdir": "src",
@@ -146,6 +146,7 @@ def describe():
             "Declared component dependencies describe the aggregate image-build component closure; operation-specific requirements are narrower.",
             "The validated sibling revisions are compatibility checkpoints, not moving branch references. The consumer still freezes the exact staged source revision.",
             "The preflight is read-only and runs before provenance/controller initialization.",
-            "The controller client is validated with root-control 4d1e3c0e18f9474f328d13fadb0688d8a63898a4 (zog-build-inherited-peer-v2); the listening server is an independent native gate, not a producer import dependency.",
+            "Development canonical generations require the reviewed development-generation Build Record companion; full-generation records remain unchanged.",
+            "The controller client is validated with root-control 6d75a571bb3cc87d4d7fb026ee7405966f122032 (zog-build-inherited-peer-v2); the listening server is an independent native gate, not a producer import dependency.",
         ],
     }

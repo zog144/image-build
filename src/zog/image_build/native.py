@@ -44,9 +44,11 @@ printf 'Native compiler, working-directory, C, C++ exception and thread acceptan
 '''
 
 
-def remove_owned(root, records, prefix='sysroot/'):
+def remove_owned(root, records, prefix='sysroot/', *, integrity_policy='full'):
     """Replace only recorded old package files, after matching their actual bytes."""
-    root=Path(root);actual={r['path']:r for r in inventory(root)};removals=[];directories=[]
+    from .integrity import tree, metadata_rows
+    root=Path(root);actual={r['path']:r for r in tree(root,integrity_policy)};removals=[];directories=[]
+    if integrity_policy!='full': records=metadata_rows(records)
     for item in records:
         if item['path']=='sysroot':continue
         if not item['path'].startswith(prefix):raise ImageBuildError('replacement escapes target tree')

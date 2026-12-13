@@ -50,7 +50,7 @@ def test_fonts_executable_successor_keeps_commands_except_bounded_make_edges_and
             "produce-manifest.py": "bfa273180a215012504284734bf33cf94e3318d6",
         },
         "freetype": {
-            "build.py": "5af75b7ac87398c9112bada4ef2deac19c0388c5",
+            "build.py": "407f78f4520ac8725f668693e9dcc3206bc0dda8",  # retained successor includes explicit libtool --tag=CC
             "dependencies.py": "111f1d565099efc29b5b5a5ef6c944a91825eb6a",
             "produce-manifest.py": "1521731455385bb2839b58941f24d6b9beab4d62",
         },
