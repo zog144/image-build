@@ -117,8 +117,14 @@ class SharedCompilation:
                  source=str(package_dir/'source'),output=str(package_dir/'output'),
                  preparation_identity=identity(prepared),prefix=list(self.prefix)),'ready')
 
-    def release_workspace(self,package_dir):
+    def release_workspace(self,package_dir,*,abandon=False):
         opened=_read(package_dir/'shared-workspace.json')
+        # On resume after workspace release, commands are already terminal.
+        # The immutable receipt is replayed without attempting job operations
+        # against a closed workspace.
+        release_path=package_dir/'shared-workspace-release.json'
+        if not release_path.exists() and hasattr(self.execute,'release_shared_workspace_jobs'):
+            self.execute.release_shared_workspace_jobs(package_dir,abandon=abandon)
         return self._call(package_dir/'shared-workspace-release.json','workspace-release',
             dict(root_id=self.binding['root_id'],package=package_dir.name,
                  workspace_request=opened['request_id']),'released')
@@ -171,5 +177,5 @@ def abandon(builder,attempt):
         return
     for package in sorted((owner.attempt/'packages').glob('*')):
         if (package/'shared-workspace.json').exists():
-            owner.release_workspace(package)
+            owner.release_workspace(package,abandon=True)
     owner._call(release,'release',dict(root_id=binding['root_id'],reason='abandoned'),'released')

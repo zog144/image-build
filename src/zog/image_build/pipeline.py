@@ -245,10 +245,16 @@ class PipelineMixin:
                     owner = registration.parent
                     resource = json.loads(registration.read_text())
                     output = Path(resource['registration']['output_directory'])
-                    sync_tree(output)
-                    write_json(owner / 'retained-output.json', {'outputs': self._tree(output)})
                     self._release_resources(owner)
-                write_json(attempt / 'status.json', {'status': 'released'})
+                    rows=self._tree(output)
+                    if self.integrity_policy=='full':sync_tree(output)
+                    else:
+                        from .filesystem import sync_inventory
+                        sync_inventory(output,rows)
+                    write_json(owner / 'retained-output.json', {'outputs': rows})
+                status_path=attempt/'status.json'
+                status=json.loads(status_path.read_text()) if status_path.exists() else {}
+                write_json(status_path,dict(status,status='released',pipeline_id=pipeline_id))
             record['status'] = 'released'
             write_json(directory / 'pipeline.json', record)
             return record

@@ -55,6 +55,116 @@ class BoxControlExecutionAdapter:
                     termination_grace_seconds=self.termination_grace_seconds,
                     resource_limits=self.resource_limits)
 
+    @property
+    def shared_root_contract(self):
+        # Both the local and privileged capability gates must agree. Merely
+        # having methods on an installed BoxControl is not a capability.
+        if self.device_profile is not None:
+            return None
+        try:
+            from zog.box_control.shared_builds import SharedBuilds
+            from zog.box_control.shared_protocol import CONTRACT
+            SharedBuilds(self.control)._capabilities()
+        except Exception:
+            return None
+        return CONTRACT
+
+    def shared_call(self, request, request_id):
+        from .shared_compilation import CONTRACT
+        if self.shared_root_contract != CONTRACT:
+            raise ImageBuildError('exact shared controller capability unavailable')
+        # Box-control compacts oversized integrate requests using result.json
+        # and preserves the full logical request identity. No second bulk file.
+        return self.control.shared_call(request,request_id)
+
+    def shared_reclamation_status(self, root_id):
+        return self.control.shared_reclamation_status(root_id)
+
+    def _check_shared_record(self, record, saved):
+        if (record.get('request_id')!=saved['request_id'] or record.get('job_id')!=saved['job_id']
+                or record.get('request')!=saved['arguments']
+                or record.get('shared_binding')!=saved['shared_binding']):
+            raise ImageBuildError('shared controller job differs from command binding')
+        return record
+
+    def _shared_checkpoint(self, request, checkpoint, binding):
+        from zog.box_control.build_jobs import BuildJobs
+        from zog.box_control.shared_protocol import canonical_job, job_binding
+        from zog.box_control.durability import replace_json
+        from .trace_records import capture_observation
+        from zog.box_control.errors import RuntimeOperationError
+        shared=job_binding(binding['root_id'],binding['workspace_request'])
+        arguments=canonical_job(dict(build_root_id=shared['root_id'],
+            source_workspace_id=shared['workspace_id']+'-source',
+            output_workspace_id=shared['workspace_id']+'-output',
+            command=list(request.command),environment=dict(request.environment),
+            working_directory=request.working_directory,read_only_root=request.read_only_root,
+            network_access=request.network_access,execution_timeout_seconds=request.timeout_seconds,
+            startup_timeout_seconds=self.startup_timeout_seconds,
+            termination_grace_seconds=self.termination_grace_seconds,
+            resource_limits=self.resource_limits),shared)
+        intent=dict(binding=binding,shared_binding=shared,arguments=arguments)
+        if checkpoint.exists():
+            saved=json.loads(checkpoint.read_text())
+            if any(saved.get(k)!=v for k,v in intent.items()) or BuildJobs.job_id(saved['request_id'])!=saved['job_id']:
+                raise ImageBuildError('shared command checkpoint identity differs')
+        else:
+            token=self.control.issue_shared_build_request_id(root_id=shared['root_id'],
+                workspace_request=shared['workspace_request'])
+            saved=dict(intent,request_id=token,job_id=BuildJobs.job_id(token),
+                       resource_id=shared['root_id'])
+            replace_json(checkpoint,saved)
+        jid=saved['job_id']
+        try:
+            record=self.control.inspect_shared_build_job(jid)
+        except RuntimeOperationError as error:
+            if str(error)!='unknown build identity: job:'+jid:
+                raise
+            record=self.control.submit_shared_build_job(request_id=saved['request_id'],
+                root_id=shared['root_id'],workspace_request=shared['workspace_request'],**arguments)
+        record=self._check_shared_record(record,saved)
+        deadline=time.monotonic()+self.wait_timeout_seconds
+        if not record['process_cleanup_complete']:
+            record=self._check_shared_record(self.control.refresh_shared_build_job(jid),saved)
+        capture_observation(checkpoint,record)
+        while not record['process_cleanup_complete']:
+            if record['state']=='unknown' or time.monotonic()>=deadline:
+                raise BuildExecutionPending(record)
+            time.sleep(min(.2,max(0,deadline-time.monotonic())))
+            record=self._check_shared_record(self.control.refresh_shared_build_job(jid),saved)
+            capture_observation(checkpoint,record)
+        if not record['resources_released']:
+            record=self._check_shared_record(self.control.release_shared_build_job(jid),saved)
+        capture_observation(checkpoint,record)
+        if not record['process_cleanup_complete'] or not record['resources_released']:
+            raise BuildExecutionPending(record)
+        if record['outcome'] not in ('success','nonzero-exit') or record['exit_code'] is None or not record['invocation_id'] or not record['journal_reference']:
+            raise BuildExecutionFailed(record)
+        return BuildExecutionResult(record['runtime_id'],record['invocation_id'],record['exit_code'],
+            True,record['journal_reference'])
+
+    def release_shared_workspace_jobs(self,directory,*,abandon=False):
+        """Only explicit abandonment may cancel; never submit from cleanup."""
+        from .trace_records import capture_observation
+        from .shared_compilation import _read
+        directory=Path(directory)
+        opened=_read(directory/'shared-workspace.json')
+        for checkpoint in sorted(directory.glob('*.controller.json')):
+            saved=_read(checkpoint)
+            if (saved.get('shared_binding',{}).get('root_id')!=opened['request']['root_id']
+                    or saved['shared_binding'].get('workspace_request')!=opened['request_id']):
+                raise ImageBuildError('foreign shared workspace job checkpoint')
+            record=self._check_shared_record(self.control.inspect_shared_build_job(saved['job_id']),saved)
+            if not record['process_cleanup_complete'] and abandon:
+                record=self._check_shared_record(self.control.cancel_shared_build_job(saved['job_id']),saved)
+            if not record['process_cleanup_complete']:
+                raise BuildExecutionPending(record)
+            if not record['resources_released']:
+                record=self._check_shared_record(self.control.release_shared_build_job(saved['job_id']),saved)
+            if not record['resources_released']:
+                raise BuildExecutionPending(record)
+            capture_observation(checkpoint,record)
+
     def release_resources(self, directory):
         from zog.box_control.build_jobs import BuildJobs
         from zog.box_control.durability import replace_json
@@ -147,11 +257,15 @@ class BoxControlExecutionAdapter:
                 or directory.resolve()!=directory.absolute()):
             raise ImageBuildError('command checkpoint owner is redirected')
         # A shared root is the published compiler, not a resource-record owner.
-        # Refuse even direct adapter use until the finite-job ABI is delivered.
+        # Require the negotiated capability even on direct adapter use.
         if (directory/'shared-workspace.json').exists() or (directory/'shared-workspace.json').is_symlink():
             from .configuration import shared_input_binding
-            shared_input_binding(request,checkpoint,self.control.project.state_dir)
-            raise ImageBuildError('shared finite-job execution contract not available; no isolated fallback')
+            from .shared_compilation import CONTRACT
+            if self.shared_root_contract!=CONTRACT:
+                raise ImageBuildError('shared finite-job execution contract not available; no isolated fallback')
+            with ProjectLock(checkpoint.with_suffix('.lock')):
+                binding=shared_input_binding(request,checkpoint,self.control.project.state_dir)
+                return self._shared_checkpoint(request,checkpoint,binding)
         if request.root.parent!=directory.resolve():
             raise ImageBuildError('isolated command checkpoint does not own prepared root')
         with ProjectLock(checkpoint.with_suffix('.lock')):
