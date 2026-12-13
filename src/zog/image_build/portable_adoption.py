@@ -8,6 +8,7 @@ by the destination authority, not recovered from incoming transfer metadata.
 import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -132,10 +133,18 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     if any(backing[k]["mount_id"] != backing["state"]["mount_id"] for k in ("generation", "root")):
         _fail("imported generation is outside selected STATE mount")
     # Mode bits only; do not infer ACL grants or change access automatically.
-    for path in [target / "root", *target.parents]:
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        point = Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4]))
+        if point == target or target in point.parents:
+            _fail("mount within imported generation")
+    for path in target.parents:
         _mode_access(path, peer, 1)
-    _mode_access(target, peer, 1)
+    _mode_access(target, peer, 5)
+    _mode_access(target / "root", peer, 5)
     _mode_access(target / "manifest.json", peer, 4)
+    for row in manifest["outputs"]:
+        if row["kind"] != "symlink":
+            _mode_access(target / "root" / row["path"], peer, 5 if row["kind"] == "directory" else 4)
     return dict(schema=1, kind="portable-generation-adoption-subject-v1", purpose=PURPOSE,
                 consumption_policy=DEVELOPMENT, generation=generation,
                 import_receipt=identity(receipt), transfer_id=expected_transfer_id,
