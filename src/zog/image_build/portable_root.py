@@ -74,7 +74,7 @@ def _rows(rows):
         parent = str(PurePosixPath(name).parent)
         if parent != "." and seen.get(parent) != "directory":
             _fail("missing or non-directory root parent: " + name)
-        if kind != "directory" and (_secret_path(name) or name.startswith(
+        if kind != "directory" and (_secret_path(name) or name in {"root", "home", "run", "tmp", "dev", "proc", "sys", "STATE", "APPLICATIONS"} or name.startswith(
                 ("run/", "tmp/", "dev/", "proc/", "sys/", "STATE/", "APPLICATIONS/",
                  "var/lib/zog/", "var/lib/root-control/", "var/lib/box-control/"))):
             _fail("live state forbidden in compiler root: " + name)
