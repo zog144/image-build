@@ -73,15 +73,67 @@ destination architecture must be obtained from actual destination configuration,
 not the artifact alone. The source owner and destination owner are explicit
 numeric selections, not derived or assigned by the transport.
 
-## Pending destination integration
+## Destination publication and recovery (implemented, adoption held)
 
-Publication, import receipts, exact collision/retry handling and incomplete
-staging retirement must use the existing Project lock and generation capacity
-limit. The original manifest must remain unchanged. A separate durable
-destination adoption receipt must bind exact accepted foreign record IDs and
-local generation inode/backing/authority; new builds use actual destination
-scope. No general relaxation of provenance validation. Existing selection and
-provenance checks are unchanged and still reject foreign origins and unavailable
-archives. No public command-line interface, supported activation or native
-compilation acceptance yet. Controller plan/grant remains independently
-authorized and capability stays off. No live Host operations.
+portable_import.import_generation(builder, directory, root_stream,
+expected_id=..., expected_source=..., destination_owner=...) checks the
+destination machine architecture, canonical STATE and explicitly configured
+local provenance scope. It uses the existing Image-build lock and generation
+capacity limit. Source and destination scopes must differ. The operation is
+bound to state/image-build/imports/<generation>/intent.json and retains the
+exact transfer.json. A private candidate named <generation> is created in
+that journal directory, not in the ordinary producer publication directory.
+No collision with a prior generation or ordinary build candidate is accepted.
+
+Receive the root into the candidate, retain original manifest bytes, publish
+included immutable evidence via the existing provenance artifact and record
+stores, and reopen the canonical graph. The candidate contains only root/,
+manifest.json and import-receipt.json. The receipt binds the original
+generation, source scope, independently authorized transfer ID, historical
+policy, manifest/graph/catalog identities, local Host/Project, canonical STATE
+path and inode, explicit numeric owner, local architecture and candidate/root
+inodes. The receipt records transfer-verified, not-adopted. The full local
+installation/STATE mount/peer authority is deliberately not asserted by this
+custody receipt; those are separate adoption and controller-grant inputs.
+
+Only after root, evidence and manifest durability is the exact receipt
+checkpointed as imports/<generation>/verified.json. The normal atomic
+generation-publication rename moves the candidate into generations/<generation>.
+The journal remains and no active pointer is changed. The generation is
+inspectable, but ImageBuild selection and activation refuse its receipt or
+journal until adoption exists, even with an unconfigured provenance owner.
+This is not a controller authority mechanism.
+
+recover_import(builder, generation, expected_id=..., destination_owner=...)
+requires the same destination binding and transfer identity, reopens the exact
+immutable graph/evidence, checks generation and root inode and original manifest
+bytes and re-establishes publication durability. It reconciles either a
+verified candidate or a published target, not both. No root stream is replayed
+and no root content hashes are repeated in recovery; ordinary metadata
+inventory validation still occurs. Explicit recovery checks included evidence
+bytes; this is not the subsequent development compilation path.
+
+An incomplete, unverified candidate must be explicitly retired before the
+same exact import can be retried. retire_import(builder, generation,
+expected_id=..., destination_owner=...) binds retirement to its staging inode,
+renames it into a private retired location, then discards only that tree.
+Durable retirement history remains; interrupted retirement can be reconciled.
+Published or verified imports cannot be retired by this incomplete-staging
+operation. Immutable provenance objects already published during a failed
+import are retained, never deleted by retirement. A conflicting or redirected
+journal, receipt, target or candidate is refused rather than repaired by
+guessing. Any orphan initial metadata scratch directory before intent rename
+has no accepted receipt or root; automated orphan collection is not provided.
+Candidate directory remains private (0700); destination peer traversal and
+mount/installation bindings must be reviewed before adoption.
+
+## Pending adoption and selection integration
+
+A separate destination adoption receipt must bind exact accepted foreign
+record IDs and local generation inode/backing/authority; new builds use
+actual destination scope. No general relaxation of provenance validation.
+Existing canonical provenance checks remain unchanged and still reject
+foreign origins and unavailable archives. No public CLI, supported activation,
+mixed-origin re-export or native compilation acceptance yet. Controller
+plan/grant remains independently authorized and capability stays off.
+No live Host operations.
