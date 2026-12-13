@@ -177,6 +177,29 @@ def _graph(manifest, bundle, scope):
         by_name[package] = binding
     if by_name != {name: row["provenance"] for name, row in packages.items()}:
         _fail("original installed package bindings differ")
+    # Bind every installed package inventory and owner inputs just as the
+    # normal producer verifier does, without reopening omitted archive bytes.
+    for name, package in packages.items():
+        binding = by_name[name]
+        data = get(binding["output"], "package-output")
+        if binding["result"] is not None:
+            final = get(binding["result"], "attempt-result")
+            if (final["outcome"] != "succeeded" or final["outputs"] != [binding["output"]]
+                    or final["attempt"] != data["attempt"]):
+                _fail("original package result differs")
+            prep = get(data["attempt"], "attempt-start")
+            captured = get(prep["inputs"], "build-inputs")
+            if captured["options"].get("owner_inputs") != identity(package["inputs"]):
+                _fail("original package inputs differ")
+            asset_name = "package-output-inventory.json"
+        else:
+            if data["attempt"] is not None:
+                _fail("original package result missing")
+            asset_name = "legacy-output-inventory.json"
+        raw = json.dumps(package["outputs"], sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=True, allow_nan=False).encode()
+        if data["artifacts"] != [dict(name=asset_name, digest="sha256:" + _hash(raw), size=len(raw))]:
+            _fail("original package inventory differs")
     return report, root, inputs
 
 
