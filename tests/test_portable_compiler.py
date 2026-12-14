@@ -1,0 +1,118 @@
+"""Actual ordinary pipeline using the imported compiler driver in hosted fixtures.
+
+The driver is transferred and executed from the prepared compiler root. Host
+cc1/assembler and host execution callback are intentional fixture dependencies;
+this is not a native controller or self-hosting acceptance.
+"""
+import io
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from zog.image_build import ImageBuild
+from zog.image_build.errors import ImageBuildError
+from zog.image_build.integrity import DEVELOPMENT
+from zog.image_build.metadata import identity
+from zog.image_build.portable_adoption import adopt
+from zog.image_build.portable_generation import export
+from zog.image_build.runner import BoxControlRunner, BuildExecutionResult
+from test_portable_adoption import prepared, approve
+from test_portable_import import paths, OWNER
+
+
+def selected_fixture(tmp_path):
+    b, source, transfer, options = prepared(tmp_path, compiler_fixture=True)
+    approval, aid = approve(b, source, options)
+    receipt = adopt(b, source.generation, approval=approval, expected_approval_id=aid)
+    journal, target = paths(b, source.generation)
+    calls = []
+    cc1 = Path(subprocess.check_output(["cc", "-print-prog-name=cc1"], text=True).strip())
+    assert cc1.is_absolute() and cc1.is_file()
+
+    def execute(req):
+        calls.append(req.command)
+        compiler = req.root / "usr/bin/cc"
+        assert compiler.is_file()
+        assert compiler.read_bytes() == (target / "root/usr/bin/cc").read_bytes()
+        if req.command[-1] == "build":
+            src = req.source / "fixture.c"
+            src.write_text("int imported_compiler_fixture(void) { return 42; }\n")
+            subprocess.run([str(compiler), "-B" + str(cc1.parent) + "/", "-c", str(src),
+                            "-o", str(req.source / "fixture.o")], check=True)
+        elif req.command[-1] == "install":
+            output = req.output / "usr/share/fixture"
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(req.source / "fixture.o", output)
+            dest = req.output / "usr/bin/cc"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(compiler, dest)
+        return BuildExecutionResult("fixture-runtime", "destination-"+req.command[-1], 0, True, "journal")
+
+    config = dict(generation=source.generation, approval_id=aid)
+    def reopen(**kwargs):
+        return ImageBuild(package_dir=b.package_dir, state_dir=b.state,
+                          provenance=b.provenance, integrity_policy=DEVELOPMENT,
+                          runner=BoxControlRunner(execute=execute),
+                          compiler_adoption=config, **kwargs)
+    return reopen, b, source, target, receipt, calls
+
+
+def test_imported_driver_ordinary_compile_and_descendant_lineage(tmp_path):
+    reopen, b, source, target, receipt, calls = selected_fixture(tmp_path)
+    builder = reopen()
+    compiler = builder._select(target)
+    assert compiler.generation == source.generation
+    assert not (target.parent.parent / "active").exists()
+    result = builder.ensure(["fixture"], toolchain=compiler)
+    assert len(calls) == 2
+    assert (result.root / "usr/share/fixture").read_bytes()[:4] == b"\x7fELF"
+    assert result.generation != source.generation
+    lineage = result.manifest["inputs"]["compiler_lineage"]
+    assert lineage["adoption_receipt"] == identity(receipt)
+    assert lineage["local_roots"] == []
+    pointer = result.manifest["build_record"]
+    assert [pointer["host_id"], pointer["project_id"]] == ["host-b","project-b"]
+    assert (target.parent.parent / "active").resolve() == result.root.parent
+    graph = b.provenance.store.bundle([pointer["record"], lineage["provenance_root"]])
+    assert graph["records"][lineage["provenance_root"]]["data"]["generation_id"].startswith('["host-a","project-a",')
+    for row in graph["records"].values():
+        if row["kind"] == "attempt-start":
+            owner = json.loads(row["data"]["attempt_id"])
+            if owner[:2] == ["host-b","project-b"]:
+                captured = graph["records"][row["data"]["inputs"]]["data"]
+                assert any(a["name"] == "compiler-adoption.json" for a in captured["materials"])
+    # Fresh builder and pipeline continuation re-open the exact approval.
+    pid = next((b.state / "image-build/pipelines").iterdir()).name
+    assert reopen().resume(pid).generation == result.generation
+    assert len(calls) == 2
+    descendant = reopen()._select(result.root.parent)
+    second = reopen().ensure(["fixture"], toolchain=descendant)
+    assert len(calls) == 4
+    assert second.manifest["inputs"]["compiler_lineage"]["local_roots"] == [pointer["record"]]
+    assert reopen()._select(second.root.parent).generation == second.generation
+    with pytest.raises(ImageBuildError, match="mixed-lineage descendant"):
+        export(reopen(), second.generation, tmp_path/"out", io.BytesIO(), source_owner=OWNER)
+    assert not (tmp_path/"out").exists()
+
+
+def test_resume_and_selection_refuse_approval_substitution(tmp_path):
+    reopen, b, source, target, receipt, calls = selected_fixture(tmp_path)
+    builder = reopen()
+    selection = builder._select(target)
+    pipeline = builder.prepare_pipeline("image", selection, targets=["fixture"])
+    path = b.state / "image-build/pipelines" / pipeline["pipeline_id"] / "pipeline.json"
+    record = json.loads(path.read_text())
+    record["compiler_lineage"]["manifest_sha256"] = "0"*64
+    path.write_text(json.dumps(record))
+    with pytest.raises(ImageBuildError, match="pipeline compiler lineage changed"):
+        reopen().resume(pipeline["pipeline_id"])
+    assert not calls
+    with pytest.raises(ImageBuildError, match="explicit destination adoption"):
+        b._select(target)
+    with pytest.raises(ImageBuildError, match="isolated development"):
+        reopen(compilation_environment="shared")
+    with pytest.raises(ImageBuildError, match="direct imported generation activation"):
+        reopen()._activate(selection, "active")
