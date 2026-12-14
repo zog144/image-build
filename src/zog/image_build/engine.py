@@ -167,9 +167,11 @@ class ImageBuild(PipelineMixin):
     def locked(self):
         with (self.state / "image-build.lock").open("a+") as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
+            self._project_lock_held = True
             try:
                 yield
             finally:
+                self._project_lock_held = False
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
     def _candidate(self, kind):
@@ -587,6 +589,8 @@ class ImageBuild(PipelineMixin):
                         provenance_binding=self.provenance.finish(package_dir,result=result)
                     result=dict(result,provenance={'output':provenance_binding['output'],'result':provenance_binding['result']})
                 elif self.provenance:
+                    if lineage is not None:
+                        raise ImageBuildError('adopted completed package lacks canonical producing intent')
                     if 'provenance' not in result:
                         if any((package_dir / f'provenance-{phase}.json').exists() for phase in ('preparing', 'finalizing')):
                             raise ImageBuildError('known package provenance pointer is missing')
@@ -1053,6 +1057,9 @@ class ImageBuild(PipelineMixin):
             if not validation_only:
                 self._activate(result, "active")
             return result
+        if lineage is not None:
+            from .portable_import import _capacity
+            _capacity(self,existing.parent)
         attempt = self._candidate("image")
         try:
             with io_phase('package-build-set',attempt=attempt.name):
