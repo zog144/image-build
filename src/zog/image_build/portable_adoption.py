@@ -480,6 +480,9 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
             availability.append(dict(digest=digest, status="omitted-unavailable"))
             continue
         st = path.lstat()
+        if st.st_nlink != 1 and getattr(builder,"_project_lock_held",False):
+            from .provenance import reconcile_artifact_alias
+            st = reconcile_artifact_alias(path)
         if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
                 or st.st_uid != os.geteuid() or st.st_mode & 0o022
                 or (digest in sizes and st.st_size != sizes[digest])):
