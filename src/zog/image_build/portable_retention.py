@@ -138,7 +138,10 @@ def protected_generations(state):
                 adoption_path = op / "adoption.json"
                 if _present(adoption_path):
                     from .portable_adoption import _receipt_chain
-                    adoption = _receipt_chain(op)[-1]
+                    try:
+                        adoption = _receipt_chain(op)[-1]
+                    except (ImageBuildError,OSError,ValueError,KeyError,TypeError) as error:
+                        raise ImageBuildError('generation retention: adoption receipt binding differs') from error
                     approval = adoption.get("approval", {})
                     subject = approval.get("subject", {})
                     if (adoption.get("kind") != "portable-generation-adoption-receipt-v1"
