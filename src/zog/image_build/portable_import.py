@@ -110,7 +110,7 @@ def _no_build_candidate(base, generation):
 
 
 def _receipt(intent, candidate):
-    return dict(schema=1, kind="portable-generation-import-receipt-v1",
+    return dict(**({"lineage_roots":intent["lineage_roots"]} if "lineage_roots" in intent else {}), schema=1, kind="portable-generation-import-receipt-v1",
                 intent=identity(intent), generation=intent["generation"],
                 transfer_id=intent["transfer_id"], source_scope=intent["source_scope"],
                 destination=intent["destination"], original_policy=intent["original_policy"],
@@ -169,7 +169,7 @@ def _publish(builder, base, store, op, intent, owner, *, recovery=False):
 def _intent(transfer, destination):
     if transfer["source_scope"] == destination["scope"]:
         _fail("portable import requires a different destination Host/Project scope")
-    return dict(schema=1, kind="portable-generation-import-intent-v1",
+    return dict(**({"lineage_roots":transfer["lineage_roots"]} if "lineage_roots" in transfer else {}), schema=1, kind="portable-generation-import-intent-v1",
                 generation=transfer["generation"], transfer_id=transfer["transfer_id"],
                 source_scope=transfer["source_scope"], destination=destination,
                 original_policy=transfer["original_policy"],
@@ -189,7 +189,9 @@ def _check_retained_evidence(builder, op, intent):
             or identity(transfer["artifacts"]) != intent["artifact_catalog"]):
         _fail("retained transfer envelope differs")
     p = builder.provenance
-    bundle = p.store.bundle([intent["provenance_root"]])
+    if intent.get("lineage_roots") != transfer.get("lineage_roots"):
+        _fail("retained lineage roots differ")
+    bundle = p.store.bundle(intent.get("lineage_roots",[intent["provenance_root"]]))
     if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
         _fail("retained canonical graph differs")
     catalog = _catalog(bundle, transfer["include_archives"])
