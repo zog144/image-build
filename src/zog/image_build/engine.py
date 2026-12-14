@@ -109,8 +109,8 @@ class ImageBuild(PipelineMixin):
             from .portable_adoption import configured
             self.compiler_adoption = configured(compiler_adoption)
             if (provenance is None or not provenance.generation_contract or self.integrity_policy!='development'
-                    or self.compilation_environment!='isolated' or self.dependency_diagnostics):
-                raise ImageBuildError('adopted compiler integration requires isolated development with canonical provenance')
+                    or self.dependency_diagnostics):
+                raise ImageBuildError('adopted compiler integration requires development with canonical provenance')
         if source_mirror is None:
             from .archive_mirror import source_mirror_from_environment
             source_mirror = source_mirror_from_environment()
