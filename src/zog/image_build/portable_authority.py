@@ -8,11 +8,11 @@ by the reviewed launcher. No selector creation, grant or privileged action.
 """
 import hashlib
 import os
+import platform
 import stat
 from pathlib import Path
 
 from .errors import ImageBuildError
-from .metadata import identity
 from .portable_generation import _hex, _json, MAX_ENVELOPE
 from .portable_adoption import _approval
 
@@ -121,9 +121,34 @@ class CurrentSelection:
             _fail("current selector approval or execution identity differs")
         descriptor=value["installation"]
         summary=_bound(dict(path=descriptor["evidence_path"],sha256=descriptor["evidence_sha256"]),1024*1024)
+        summary_keys={"schema","kind","host_id","installation_id","project_id","purpose","observed_at",
+                      "boot_id","architecture","selection_sha256","owner_selection","installation_record",
+                      "backing","reports","result","execution_authorized","grant_authorized","native_compiler_accepted"}
+        if (set(summary)!=summary_keys or type(summary["schema"]) is not int
+                or type(summary["observed_at"]) is not int or summary["observed_at"]<0
+                or summary["architecture"]!=platform.machine()):
+            _fail("current installation summary schema or architecture differs")
+        _hex(summary["selection_sha256"])
+        record=summary["installation_record"]
+        if set(record)!={"path","sha256","record_id","host_identity_reference",
+                         "host_public_fingerprint","state_identity_reference"}:
+            _fail("installation record reference differs")
+        _hex(record["sha256"])
+        if not isinstance(record["path"],str) or not Path(record["path"]).is_absolute():
+            _fail("installation record path differs")
+        for ref in summary["reports"].values():
+            if (set(ref)!={"path","sha256","size"} or not isinstance(ref["path"],str)
+                    or not Path(ref["path"]).is_absolute() or type(ref["size"]) is not int or ref["size"]<1):
+                _fail("installation report reference differs")
+            _hex(ref["sha256"])
         # Host-install issue #74 proposed summary. Full report verification
         # and actual live installation freshness remain external duties.
         owner=summary.get("owner_selection",{})
+        if (set(owner)!={"project_path","project_owner","state_path","state_backing","controller_peer"}
+                or set(owner["state_backing"])!={"backend","filesystem_uuid","partition_uuid",
+                                                 "device_identity","mount_path","mount_root"}
+                or owner["state_backing"]["backend"] not in ("dedicated-filesystem","root-directory")):
+            _fail("installation owner selection schema differs")
         if (summary.get("schema")!=1
                 or summary.get("kind")!="zog-compiler-destination-installation-evidence-v1"
                 or summary.get("result")!="observed-matches-selected-installation"
