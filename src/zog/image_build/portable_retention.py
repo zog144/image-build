@@ -57,6 +57,7 @@ def protected_generations(state):
     if _present(store):
         _directory(store)
     protected = set()
+    verified_imports = set()
     imports = base / "imports"
     if _present(imports):
         for op in _directory(imports).iterdir():
@@ -82,7 +83,13 @@ def protected_generations(state):
                 custody = _directory(published if _present(published) else candidate)
                 if _read_record(custody / "import-receipt.json", MAX_ENVELOPE) != receipt:
                     _fail("import custody receipt differs")
+                st = custody.lstat()
+                root = _directory(custody / "root").lstat()
+                if (receipt.get("directory_inode") != [st.st_dev, st.st_ino]
+                        or receipt.get("root_inode") != [root.st_dev, root.st_ino]):
+                    _fail("import custody inode differs")
                 protected.add(gen)
+                verified_imports.add(gen)
             elif _present(store / gen):
                 _fail("published import lacks verified checkpoint")
     for name in ("active", "toolchain-active"):
@@ -117,6 +124,8 @@ def protected_generations(state):
             m = _read_record(folder / "manifest.json", MAX_MANIFEST)
             if m.get("generation") != gen:
                 _fail("published generation identity differs")
+            if _present(folder / "import-receipt.json") and gen not in verified_imports:
+                _fail("import receipt lacks retention journal")
             if "compiler_lineage" in m.get("inputs", {}):
                 # A v2 custody-only import's original historical root is on
                 # another Host; do not infer a local physical dependency.
@@ -125,7 +134,7 @@ def protected_generations(state):
                         _fail("import receipt lacks retention journal")
                     continue
                 origin = _generation(m["inputs"]["compiler_lineage"]["adopted_generation"])
-                if origin not in protected:
+                if origin not in verified_imports:
                     _fail("descendant has no retained imported ancestor")
                 _directory(store / origin)
     return protected
