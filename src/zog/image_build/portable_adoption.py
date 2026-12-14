@@ -412,10 +412,26 @@ def _accepted(builder, generation, expected_approval_id, *, chain=None):
     receipt = (chain if chain is not None else _receipt_chain(op))[-1]
     if receipt["approval_id"] != expected_approval_id:
         _fail("destination adoption receipt differs or approval superseded")
-    subject = _reobserve(builder, generation, receipt["approval"], expected_approval_id,
-                         recheck_evidence=False)
+    # The Project lock and independent controller/runtime writer fence
+    # preserve the immutable original root and graph for this operation.
+    # Never retain this observation across lock release or accept a changed
+    # tip, boot, backing, installation summary or protected selector.
+    cache=getattr(builder,"_operation_adoption",None)
+    key=(generation,expected_approval_id)
+    observed=cache.get(key) if cache is not None else None
+    if observed is not None:
+        previous,subject=observed
+        if (previous!=receipt
+                or any(_backing(Path(row["path"]))!=row for row in subject["backing"].values())
+                or _installation(subject["installation"],subject["destination_scope"])!=subject["installation"]):
+            _fail("destination adoption binding changed within operation")
+    else:
+        subject = _reobserve(builder, generation, receipt["approval"], expected_approval_id,
+                             recheck_evidence=False)
     if builder.adoption_authority is not None:
         builder.adoption_authority.check_admission(receipt,subject)
+    if cache is not None:
+        cache[key]=(receipt,subject)
     return receipt, subject
 
 
