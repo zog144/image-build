@@ -198,6 +198,50 @@ class PipelineMixin:
                 directory, record, _validated_selection=_validated_selection
             )
 
+    def _verify_adopted_pipeline_output(self, record, result, *, terminal):
+        """Bind a verified local output to this actual adopted pipeline.
+        
+        No cross-pipeline result reuse; lost publication replies may reopen
+        only the exact durable direct-publication intent of this attempt.
+        """
+        from .portable_generation import _read, _json, MAX_ENVELOPE
+        from .metadata import order
+        import re
+        lineage = record.get('compiler_lineage')
+        if lineage is None:
+            return
+        attempt = record['attempts'].get('image')
+        m = result.manifest
+        inputs = m['inputs']
+        pointer = m.get('build_record', {})
+        if (record['operation'] != 'image' or m['kind'] != 'image'
+                or not isinstance(attempt,str) or not re.fullmatch('image-[0-9a-f]{32}',attempt)
+                or result.generation == lineage['adopted_generation']
+                or inputs.get('compiler_lineage') != lineage
+                or inputs.get('adopted_pipeline') != record['pipeline_id']
+                or inputs.get('toolchain') != Path(record['selection']).name
+                or inputs.get('targets') != record['arguments']['targets']
+                or identity(inputs) != result.generation
+                or pointer.get('build_id') != 'attempt:'+attempt
+                or pointer.get('generation') != result.generation
+                or [pointer.get('host_id'),pointer.get('project_id')] !=
+                    [self.provenance.host_id,self.provenance.project_id]):
+            raise ImageBuildError('adopted pipeline output binding differs')
+        packages = load_packages(self._pipeline_directory(record['pipeline_id'])/'package')
+        if inputs.get('recipes') != {n:packages[n].fingerprint for n in order(packages,record['arguments']['targets'])}:
+            raise ImageBuildError('adopted pipeline output recipes differ')
+        folder = self.state/'image-build/attempts'/attempt
+        try:
+            intent = _json(_read(folder/'direct-publication.json',MAX_ENVELOPE))
+            status = _json(_read(folder/'status.json',MAX_ENVELOPE))
+        except (OSError, ValueError, TypeError) as error:
+            raise ImageBuildError('adopted pipeline output evidence unavailable') from error
+        if intent != dict(schema=1,attempt=attempt,pipeline=record['pipeline_id'],
+                          generation=result.generation,inputs=inputs):
+            raise ImageBuildError('adopted pipeline output intent differs')
+        if terminal and status != dict(status='complete',generation=result.generation):
+            raise ImageBuildError('adopted pipeline terminal attempt differs')
+
     def _continue_pipeline(self, directory, record, *, _validated_selection=None):
         from .engine import read_selection
         if record['schema'] != 1 or record['pipeline_id'] != directory.name:
@@ -226,7 +270,9 @@ class PipelineMixin:
                     raise ImageBuildError('retained adopted shared opening differs')
             _validated_selection = selected
         if record['status'] == 'complete':
-            return self._verify_generation(self._select(self.state / 'image-build' / 'generations' / record['generation']))
+            result = self._select(self.state / 'image-build' / 'generations' / record['generation'])
+            self._verify_adopted_pipeline_output(record,result,terminal=True)
+            return self._verify_generation(result)
         old_packages = self.package_dir
         self.package_dir = directory / 'package'
         self._pipeline_path, self._pipeline_record = directory, record
@@ -248,6 +294,7 @@ class PipelineMixin:
                                       _validated_toolchain=True)
             else:
                 raise ImageBuildError('unknown pipeline operation')
+            self._verify_adopted_pipeline_output(record,result,terminal=False)
             snapshot = self._publish_observation_snapshot(result)
             for name in record['attempts'].values():
                 status_path = self.state / 'image-build' / 'attempts' / name / 'status.json'
