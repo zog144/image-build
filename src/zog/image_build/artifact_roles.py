@@ -4,7 +4,7 @@ import stat
 from .errors import ImageBuildError
 
 
-def verification_requirements(bundle, *, development):
+def artifact_occurrences(bundle, *, development):
     """A digest is availability-only iff EVERY reference has an exempt role.
 
     A canonical full generation's archive occurs twice: in the generation
@@ -34,9 +34,7 @@ def verification_requirements(bundle, *, development):
                         and output['data'].get('package')==inputs['data'].get('package')
                         and data['artifact'] in output['data']['artifacts']):
                     assembly_archives.setdefault(key,[]).append(data['artifact'])
-    required=set()
-    available=set()
-    sizes={}
+    occurrences=[]
     for key,row in records.items():
         data=row['data'];kind=row['kind']
         refs=list(artifact_references(row))
@@ -52,18 +50,29 @@ def verification_requirements(bundle, *, development):
             elif key in assembly_archives:
                 # A distinct duplicate occurrence remains a required edge.
                 exempt=[assembly_archives[key][0]]
-        for a in exempt:
-            if a not in refs:
-                raise ImageBuildError('archive role is absent from artifact references')
-            refs.remove(a)
-            available.add(a['digest'])
-        required.update(a['digest'] for a in refs)
-        for a in artifact_references(row):
-            size=a['size'];digest=a['digest']
-            if size is not None:
-                if digest in sizes and sizes[digest]!=size:
-                    raise ImageBuildError('conflicting retained artifact sizes: '+digest)
-                sizes[digest]=size
+        remaining=list(exempt)
+        for index,a in enumerate(refs):
+            archive_only=a in remaining
+            if archive_only:
+                remaining.remove(a)
+            occurrences.append((key,index,a,archive_only))
+        if remaining:
+            raise ImageBuildError('archive role is absent from artifact references')
+    return occurrences
+
+
+def verification_requirements(bundle, *, development):
+    """Collapse exact occurrences; any mandatory occurrence wins."""
+    required=set()
+    available=set()
+    sizes={}
+    for _,_,a,archive_only in artifact_occurrences(bundle,development=development):
+        (available if archive_only else required).add(a['digest'])
+        size=a['size'];digest=a['digest']
+        if size is not None:
+            if digest in sizes and sizes[digest]!=size:
+                raise ImageBuildError('conflicting retained artifact sizes: '+digest)
+            sizes[digest]=size
     return required,available-required,sizes
 
 

@@ -156,9 +156,25 @@ def sync_tree(path):
     sync_directory(path)
 
 
+def require_staging_path(path):
+    """Reject published compiler namespaces, including redirected aliases.
+
+    This is a hard stop, not a generation-reclamation admission function.
+    Caller still owns the staging path, lock, mount and controller proof.
+    """
+    path = Path(path)
+    for candidate in (path.absolute(), path.resolve()):
+        for part in (candidate, *candidate.parents):
+            if part.name == "generations" and part.parent.name == "image-build":
+                raise ImageBuildError("published compiler generations are not disposable staging")
+        if candidate.name == "image-build" and (candidate / "generations").exists():
+            raise ImageBuildError("published compiler generation store is not disposable staging")
+
+
 def discard_staging(path):
     """Remove an unregistered caller-owned partial assembly, without following links."""
     path = Path(path)
+    require_staging_path(path)
     if path.is_symlink():
         path.unlink()
         return

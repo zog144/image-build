@@ -84,7 +84,7 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None, compiler_adoption=None, adoption_authority=None):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
@@ -104,6 +104,16 @@ class ImageBuild(PipelineMixin):
             provenance = copy(provenance)
             provenance.integrity_policy = self.integrity_policy
         self.provenance = provenance
+        self.compiler_adoption = None
+        self.adoption_authority = adoption_authority
+        if adoption_authority is not None and compiler_adoption != adoption_authority.snapshot['selection']:
+            raise ImageBuildError('compiler adoption configuration differs from protected selection')
+        if compiler_adoption is not None:
+            from .portable_adoption import configured
+            self.compiler_adoption = configured(compiler_adoption)
+            if (provenance is None or not provenance.generation_contract or self.integrity_policy!='development'
+                    or self.dependency_diagnostics):
+                raise ImageBuildError('adopted compiler integration requires development with canonical provenance')
         if source_mirror is None:
             from .archive_mirror import source_mirror_from_environment
             source_mirror = source_mirror_from_environment()
@@ -123,16 +133,30 @@ class ImageBuild(PipelineMixin):
         with io_phase('filesystem-inventory',root=str(root),integrity=self.integrity_policy):
             return inventory(root) if self.integrity_policy==FULL else tree(root,self.integrity_policy)
 
-    def _select(self, directory):
+    def _select(self, directory, *, _publication_candidate=False):
         with io_phase('generation-selection',directory=str(directory),integrity=self.integrity_policy):
             selection = (read_selection(directory) if self.integrity_policy==FULL
                          else read_selection(directory,integrity_policy=self.integrity_policy))
-        self._require_selection_policy(selection)
+        self._require_selection_policy(selection, _publication_candidate=_publication_candidate)
         return selection
 
-    def _require_selection_policy(self, selection):
+    def _selection_lineage(self, selection, *, _publication_candidate=False):
+        receipt = Path(selection.root).parent / "import-receipt.json"
+        journal = self.state / "image-build/imports" / selection.generation
+        pointer = selection.manifest.get('build_record')
+        foreign = (self.provenance is not None and isinstance(pointer,dict)
+                   and (pointer.get('host_id'),pointer.get('project_id')) !=
+                       (self.provenance.host_id,self.provenance.project_id))
+        if (receipt.exists() or receipt.is_symlink() or journal.exists() or journal.is_symlink()
+                or foreign or 'compiler_lineage' in selection.manifest['inputs']):
+            from .portable_adoption import selection_lineage
+            return selection_lineage(self, selection, publication_candidate=_publication_candidate)
+        return None
+
+    def _require_selection_policy(self, selection, *, _publication_candidate=False):
         if self.integrity_policy==FULL and from_inputs(selection.manifest['inputs'])!=FULL:
             raise ImageBuildError('development generation is not a full-integrity input')
+        return self._selection_lineage(selection, _publication_candidate=_publication_candidate)
 
     def _bind_integrity(self, inputs):
         if self.integrity_policy!=FULL:
@@ -163,7 +187,11 @@ class ImageBuild(PipelineMixin):
         return path
 
     def _verify_generation(self, selection, *, repair_indexes=True):
-        self._require_selection_policy(selection)
+        lineage = self._require_selection_policy(selection, _publication_candidate=not repair_indexes)
+        if lineage is not None and selection.generation == lineage['adopted_generation']:
+            # Historical root was verified in its explicit adoption context;
+            # never index it as an ordinary destination-owned generation.
+            return selection
         if self.provenance and self.provenance.generation_contract:
             from .generation_provenance import verify, index
             bundle = verify(self.provenance, selection)
@@ -262,7 +290,7 @@ class ImageBuild(PipelineMixin):
             return existing
         if sum(p.is_dir() for p in store.iterdir()) >= self.maximum_generations:
             raise ImageBuildError(
-                "generation capacity reached; box-control must reclaim unused generations"
+                "generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations"
             )
         outputs = inventory(root)
         manifest = {
@@ -374,7 +402,7 @@ class ImageBuild(PipelineMixin):
         if target.exists():
             return self._verify_generation(self._select(target)) if kind!='host-bootstrap' else self._select(target)
         if sum(p.is_dir() for p in store.iterdir())>=self.maximum_generations:
-            raise ImageBuildError('generation capacity reached; box-control must reclaim unused generations')
+            raise ImageBuildError('generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations')
         publication=store.parent/'publication'
         ensure_directory(publication)
         pending=publication/fingerprint
@@ -430,7 +458,7 @@ class ImageBuild(PipelineMixin):
             sync_directory(pending)
         elif pending.exists() or pending.is_symlink():
             try:
-                retained=self._select(pending)
+                retained=self._select(pending,_publication_candidate=True)
             except ImageBuildError:
                 if (pending/'manifest.json').exists():
                     raise ImageBuildError('retained development publication manifest is invalid')
@@ -458,7 +486,7 @@ class ImageBuild(PipelineMixin):
                 manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest)
             write_json(pending/'manifest.json',manifest)
             sync_tree(pending)
-        candidate=self._select(pending)
+        candidate=self._select(pending,_publication_candidate=True)
         if candidate.manifest!=manifest:
             raise ImageBuildError('generation publication candidate differs')
         if assembly is not None:
@@ -472,6 +500,8 @@ class ImageBuild(PipelineMixin):
         return selection
 
     def _activate(self, selection, name):
+        if self.compiler_adoption is not None and selection.generation == self.compiler_adoption['generation']:
+            raise ImageBuildError('direct imported generation activation is not yet enabled')
         self._verify_generation(selection)
         directory = self.state / "image-build"
         temporary = directory / (name + ".pending")
@@ -522,6 +552,9 @@ class ImageBuild(PipelineMixin):
                 "architecture": platform.machine(),
             }
             inputs = self._bind_integrity(inputs)
+            lineage = getattr(self, '_compiler_lineage', None)
+            if lineage is not None:
+                inputs['compiler_lineage'] = lineage
             if shared:
                 inputs.update(shared.input_fields(name))
             elif self.fresh_verification:
@@ -543,7 +576,7 @@ class ImageBuild(PipelineMixin):
             output = package_dir / "output"
             result_path = package_dir / "result.json"
             # Shared outputs are not imported from other attempts.
-            if not shared and not self.fresh_verification and not result_path.exists() and not (package_dir / "prepared.json").exists():
+            if not shared and not self.fresh_verification and lineage is None and not result_path.exists() and not (package_dir / "prepared.json").exists():
                 restore_artifact(self, inputs, package_dir)
             if result_path.exists():
                 result = json.loads(result_path.read_text())
@@ -956,6 +989,11 @@ class ImageBuild(PipelineMixin):
                     or execution.get("cleanup_complete") is not True
                     or not toolchain.manifest["inputs"].get("verification")):
                     raise ImageBuildError("native environment lacks successful acceptance evidence")
+        lineage = self._selection_lineage(toolchain)
+        if lineage is not None and (seed_check or native_check):
+            raise ImageBuildError('adopted compiler requires ordinary image pipeline')
+        if lineage != getattr(self, '_compiler_lineage', None):
+            raise ImageBuildError('compiler lineage is not bound to pipeline intent')
         validation_only = seed_check or native_check
         if seed_check and toolchain.manifest["kind"] != "host-bootstrap":
             raise ImageBuildError("seed verification requires a recorded host bootstrap")
@@ -981,6 +1019,10 @@ class ImageBuild(PipelineMixin):
             "recipes": {n: packages[n].fingerprint for n in selected},
             "architecture": platform.machine(),
         }
+        if lineage is not None:
+            inputs['compiler_lineage'] = lineage
+            # A distinct adopted pipeline cannot claim another pipeline's assembly.
+            inputs['adopted_pipeline'] = self._pipeline_record['pipeline_id']
         from .dependency_composition import replacement_plan
         dependency_names = {d for n in selected for d in
             (*packages[n].build_dependencies, *packages[n].runtime_dependencies, *packages[n].test_dependencies)}
@@ -998,7 +1040,10 @@ class ImageBuild(PipelineMixin):
             inputs.update(compilation_environment='isolated',verification_pipeline=self._pipeline_record['pipeline_id'])
         existing = self.state / "image-build" / "generations" / identity(inputs)
         if existing.exists():
-            result = self._verify_generation(self._select(existing))
+            result = self._select(existing)
+            if lineage is not None:
+                self._verify_adopted_pipeline_output(self._pipeline_record,result,terminal=False)
+            result = self._verify_generation(result)
             if self.integrity_policy!=FULL:
                 # Publication rename may have become visible before barriers.
                 sync_directory(existing.parent)
@@ -1015,7 +1060,12 @@ class ImageBuild(PipelineMixin):
             if self.provenance and self.provenance.generation_contract:
                 from .generation_provenance import prepare, finish
                 with io_phase('assembly-provenance-prepare',attempt=attempt.name):
-                    assembly = prepare(self.provenance, attempt, packages, targets, built, inputs, integrity_policy=self.integrity_policy)
+                    assembly_materials = []
+                    if lineage is not None:
+                        from .portable_adoption import capture_material, receipt_for_binding
+                        assembly_materials.append(capture_material(self.provenance, receipt_for_binding(self,lineage), lineage))
+                    assembly = prepare(self.provenance, attempt, packages, targets, built, inputs,
+                                       compiler_materials=assembly_materials, integrity_policy=self.integrity_policy)
             root=attempt/'composed'
             if self.integrity_policy!=FULL:
                 root=self._direct_composition_root(attempt,inputs)

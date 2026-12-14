@@ -251,6 +251,16 @@ class Provenance:
                 raise ImageBuildError('prepared provenance binding changed')
             bundle=self._verify([binding.get('result') or binding['prepared']])
             captured=bundle['records'][binding['inputs']]['data']
+            if inputs.get('compiler_lineage') is not None:
+                from .portable_adoption import receipt_for_binding, _material
+                lineage=inputs['compiler_lineage']
+                self.verify_scope(bundle)
+                start=bundle['records'][binding['prepared']]
+                if (start['kind']!='attempt-start' or start['data']['attempt_id']!=owner_id
+                        or start['data']['inputs']!=binding['inputs']
+                        or captured['options'].get('owner_inputs')!=identity(inputs)
+                        or _material(self,receipt_for_binding(builder,lineage),lineage) not in captured['materials']):
+                    raise ImageBuildError('retained package compiler adoption binding differs')
             recipe=json.loads((self.root/'artifacts'/captured['recipe']['digest'][7:]).read_bytes())
             if recipe['resolved']!=json.loads(json.dumps(resolved)):
                 raise ImageBuildError('resolved provenance execution settings changed')
@@ -315,6 +325,10 @@ class Provenance:
         recipe = self._bytes('resolved-recipe.json',dict(files=recipe_files,resolved=resolved))
         materials = recipe_files + [self._file('prepared-root.json',package_dir/'prepared.json'),
                                    self._bytes('toolchain-manifest.json',toolchain.manifest)]
+        lineage = inputs.get('compiler_lineage')
+        if lineage is not None:
+            from .portable_adoption import capture_material, receipt_for_binding
+            materials.append(capture_material(self, receipt_for_binding(builder,lineage), lineage))
         bindings = []
         for name in dependencies:
             dep = built[name].get('provenance')
@@ -339,6 +353,8 @@ class Provenance:
             environment={k:v for k,v in environment.items() if k in ENVIRONMENT},materials=materials,dependencies=bindings),input_gaps)
         previous = self.retry_of.get(package.name)
         if previous:
+            # Retry is a new local attempt, not an adopted historical retry.
+            self.verify_scope(self.store.bundle([previous]))
             prior=self.store.get(previous)
             if prior['kind'] != 'attempt-result' or prior['data']['outcome'] not in ('failed','cancelled'):
                 raise ImageBuildError('retry must name a final failed/cancelled result')

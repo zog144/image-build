@@ -22,7 +22,7 @@ class PipelineMixin:
         pipeline, sending RPCs or granting authority. The independent
         privileged owner must select it before normal capability admission.
         """
-        from .shared_compilation import opening_binding
+        from .shared_compilation import opening_binding, adopted_open_plan
         from .metadata import order
         if self.compilation_environment!='shared':
             raise ImageBuildError('shared opening plan requires shared compilation')
@@ -32,6 +32,10 @@ class PipelineMixin:
             packages=load_packages(self.package_dir)
             from .pins import validate
             validate(self.package_dir,packages)
+            lineage=self._selection_lineage(selected)
+            if lineage is not None:
+                return adopted_open_plan(selected,self.integrity_policy,order(packages,targets),
+                                         lineage,uuid.uuid4().hex)
             return dict(operation='open',**opening_binding(selected,self.integrity_policy,
                 order(packages,targets),uuid.uuid4().hex,'image-'+uuid.uuid4().hex))
 
@@ -61,6 +65,8 @@ class PipelineMixin:
         default_diagnostics=self.integrity_policy=='full' and self.compilation_environment=='shared'
         if self.dependency_diagnostics!=default_diagnostics:
             policy=dict(policy or {},dependency_diagnostics=self.dependency_diagnostics)
+        if self.compiler_adoption is not None:
+            policy=dict(policy or {},compiler_adoption=self.compiler_adoption)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -78,7 +84,18 @@ class PipelineMixin:
     def _prepare_pipeline(self, operation, selection, *, owner=None, shared_open_plan=None, **arguments):
         from .cleanup import validate_cleanup_mounts
         validate_cleanup_mounts(self.state)
-        self._require_selection_policy(selection)
+        lineage = self._require_selection_policy(selection)
+        adopted_plan=None
+        if lineage is not None:
+            if operation!='image':
+                raise ImageBuildError('adopted compiler requires ordinary image pipeline')
+            if self.compilation_environment=='shared':
+                from .shared_compilation import validate_adopted_open_plan
+                adopted_plan=validate_adopted_open_plan(self,selection,load_packages(self.package_dir),
+                                                        arguments['targets'],shared_open_plan,lineage)
+                shared_open_plan=adopted_plan['opening']
+            elif shared_open_plan is not None:
+                raise ImageBuildError('isolated adopted compiler cannot use shared opening plan')
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:
@@ -130,6 +147,10 @@ class PipelineMixin:
                       selection=str(Path(selection.root).resolve().parent),
                       arguments=arguments, recipes=inventory(directory / 'package'),
                       policy=self._policy(), source_pins=identity(pins), attempts={}, status='prepared')
+        if lineage is not None:
+            record['compiler_lineage']=lineage
+        if adopted_plan is not None:
+            record['adopted_open_plan']=adopted_plan
         if shared_open_plan is not None:
             record['shared_open_plan']=shared_open_plan
         if owner is not None:
@@ -177,6 +198,50 @@ class PipelineMixin:
                 directory, record, _validated_selection=_validated_selection
             )
 
+    def _verify_adopted_pipeline_output(self, record, result, *, terminal):
+        """Bind a verified local output to this actual adopted pipeline.
+        
+        No cross-pipeline result reuse; lost publication replies may reopen
+        only the exact durable direct-publication intent of this attempt.
+        """
+        from .portable_generation import _read, _json, MAX_ENVELOPE
+        from .metadata import order
+        import re
+        lineage = record.get('compiler_lineage')
+        if lineage is None:
+            return
+        attempt = record['attempts'].get('image')
+        m = result.manifest
+        inputs = m['inputs']
+        pointer = m.get('build_record', {})
+        if (record['operation'] != 'image' or m['kind'] != 'image'
+                or not isinstance(attempt,str) or not re.fullmatch('image-[0-9a-f]{32}',attempt)
+                or result.generation == lineage['adopted_generation']
+                or inputs.get('compiler_lineage') != lineage
+                or inputs.get('adopted_pipeline') != record['pipeline_id']
+                or inputs.get('toolchain') != Path(record['selection']).name
+                or inputs.get('targets') != record['arguments']['targets']
+                or identity(inputs) != result.generation
+                or pointer.get('build_id') != 'attempt:'+attempt
+                or pointer.get('generation') != result.generation
+                or [pointer.get('host_id'),pointer.get('project_id')] !=
+                    [self.provenance.host_id,self.provenance.project_id]):
+            raise ImageBuildError('adopted pipeline output binding differs')
+        packages = load_packages(self._pipeline_directory(record['pipeline_id'])/'package')
+        if inputs.get('recipes') != {n:packages[n].fingerprint for n in order(packages,record['arguments']['targets'])}:
+            raise ImageBuildError('adopted pipeline output recipes differ')
+        folder = self.state/'image-build/attempts'/attempt
+        try:
+            intent = _json(_read(folder/'direct-publication.json',MAX_ENVELOPE))
+            status = _json(_read(folder/'status.json',MAX_ENVELOPE))
+        except (OSError, ValueError, TypeError) as error:
+            raise ImageBuildError('adopted pipeline output evidence unavailable') from error
+        if intent != dict(schema=1,attempt=attempt,pipeline=record['pipeline_id'],
+                          generation=result.generation,inputs=inputs):
+            raise ImageBuildError('adopted pipeline output intent differs')
+        if terminal and status != dict(status='complete',generation=result.generation):
+            raise ImageBuildError('adopted pipeline terminal attempt differs')
+
     def _continue_pipeline(self, directory, record, *, _validated_selection=None):
         from .engine import read_selection
         if record['schema'] != 1 or record['pipeline_id'] != directory.name:
@@ -189,11 +254,29 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline monthly pin identity changed')
         if record['policy'] != self._policy():
             raise ImageBuildError('pipeline execution policy changed')
+        if record.get('compiler_lineage') is not None or self.compiler_adoption is not None:
+            # Do not let the one-shot remote selection or completed-pipeline
+            # shortcut bypass the retained compiler admission boundary.
+            selected = self._select(record['selection'])
+            if self._selection_lineage(selected) != record.get('compiler_lineage'):
+                raise ImageBuildError('pipeline compiler lineage changed')
+            if record.get('compiler_lineage') is not None and self.compilation_environment=='shared':
+                from .shared_compilation import validate_adopted_open_plan
+                plan=validate_adopted_open_plan(self,selected,load_packages(directory/'package'),
+                        record['arguments']['targets'],record.get('adopted_open_plan'),record['compiler_lineage'])
+                if (record.get('shared_open_plan')!=plan['opening']
+                        or record['pipeline_id']!=plan['opening']['pipeline_id']
+                        or record['attempts'].get('image',plan['opening']['attempt_id'])!=plan['opening']['attempt_id']):
+                    raise ImageBuildError('retained adopted shared opening differs')
+            _validated_selection = selected
         if record['status'] == 'complete':
-            return self._verify_generation(self._select(self.state / 'image-build' / 'generations' / record['generation']))
+            result = self._select(self.state / 'image-build' / 'generations' / record['generation'])
+            self._verify_adopted_pipeline_output(record,result,terminal=True)
+            return self._verify_generation(result)
         old_packages = self.package_dir
         self.package_dir = directory / 'package'
         self._pipeline_path, self._pipeline_record = directory, record
+        self._compiler_lineage = record.get('compiler_lineage')
         try:
             record['status'] = 'running'
             write_json(directory / 'pipeline.json', record)
@@ -211,6 +294,7 @@ class PipelineMixin:
                                       _validated_toolchain=True)
             else:
                 raise ImageBuildError('unknown pipeline operation')
+            self._verify_adopted_pipeline_output(record,result,terminal=False)
             snapshot = self._publish_observation_snapshot(result)
             for name in record['attempts'].values():
                 status_path = self.state / 'image-build' / 'attempts' / name / 'status.json'
@@ -237,6 +321,7 @@ class PipelineMixin:
         finally:
             self.package_dir = old_packages
             self._pipeline_path = self._pipeline_record = None
+            self._compiler_lineage = None
 
     def _pipeline_candidate(self, kind):
         record = self._pipeline_record
