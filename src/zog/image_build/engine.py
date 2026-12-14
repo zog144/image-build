@@ -1018,6 +1018,8 @@ class ImageBuild(PipelineMixin):
         }
         if lineage is not None:
             inputs['compiler_lineage'] = lineage
+            # A distinct adopted pipeline cannot claim another pipeline's assembly.
+            inputs['adopted_pipeline'] = self._pipeline_record['pipeline_id']
         from .dependency_composition import replacement_plan
         dependency_names = {d for n in selected for d in
             (*packages[n].build_dependencies, *packages[n].runtime_dependencies, *packages[n].test_dependencies)}
@@ -1035,7 +1037,10 @@ class ImageBuild(PipelineMixin):
             inputs.update(compilation_environment='isolated',verification_pipeline=self._pipeline_record['pipeline_id'])
         existing = self.state / "image-build" / "generations" / identity(inputs)
         if existing.exists():
-            result = self._verify_generation(self._select(existing))
+            result = self._select(existing)
+            if lineage is not None:
+                self._verify_adopted_pipeline_output(self._pipeline_record,result,terminal=False)
+            result = self._verify_generation(result)
             if self.integrity_policy!=FULL:
                 # Publication rename may have become visible before barriers.
                 sync_directory(existing.parent)
