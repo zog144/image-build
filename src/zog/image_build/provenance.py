@@ -585,11 +585,13 @@ def _publish_artifact(root, *, raw=None, source=None, expected=None, name='artif
                 while chunk:=stream.read(1024*1024):check.update(chunk)
             if check.hexdigest()!=key[7:] or target.stat().st_size!=size:
                 raise ImageBuildError('existing retained artifact differs')
+        # A single directory barrier covers both the new digest name and
+        # removal of the temporary name; an unacknowledged cut is replayable.
+        Path(temporary).unlink()
         sync_directory(directory)
         return dict(name=name,digest=key,size=size)
     finally:
         Path(temporary).unlink(missing_ok=True)
-        sync_directory(directory)
 
 
 def _content_stat(info):
