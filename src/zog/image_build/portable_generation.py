@@ -217,7 +217,7 @@ def _subgraph(bundle, key):
     return dict(schema_version=1, roots=[key], records=records)
 
 
-def _lineage_graph(manifest, bundle, scope, directory):
+def _lineage_graph(manifest, bundle, scope, directory, *, _local_receipts=None):
     """Validate historical evidence, never replay the prior adoption approval.
 
     v2 covers a first migration followed by local descendants. A second
@@ -249,6 +249,8 @@ def _lineage_graph(manifest, bundle, scope, directory):
         return asset(matches[0])
     current = manifest
     historical_receipt = None
+    last_epoch = len(_local_receipts) if _local_receipts is not None else 0
+    historical_binding = binding
     for i in range(len(local)-1,-1,-1):
         key = local[i]
         if current["build_record"]["record"] != key:
@@ -256,16 +258,27 @@ def _lineage_graph(manifest, bundle, scope, directory):
         part = _subgraph(bundle,key)
         _, root, inputs = _graph(current,part,scope)
         _evidence(current,part,root,inputs,directory)
-        expected = dict(binding,local_roots=local[:i])
         evidence = material(inputs,"compiler-adoption.json")
+        if _local_receipts is None:
+            # Existing transfer format remains single approval-epoch only.
+            expected = dict(binding,local_roots=local[:i])
+            if historical_receipt is not None and evidence["receipt"] != historical_receipt:
+                _fail("historical adoption receipt substitution")
+        else:
+            # Local retention can rely on the exact retained append-only
+            # history. This is not a new transfer/adoption format.
+            from .portable_adoption import _historical_binding
+            expected = current["inputs"].get("compiler_lineage")
+            epoch, producing_receipt = _historical_binding(_local_receipts,expected,local[:i])
+            if epoch>last_epoch or evidence["receipt"]!=producing_receipt:
+                _fail("historical adoption receipt substitution or epoch reversal")
+            last_epoch=epoch
         if (current["inputs"].get("compiler_lineage") != expected
                 or evidence["lineage"] != expected
-                or identity(evidence["receipt"]) != binding["adoption_receipt"]):
+                or identity(evidence["receipt"]) != expected["adoption_receipt"]):
             _fail("historical adoption material differs")
-        receipt = evidence["receipt"]
-        if historical_receipt is not None and receipt != historical_receipt:
-            _fail("historical adoption receipt substitution")
-        historical_receipt = receipt
+        historical_receipt = evidence["receipt"]
+        historical_binding = expected
         prior = None
         for installed in root["packages"]:
             output = records[installed["output"]]["data"]
@@ -288,8 +301,8 @@ def _lineage_graph(manifest, bundle, scope, directory):
     receipt = historical_receipt
     subject = receipt["approval"]["subject"]
     if (receipt["kind"] != "portable-generation-adoption-receipt-v1"
-            or receipt["approval_id"] != binding["approval_id"]
-            or identity(receipt["approval"]) != binding["approval_id"]
+            or receipt["approval_id"] != historical_binding["approval_id"]
+            or identity(receipt["approval"]) != historical_binding["approval_id"]
             or subject["destination_scope"] != scope
             or subject["generation"] != binding["adopted_generation"]
             or subject["provenance_root"] != original

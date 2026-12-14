@@ -51,11 +51,12 @@ def _canonical_bundle(base, roots):
         raise ImageBuildError("generation retention: canonical lineage unavailable: " + str(error)) from error
 
 
-def _verify_descendant(base, manifest, roots, scope):
+def _verify_descendant(base, manifest, roots, scope, receipts):
     from .portable_generation import _lineage_graph
     try:
         bundle = _canonical_bundle(base, roots)
-        _lineage_graph(manifest,bundle,scope,_directory(base / "build-record" / "artifacts"))
+        _lineage_graph(manifest,bundle,scope,_directory(base / "build-record" / "artifacts"),
+                       _local_receipts=receipts)
     except Exception as error:
         raise ImageBuildError("generation retention: descendant canonical lineage differs: " + str(error)) from error
 
@@ -139,7 +140,8 @@ def protected_generations(state):
                 if _present(adoption_path):
                     from .portable_adoption import _receipt_chain
                     try:
-                        adoption = _receipt_chain(op)[-1]
+                        chain = _receipt_chain(op)
+                        adoption = chain[-1]
                     except (ImageBuildError,OSError,ValueError,KeyError,TypeError) as error:
                         raise ImageBuildError('generation retention: adoption receipt binding differs') from error
                     approval = adoption.get("approval", {})
@@ -156,9 +158,7 @@ def protected_generations(state):
                             or subject.get("backing",{}).get("generation",{}).get("inode") != receipt["directory_inode"]
                             or subject.get("backing",{}).get("root",{}).get("inode") != receipt["root_inode"]):
                         _fail("adoption receipt binding differs")
-                    approvals[gen] = dict(schema=1,adopted_generation=gen,
-                        approval_id=adoption["approval_id"],adoption_receipt=identity(adoption),
-                        provenance_root=subject["provenance_root"],manifest_sha256=subject["manifest_sha256"])
+                    approvals[gen] = chain
             elif _present(store / gen):
                 _fail("published import lacks verified checkpoint")
             else:
@@ -219,14 +219,18 @@ def protected_generations(state):
                 if origin not in verified_imports:
                     _fail("descendant has no retained imported ancestor")
                 _directory(store / origin)
-                base_lineage = approvals.get(origin)
+                chain = approvals.get(origin)
                 roots = lineage.get("local_roots")
-                if (base_lineage is None or not isinstance(roots,list)
+                if (chain is None or not isinstance(roots,list)
                         or any(not isinstance(k,str) or not re.fullmatch("sha256:[0-9a-f]{64}",k) for k in roots)
-                        or len(roots)!=len(set(roots))
-                        or lineage != dict(base_lineage,local_roots=roots)):
+                        or len(roots)!=len(set(roots))):
                     _fail("descendant adoption lineage differs")
+                from .portable_adoption import _historical_binding
+                try:
+                    _historical_binding(chain,lineage,roots)
+                except ImageBuildError as error:
+                    raise ImageBuildError("generation retention: descendant adoption lineage differs") from error
                 pointer = m["build_record"]
                 _verify_descendant(base,m,roots+[pointer["record"],lineage["provenance_root"]],
-                                   [pointer["host_id"],pointer["project_id"]])
+                                   [pointer["host_id"],pointer["project_id"]],chain)
     return protected

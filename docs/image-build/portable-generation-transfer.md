@@ -210,7 +210,7 @@ Direct activation of the imported generation is still refused; ordinary
 successful local descendant publication/activation retains the normal
 Image-build behaviour. The original imported generation and its receipt
 must remain retained while descendants depend on its local backing. The read-only retention contract below exposes required physical roots to
-reclamation owners. Reboot reapproval remains unimplemented.
+reclamation owners. Same-custody reboot reapproval is explicit and separately authorized.
 
 Hosted fixture copies a real GCC driver into the source ordinary image,
 transfers it and executes that driver from the destination's prepared
@@ -433,7 +433,7 @@ adoption, direct imported activation and second-hop adoption stay disabled.
 ### Explicit stale-approval recovery
 
 Old approval refuses on changed boot/mount evidence, installation evidence or
-physical backing. Initial same-custody reapproval is a separate operation:
+physical backing. Same-custody reapproval is a separate operation:
 
 1. Withdraw stale current selection; independently reconcile all controller
    jobs/roots/grants and prove writer exclusion. No automatic service action
@@ -441,9 +441,10 @@ physical backing. Initial same-custody reapproval is a separate operation:
    recovery with its retained identity. Missing evidence is HOLD.
 2. Confirm original verified import and exact original physical custody,
    including original STATE/device/inodes, source/manifest/graph, owner/peer
-   and canonical path. No descendants, pending publication, or nonterminal
-   pipeline/attempt may remain (this initial lane conservatively requires
-   all retained pipelines and attempts to be released). Changed underlying
+   and canonical path. No pending publication or unresolved pipeline/attempt
+   may remain. Exact completed adopted pipelines with canonical output and
+   release evidence may remain, alongside released attempts. Independently
+   reconcile actual controller state under the writer fence. Changed underlying
    device/inodes, source, filesystem/mount root, scope/path or owner/peer
    require separate custody review, not reapproval.
 3. Obtain fresh independently verified installed identity and summary;
@@ -468,10 +469,13 @@ physical backing. Initial same-custody reapproval is a separate operation:
    receipt, wrong phase, changed snapshot or stale boot refuses. Create fresh
    prospective plan and separate grant. No reuse of old opening/grant.
 
-No automatic reapproval. Reapproval after a descendant exists is outside
-this initial implementation: HOLD with all historical receipts preserved.
-Existing descendant lineage freezes original approval and receipt; do not
-rewrite its material. Separate lineage-aware reapproval review is required.
+No automatic reapproval. Existing descendants retain their original producing
+approval and canonical receipt materials. Local selection checks their exact
+ordered historical receipts against the immutable same-custody chain; current
+permission must independently select its tip. New local work captures the new
+receipt and predecessor, without changing old manifests or provenance. Old
+pipeline execution is not reauthorized. This successor does not extend the
+transfer format to mixed-approval-epoch re-export.
 
 ### Operator sequence for initial single-origin Fonts migration
 
@@ -551,3 +555,37 @@ candidate or native acceptance. The exact installed tuple and native execution
 require independent disposition and owner authorization. Keep multi-origin
 adoption, remote adoption, general artifact GC and direct imported activation
 off. No live Host operations or changes to the accepted PR45 tuple.
+
+### Stabilization boundary: return to XCB
+
+Keep the accepted PR45 and PR48 revisions frozen. The stabilization successor
+adds only local settled-descendant reapproval, exact package recovery binding,
+identified preparation/alias recovery and early adopted capacity refusal. It
+reuses adoption observations only within a Project-lock operation and rechecks
+current authority, backing and installation evidence. Keep every published root
+and verified import. No extra portability features or eviction.
+
+Use the existing XCB profile `project/bootstrap/graphics-xcb.py`. Its October
+monthly catalogue is independently pinned at image-build
+`1f07e83dbd80dacb9bed0d6494c697375f0e26cd`,
+`project/pins/2026-10-01/commit-pin.py`, raw SHA256
+`d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36`.
+Do not manufacture a pin from the current recipes. A single xcb-proto-final
+build is useful but produces only the requested package composition. A libxcb
+build also requires Check, libevdev, Python libevdev, xorgproto, libXau,
+libXdmcp and xcb-proto in dependency order. A compiler successor must explicitly
+retain the actual required compiler base membership and provenance; the ordinary
+image build does not implicitly accumulate the compiler input root. The existing
+native refresh route needs exact accepted individual package outputs; these are
+not automatically available from a selected-root-only transfer. Until exact base
+membership and an existing supported composition path are verified, use no
+standalone XCB generation as a compiler. No live action authorized here.
+
+For installed admission, prefer the existing administrator-selected protected
+selector and installed CLI, actual kernel peer, explicit grant and writer fence.
+A proposed additional publisher/verifier bridge is not an end in itself; the
+companion owners must establish whether it is needed or can be removed without
+weakening those checks. Independently selected owner and peer are not derived or
+substituted. No enabled installed tuple has yet been demonstrated by the
+component fixture; retain HOLD until that narrow route and real composition are
+accepted.
