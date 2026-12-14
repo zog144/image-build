@@ -48,7 +48,7 @@ def _same_pointer(path, value):
     write_json(path, value)
 
 
-def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_materials=(), composition_actions=(), integrity_policy=FULL):
+def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_materials=(), composition_actions=(), compiler_materials=(), integrity_policy=FULL):
     """Bind exact installed outputs and assembler before composition starts."""
     selected = order(packages, targets, runtime_only=True)
     bindings = []
@@ -80,7 +80,7 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
     inputs = p._record('build-inputs', dict(package=ASSEMBLY_PACKAGE, step='assemble',
         purpose='assembly', sources=[], recipe=recipe, patches=[],
         target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':fmt, **({'integrity_policy':integrity_policy} if integrity_policy!=FULL else {})},
-        environment={}, materials=files + list(composition_materials), dependencies=bindings))
+        environment={}, materials=files + list(composition_materials) + list(compiler_materials), dependencies=bindings))
     owner_id = json.dumps([p.host_id, p.project_id, attempt.name, ASSEMBLY_PACKAGE], separators=(',', ':'))
     prepared = _intent(p, directory/'preparing.json', 'attempt-start',
         dict(attempt_id=owner_id, inputs=inputs, retry_of=None), clock='prepared_at')
