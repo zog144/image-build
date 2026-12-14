@@ -14,7 +14,7 @@ import pytest
 
 from zog.image_build import ImageBuild
 from zog.image_build.errors import ImageBuildError
-from zog.image_build.integrity import DEVELOPMENT
+from zog.image_build.integrity import DEVELOPMENT, FULL
 from zog.image_build.metadata import identity
 from zog.image_build.portable_adoption import adopt, inspect_compiler_lineage
 from zog.image_build.portable_generation import export
@@ -23,8 +23,8 @@ from test_portable_adoption import prepared, approve
 from test_portable_import import paths, OWNER
 
 
-def selected_fixture(tmp_path):
-    b, source, transfer, options = prepared(tmp_path, compiler_fixture=True)
+def selected_fixture(tmp_path, policy=FULL):
+    b, source, transfer, options = prepared(tmp_path, policy, compiler_fixture=True)
     approval, aid = approve(b, source, options)
     receipt = adopt(b, source.generation, approval=approval, expected_approval_id=aid)
     journal, target = paths(b, source.generation)
@@ -60,8 +60,23 @@ def selected_fixture(tmp_path):
     return reopen, b, source, target, receipt, calls
 
 
-def test_imported_driver_ordinary_compile_and_descendant_lineage(tmp_path):
-    reopen, b, source, target, receipt, calls = selected_fixture(tmp_path)
+@pytest.mark.parametrize("policy", [FULL, DEVELOPMENT])
+def test_imported_driver_ordinary_compile_and_descendant_lineage(tmp_path, monkeypatch, policy):
+    reopen, b, source, target, receipt, calls = selected_fixture(tmp_path, policy)
+    # Transfer hashing is already complete. Later development selection,
+    # continuation and publication must not hash root filesystem inventories.
+    import sys
+    from zog.image_build import filesystem
+    original_inventory = filesystem.inventory
+    state = b.state / "image-build"
+    def counted(root, *, content_hashes=True):
+        path = Path(root)
+        if path.is_relative_to(state) and any(p in ("generations", "publication") for p in path.parts):
+            assert not content_hashes, "development generation root content rehash"
+        return original_inventory(root, content_hashes=content_hashes)
+    for module in tuple(sys.modules.values()):
+        if getattr(module, "__name__", "").startswith("zog.image_build") and getattr(module, "inventory", None) is original_inventory:
+            monkeypatch.setattr(module, "inventory", counted)
     builder = reopen()
     compiler = builder._select(target)
     assert compiler.generation == source.generation
@@ -121,3 +136,12 @@ def test_resume_and_selection_refuse_approval_substitution(tmp_path):
         reopen(compilation_environment="shared")
     with pytest.raises(ImageBuildError, match="direct imported generation activation"):
         reopen()._activate(selection, "active")
+
+
+def test_imported_attempt_is_not_local_retry(tmp_path):
+    reopen, b, source, target, _, calls = selected_fixture(tmp_path)
+    b.provenance.retry_of = {"fixture": source.manifest["packages"]["fixture"]["provenance"]["result"]}
+    builder = reopen()
+    with pytest.raises(ImageBuildError, match="scope differs"):
+        builder.ensure(["fixture"], toolchain=builder._select(target))
+    assert not calls
