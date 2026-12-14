@@ -727,6 +727,8 @@ class RemoteOperations:
         )
 
     def _prepare_pipeline(self, request, directory, *, _selection_out=None):
+        if self.builder.compiler_adoption is not None:
+            raise ImageBuildError("adopted compiler remote submission is not yet enabled")
         binding = self._binding(directory)
         if binding and binding.get("pipeline_id"):
             return binding["pipeline_id"]
@@ -1326,6 +1328,8 @@ class RemoteOperations:
         return record
 
     def _pipeline_resume(self, request):
+        if self.builder.compiler_adoption is not None:
+            raise ImageBuildError("adopted compiler remote continuation is not yet enabled")
         if set(request["arguments"]) != {"pipeline_id"}:
             raise ImageBuildError("pipeline resume requires pipeline_id")
         pipeline_id = request["arguments"]["pipeline_id"]
@@ -1419,11 +1423,15 @@ class RemoteOperations:
         return binding["pipeline_id"], summary
 
     def _pipeline_retry(self, request, directory):
+        if self.builder.compiler_adoption is not None:
+            raise ImageBuildError("adopted compiler remote retry is not yet enabled")
         # Validate the replacement snapshot/generation before releasing the
         # terminal predecessor.
         mode, selection, arguments, snapshot = (
             self._pipeline_arguments(request)
         )
+        # Validate compiler admission before releasing the predecessor.
+        self.builder._require_selection_policy(selection)
         snapshot_key = snapshot.snapshot if snapshot is not None else "project-current"
         binding = self._binding(directory)
         if binding is None:
