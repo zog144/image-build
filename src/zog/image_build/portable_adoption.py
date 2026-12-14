@@ -362,8 +362,8 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     cfg = builder.compiler_adoption
     if cfg is None or builder.provenance is None:
         _fail("imported generation requires explicit destination adoption")
-    if builder.integrity_policy != DEVELOPMENT or builder.compilation_environment != "isolated":
-        _fail("adopted compiler integration currently requires isolated development execution")
+    if builder.integrity_policy != DEVELOPMENT:
+        _fail("adopted compiler integration currently requires development execution")
     generation, aid = cfg["generation"], cfg["approval_id"]
     receipt, subject = _accepted(builder, generation, aid)
     base = _base_lineage(receipt, subject)
