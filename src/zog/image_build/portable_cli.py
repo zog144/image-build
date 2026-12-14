@@ -1,6 +1,5 @@
 """Explicit portable generation commands. No controller grant or auto-activation."""
 import json
-import platform
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -125,10 +124,13 @@ def dispatch(builder, args):
     elif op == "generation-select":
         from .portable_generation import _hex
         with builder.locked():
-            selected = builder._verify_generation(builder._select(
-                builder.state/"image-build/generations"/_hex(args.generation)), repair_indexes=False)
+            selected = builder._select(builder.state/"image-build/generations"/_hex(args.generation))
+            lineage = builder._selection_lineage(selected)
+            if lineage is None and builder.provenance and builder.provenance.generation_contract:
+                from .generation_provenance import verify
+                verify(builder.provenance,selected)
             result = dict(generation=selected.generation,root=str(selected.root),
-                          compiler_lineage=builder._selection_lineage(selected),
+                          compiler_lineage=lineage,
                           activated=False)
     elif op == "generation-lineage":
         result = inspect_compiler_lineage(builder,args.generation)
