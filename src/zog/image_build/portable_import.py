@@ -19,7 +19,7 @@ from .metadata import identity
 from .portable_generation import (MAX_MANIFEST, MAX_ENVELOPE, _directory, _hex,
                                   _json, _read, _scope, _write, inspect)
 from .portable_root import receive_root, _owner
-from .provenance import _publish_artifact
+from .provenance import _publish_artifact, reconcile_artifact_alias
 
 RECEIPT = "import-receipt.json"
 
@@ -273,6 +273,8 @@ def _check_retained_evidence(builder, op, intent):
              for a in catalog if a["transfer"] == "included"}
     for path in paths.values():
         st = path.lstat()
+        if st.st_nlink != 1:
+            st = reconcile_artifact_alias(path)
         if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
                 or st.st_uid != os.geteuid() or st.st_mode & 0o022):
             _fail("retained import artifact custody differs")
@@ -295,6 +297,8 @@ def _retain_evidence(builder, directory, result):
         # publication primitive verifies bytes. Reject aliases/special files.
         if _present(target):
             info = target.lstat()
+            if info.st_nlink != 1:
+                info = reconcile_artifact_alias(target)
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                     or info.st_uid != os.geteuid() or info.st_mode & 0o022):
                 _fail("existing retained import artifact custody differs")
