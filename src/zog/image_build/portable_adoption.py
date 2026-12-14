@@ -108,6 +108,8 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     if recheck_evidence:
         _check_retained_evidence(builder, op, intent)
     transfer = _read_json(op / "transfer.json")
+    if "lineage_roots" in transfer:
+        _fail("mixed-lineage import is custody-only pending independent multi-origin adoption review")
     body = {k: v for k, v in transfer.items() if k != "transfer_id"}
     if transfer["transfer_id"] != expected_transfer_id or identity(body) != expected_transfer_id:
         _fail("adoption transfer identity differs")
@@ -256,7 +258,8 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
                 owner = _json(row["data"]["generation_id"])
             else:
                 _fail("local lineage root must be local attempt or generation")
-            if owner[:2] != [p.host_id, p.project_id]:
+            length = 4 if row["kind"] == "attempt-start" else 3
+            if (not isinstance(owner,list) or len(owner)!=length or owner[:2] != [p.host_id, p.project_id]):
                 _fail("local lineage root scope differs")
     roots = local_roots + [original_root]
     combined = p.store.bundle(roots)
