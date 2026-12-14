@@ -106,3 +106,23 @@ def test_reapproval_refuses_existing_descendants(tmp_path,monkeypatch):
     approval,aid=successor(b,source,opts,old,monkeypatch)
     with pytest.raises(ImageBuildError,match="existing adopted descendants"):
         migration.reapprove(b,source.generation,approval=approval,expected_approval_id=aid)
+
+
+@pytest.mark.parametrize("cut",["before","after"])
+def test_reapproval_publication_interruption_reconciles_exact_successor(tmp_path,monkeypatch,cut):
+    b,source,opts,old=initial(tmp_path)
+    op,target=paths(b,source.generation)
+    approval,aid=successor(b,source,opts,old,monkeypatch)
+    real=migration.os.link
+    def interrupted(a,z):
+        if cut=="after":
+            real(a,z)
+        raise OSError("reapproval publication interruption")
+    with monkeypatch.context() as m:
+        m.setattr(migration.os,"link",interrupted)
+        with pytest.raises(OSError,match="publication interruption"):
+            migration.reapprove(b,source.generation,approval=approval,expected_approval_id=aid)
+    assert len(migration._receipt_chain(op))==(2 if cut=="after" else 1)
+    accepted=migration.reapprove(b,source.generation,approval=approval,expected_approval_id=aid)
+    assert migration._receipt_chain(op)==[old,accepted]
+    assert (op/"adoption.json").is_file() and target.exists()
