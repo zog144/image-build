@@ -270,6 +270,8 @@ def adopt(builder, generation, *, approval, expected_approval_id):
     """
     with builder.locked():
         subject = _approval(approval,expected_approval_id)
+        if builder.adoption_authority is not None:
+            builder.adoption_authority.recheck(phase="pending",approval=approval,approval_id=expected_approval_id)
         if approval["kind"] != "portable-generation-adoption-approval-v1":
             _fail("use explicit reapproval operation")
         subject = _reobserve(builder, generation, approval, expected_approval_id, recheck_evidence=True)
@@ -363,6 +365,8 @@ def _accepted(builder, generation, expected_approval_id):
         _fail("destination adoption receipt differs or approval superseded")
     subject = _reobserve(builder, generation, receipt["approval"], expected_approval_id,
                          recheck_evidence=False)
+    if builder.adoption_authority is not None:
+        builder.adoption_authority.check_admission(receipt,subject)
     return receipt, subject
 
 
