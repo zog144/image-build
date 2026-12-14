@@ -116,3 +116,42 @@ def test_publisher_link_interruption_reconciles_exact_alias(tmp_path,monkeypatch
     with pytest.raises(ImageBuildError,match="alias|custody"):
         verify_lineage(reopen(),[],adopted_generation=source.generation,expected_approval_id=receipt["approval_id"])
     assert unknown.exists() and artifact.stat().st_nlink==2
+
+
+def test_adopted_generation_capacity_holds_before_new_pipeline(tmp_path):
+    reopen,b,source,target,receipt,calls=selected_fixture(tmp_path)
+    builder=reopen(maximum_generations=2)
+    first=builder.ensure(["fixture"],toolchain=builder._select(target))
+    base=b.state/"image-build"
+    generations=set((base/"generations").iterdir())
+    pipelines=set((base/"pipelines").iterdir())
+    attempts=set((base/"attempts").iterdir())
+    assert len(generations)==2 and len(calls)==2
+    assert builder.resume(first.manifest["inputs"]["adopted_pipeline"]).generation==first.generation
+    with pytest.raises(ImageBuildError,match="generation capacity reached"):
+        builder.ensure(["fixture"],toolchain=builder._select(first.root.parent))
+    assert set((base/"generations").iterdir())==generations
+    assert set((base/"pipelines").iterdir())==pipelines
+    assert set((base/"attempts").iterdir())==attempts
+    assert len(calls)==2
+    assert protected_generations(b.state)=={source.generation,first.generation}
+
+
+def test_exact_import_preparation_refuses_unknown_content(tmp_path,monkeypatch):
+    b,source,envelope,data,transfer,opts=fixture(tmp_path)
+    real=migration.write_json
+    def cut(path,value):
+        if Path(path).parent.name.startswith(".preparing-"):
+            raise OSError("cut before intent")
+        real(path,value)
+    with monkeypatch.context() as m:
+        m.setattr(migration,"write_json",cut)
+        m.setattr(migration,"discard_staging",lambda p:None)
+        with pytest.raises(OSError,match="cut before intent"):
+            invoke(b,envelope,data,opts)
+    journal,target=paths(b,source.generation)
+    scratch,=journal.parent.glob(".preparing-*")
+    (scratch/"unrecognized").write_text("retain")
+    with pytest.raises(ImageBuildError,match="unexpected import preparation"):
+        invoke(b,envelope,data,opts)
+    assert (scratch/"unrecognized").read_text()=="retain" and not target.exists()
