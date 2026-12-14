@@ -17,13 +17,27 @@ OWNER = (os.geteuid(), os.getegid())
 SCOPE = ("host-a", "project-a")
 
 
-def make_transfer(tmp_path, policy=FULL, include_archives=False, ordinary=False):
+def make_transfer(tmp_path, policy=FULL, include_archives=False, ordinary=False, compiler_fixture=False):
     project = tmp_path / "source"
     project.mkdir()
     s = Scenario(project)
     if policy != FULL:
         s.builder = ImageBuild(package_dir=s.builder.package_dir, state_dir=s.builder.state,
                                runner=s.builder.runner, provenance=s.provenance, integrity_policy=policy)
+    if compiler_fixture:
+        import shutil
+        from zog.image_build.runner import BoxControlRunner
+        (s.builder.package_dir / "fixture/produce-manifest.py").write_text(
+            repr(["usr/share/fixture", "usr/bin/cc"]))
+        original = s.builder.runner.execute
+        def execute(req):
+            result = original(req)
+            if req.command[-1] == "install":
+                dest = req.output / "usr/bin/cc"
+                dest.parent.mkdir(parents=True)
+                shutil.copy2(shutil.which("cc"), dest, follow_symlinks=True)
+            return result
+        s.builder.runner = BoxControlRunner(execute=execute)
     if ordinary:
         from test_generation_provenance import promoted_fixture
         result = s.builder.ensure(["fixture"], toolchain=promoted_fixture(s))
