@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import platform
+import time
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,15 +37,25 @@ def material(tmp_path,protected_dir=None):
             temp.write_text(json.dumps(value))
             subprocess.run(["sudo","install","-o","root","-g","root","-m","0444",str(temp),str(path)],check=True)
         return dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    reports={}
+    for role in ("accounts","storage","runtime","services","journal","identity","fence"):
+        ref=write(role+".json",{"fixture":role})
+        reports[role]=dict(ref,size=Path(ref["path"]).stat().st_size)
+    installed=write("installed-record.json",{"fixture":"installed"})
     summary=dict(schema=1,kind="zog-compiler-destination-installation-evidence-v1",
+                 observed_at=int(time.time()),architecture=platform.machine(),selection_sha256="1"*64,
+                 installation_record=dict(installed,record_id="fixture",host_identity_reference="fixture",
+                                          host_public_fingerprint="fixture",state_identity_reference="fixture"),
                  host_id="host-b",project_id="project-b",installation_id="installation-selected",
                  purpose="ordinary-compiler-input",result="observed-matches-selected-installation",
                  boot_id=authority._boot(),execution_authorized=False,grant_authorized=False,
                  native_compiler_accepted=False,
                  owner_selection=dict(project_path=str(b.state.parent),state_path=str(b.state),
-                    project_owner=opts["destination_owner"],controller_peer=opts["controller_peer"]),
+                    project_owner=opts["destination_owner"],controller_peer=opts["controller_peer"],
+                    state_backing=dict(backend="root-directory",filesystem_uuid="fixture",partition_uuid="fixture",
+                                       device_identity="fixture",mount_path="/",mount_root="/")),
                  backing={k:subject["backing"][k] for k in ("project","state")},
-                 reports={k:{} for k in ("accounts","storage","runtime","services","journal","identity","fence")})
+                 reports=reports)
     ref=write("installation.json",summary)
     descriptor=dict(identity=summary["installation_id"],evidence_path=ref["path"],evidence_sha256=ref["sha256"])
     opts=dict(opts,installation=descriptor)
