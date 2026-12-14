@@ -12,8 +12,8 @@ from zog.image_build.portable_adoption import adopt, inspect_adoption, verify_li
 from test_portable_import import fixture, invoke, paths, OWNER
 
 
-def prepared(tmp_path, policy=FULL, ordinary=True):
-    b, source, envelope, data, transfer, opts = fixture(tmp_path, policy, ordinary=ordinary)
+def prepared(tmp_path, policy=FULL, ordinary=True, compiler_fixture=False):
+    b, source, envelope, data, transfer, opts = fixture(tmp_path, policy, ordinary=ordinary, compiler_fixture=compiler_fixture)
     invoke(b, envelope, data, opts)
     path = tmp_path / "installed-readback.json"
     raw = json.dumps(dict(host_id="host-b", installation_id="selected-installation-b")).encode()
