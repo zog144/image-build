@@ -41,6 +41,12 @@ jobs:
           ref: d47d86b363824c718d9c165124cb55bbed12e0f9
           path: companions/zog
           persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/image-build
+          ref: 1f07e83dbd80dacb9bed0d6494c697375f0e26cd
+          path: companions/graphics-pin
+          persist-credentials: false
       - run: |
           mkdir -p .ci-deps/zog
           for item in "$GITHUB_WORKSPACE"/companions/zog/src/zog/*; do
@@ -60,4 +66,5 @@ jobs:
       - name: Verify portable stabilization and graphical recipe graph
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
-          python -B -m pytest -q -rs -s tests/test_portable_stabilization.py tests/test_portable_metadata_measurement.py tests/test_portable_root.py tests/test_portable_generation.py tests/test_portable_import.py tests/test_portable_adoption.py tests/test_portable_compiler.py tests/test_portable_cli.py tests/test_portable_retention.py tests/test_portable_reapproval.py tests/test_portable_authority.py tests/test_host_export.py tests/test_cleanup.py tests/test_abandoned_cleanup.py tests/test_graphics_recipes.py tests/test_provenance.py
+          export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
+          python -B -m pytest -q -rs -s tests/test_portable_stabilization.py tests/test_portable_metadata_measurement.py tests/test_portable_root.py tests/test_portable_generation.py tests/test_portable_import.py tests/test_portable_adoption.py tests/test_portable_compiler.py tests/test_portable_cli.py tests/test_portable_retention.py tests/test_portable_reapproval.py tests/test_portable_authority.py tests/test_host_export.py tests/test_cleanup.py tests/test_abandoned_cleanup.py tests/test_portable_xcb_plan.py tests/test_provenance.py
