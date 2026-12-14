@@ -352,7 +352,7 @@ def _check_local_root(p, key, receipt, base, prefix):
     return owner_inputs
 
 
-def selection_lineage(builder, selection):
+def selection_lineage(builder, selection, *, publication_candidate=False):
     """Read-only exact admission; never derive approval from a journal.
 
     Return the ancestry binding to freeze in the next package/assembly inputs.
@@ -366,7 +366,13 @@ def selection_lineage(builder, selection):
     generation, aid = cfg["generation"], cfg["approval_id"]
     receipt, subject = _accepted(builder, generation, aid)
     base = _base_lineage(receipt, subject)
-    expected_path = builder.state.resolve() / "image-build/generations" / selection.generation / "root"
+    area = "generations"
+    if publication_candidate and selection.generation != generation:
+        if (not getattr(builder, "_pipeline_record", None)
+                or selection.manifest["inputs"].get("compiler_lineage") != getattr(builder, "_compiler_lineage", None)):
+            _fail("descendant publication candidate is not bound to active pipeline")
+        area = "publication"
+    expected_path = builder.state.resolve() / "image-build" / area / selection.generation / "root"
     if Path(selection.root).absolute() != expected_path or Path(selection.root).resolve() != expected_path:
         _fail("adopted compiler selection path differs")
     raw = _read(expected_path.parent / "manifest.json", MAX_MANIFEST)
