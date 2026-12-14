@@ -101,7 +101,7 @@ def _operation(op, intent, transfer, owner):
 
 def _capacity(builder, store):
     if sum(p.is_dir() for p in store.iterdir()) >= builder.maximum_generations:
-        _fail("generation capacity reached; box-control must reclaim unused generations")
+        _fail("generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations")
 
 
 def _no_build_candidate(base, generation):
