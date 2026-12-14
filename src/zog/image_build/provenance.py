@@ -251,6 +251,16 @@ class Provenance:
                 raise ImageBuildError('prepared provenance binding changed')
             bundle=self._verify([binding.get('result') or binding['prepared']])
             captured=bundle['records'][binding['inputs']]['data']
+            if inputs.get('compiler_lineage') is not None:
+                from .portable_adoption import receipt_for_binding, _material
+                lineage=inputs['compiler_lineage']
+                self.verify_scope(bundle)
+                start=bundle['records'][binding['prepared']]
+                if (start['kind']!='attempt-start' or start['data']['attempt_id']!=owner_id
+                        or start['data']['inputs']!=binding['inputs']
+                        or captured['options'].get('owner_inputs')!=identity(inputs)
+                        or _material(self,receipt_for_binding(builder,lineage),lineage) not in captured['materials']):
+                    raise ImageBuildError('retained package compiler adoption binding differs')
             recipe=json.loads((self.root/'artifacts'/captured['recipe']['digest'][7:]).read_bytes())
             if recipe['resolved']!=json.loads(json.dumps(resolved)):
                 raise ImageBuildError('resolved provenance execution settings changed')
