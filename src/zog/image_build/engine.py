@@ -287,7 +287,7 @@ class ImageBuild(PipelineMixin):
             return existing
         if sum(p.is_dir() for p in store.iterdir()) >= self.maximum_generations:
             raise ImageBuildError(
-                "generation capacity reached; box-control must reclaim unused generations"
+                "generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations"
             )
         outputs = inventory(root)
         manifest = {
@@ -399,7 +399,7 @@ class ImageBuild(PipelineMixin):
         if target.exists():
             return self._verify_generation(self._select(target)) if kind!='host-bootstrap' else self._select(target)
         if sum(p.is_dir() for p in store.iterdir())>=self.maximum_generations:
-            raise ImageBuildError('generation capacity reached; box-control must reclaim unused generations')
+            raise ImageBuildError('generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations')
         publication=store.parent/'publication'
         ensure_directory(publication)
         pending=publication/fingerprint
