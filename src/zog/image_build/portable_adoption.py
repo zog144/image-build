@@ -167,14 +167,88 @@ def inspect_adoption(builder, generation, *, expected_transfer_id, destination_o
                         installation=installation, recheck_evidence=True)
 
 
+REAPPROVAL = "portable-generation-adoption-reapproval-v1"
+
+
 def _approval(value, expected_id):
-    if (not isinstance(value, dict) or set(value) != {"schema", "kind", "subject", "authority"}
+    keys = {"schema", "kind", "subject", "authority"}
+    kind = value.get("kind") if isinstance(value,dict) else None
+    if kind == REAPPROVAL:
+        keys |= {"predecessor_approval_id","predecessor_receipt"}
+    if (not isinstance(value, dict) or set(value) != keys
             or type(value["schema"]) is not int or value["schema"] != 1
-            or value["kind"] != "portable-generation-adoption-approval-v1"
+            or kind not in ("portable-generation-adoption-approval-v1",REAPPROVAL)
             or not isinstance(value["authority"], str) or not value["authority"].strip()
+            or not isinstance(value["subject"],dict)
             or identity(value) != _hex(expected_id)):
         _fail("independently authorized adoption approval differs")
+    if kind == REAPPROVAL:
+        _hex(value["predecessor_approval_id"])
+        _hex(value["predecessor_receipt"])
     return value["subject"]
+
+
+def _receipt_value(approval, aid):
+    return dict(schema=1, kind="portable-generation-adoption-receipt-v1",
+                approval=approval, approval_id=aid, purpose=PURPOSE,
+                status="accepted-custody-for-compiler-review")
+
+
+def _read_adoption(path):
+    receipt = _read_json(path)
+    if (not isinstance(receipt,dict) or set(receipt) != {"schema","kind","approval","approval_id","purpose","status"}
+            or receipt != _receipt_value(receipt["approval"],receipt["approval_id"])):
+        _fail("destination adoption receipt differs")
+    _approval(receipt["approval"],receipt["approval_id"])
+    return receipt
+
+
+def _same_custody(previous, current):
+    """Only installation evidence and boot/mount IDs may be freshly approved.
+
+    Original transfer, physical inode/device, owner/peer, path, scope, graph,
+    and omission occurrences may not change. No relocation or new custody.
+    """
+    def stable(subject):
+        return dict({k:v for k,v in subject.items() if k not in ("installation","backing")},
+                    backing={k:{a:b for a,b in v.items() if a not in ("boot_id","mount_id")}
+                             for k,v in subject["backing"].items()})
+    if previous == current:
+        _fail("reapproval requires a changed current observation")
+    if stable(previous) != stable(current):
+        _fail("reapproval cannot change imported custody or selected owner/peer")
+
+
+def _receipt_chain(op):
+    """Read immutable predecessor-linked history; never select from incoming data."""
+    op = Path(op)
+    if op.resolve() != op.absolute() or op.is_symlink():
+        _fail("adoption journal redirected")
+    first = _read_adoption(op/"adoption.json")
+    if first["approval"]["kind"] != "portable-generation-adoption-approval-v1":
+        _fail("invalid initial adoption receipt")
+    chain = [first]
+    folder = op/"reapprovals"
+    if not _present(folder):
+        return chain
+    if not folder.is_dir() or folder.is_symlink() or folder.resolve()!=folder.absolute():
+        _fail("reapproval history redirected")
+    entries = {p.name:p for p in folder.iterdir()}
+    while entries:
+        predecessor = chain[-1]
+        name = predecessor["approval_id"]+".json"
+        if name not in entries or len(chain)>=64:
+            _fail("unresolved or forked reapproval history")
+        receipt = _read_adoption(entries.pop(name))
+        approval = receipt["approval"]
+        if (approval["kind"]!=REAPPROVAL
+                or approval["predecessor_approval_id"]!=predecessor["approval_id"]
+                or approval["predecessor_receipt"]!=identity(predecessor)
+                or receipt["approval_id"] in {r["approval_id"] for r in chain}):
+            _fail("reapproval predecessor differs")
+        _same_custody(predecessor["approval"]["subject"],approval["subject"])
+        chain.append(receipt)
+    return chain
 
 
 def _reobserve(builder, generation, approval, expected_id, *, recheck_evidence):
@@ -195,13 +269,14 @@ def adopt(builder, generation, *, approval, expected_approval_id):
     Approval identity is trusted caller input, not authority minted by this API.
     """
     with builder.locked():
+        subject = _approval(approval,expected_approval_id)
+        if approval["kind"] != "portable-generation-adoption-approval-v1":
+            _fail("use explicit reapproval operation")
         subject = _reobserve(builder, generation, approval, expected_approval_id, recheck_evidence=True)
         path = builder.state / "image-build/imports" / generation / "adoption.json"
-        receipt = dict(schema=1, kind="portable-generation-adoption-receipt-v1",
-                       approval=approval, approval_id=expected_approval_id,
-                       purpose=PURPOSE, status="accepted-custody-for-compiler-review")
+        receipt = _receipt_value(approval,expected_approval_id)
         if _present(path):
-            if _read_json(path) != receipt:
+            if _receipt_chain(path.parent)[-1] != receipt:
                 _fail("conflicting destination adoption receipt")
         else:
             write_json(path, receipt)
@@ -209,14 +284,83 @@ def adopt(builder, generation, *, approval, expected_approval_id):
         return receipt
 
 
+def _reapproval_idle(builder,generation):
+    """Initial migration only: no descendants or unresolved local execution.
+
+    This is a producer journal check, not a controller/runtime writer fence.
+    Independent authority must reconcile controller state before invoking it.
+    """
+    base = builder.state/"image-build"
+    from .cleanup import validate_cleanup_mounts
+    validate_cleanup_mounts(builder.state)
+    for name in ("pipelines","attempts","generations","publication"):
+        area = base/name
+        if not _present(area):
+            continue
+        if area.is_symlink() or not area.is_dir() or area.resolve()!=area.absolute():
+            _fail("reapproval state redirected")
+        for folder in area.iterdir():
+            if folder.is_symlink() or not folder.is_dir() or folder.resolve()!=folder.absolute():
+                _fail("reapproval state unresolved")
+            if name=="publication":
+                _fail("reapproval requires no pending publication")
+            if name=="generations":
+                manifest = _json(_read(folder/"manifest.json",MAX_MANIFEST))
+                if manifest["inputs"].get("compiler_lineage",{}).get("adopted_generation")==generation:
+                    _fail("reapproval with existing adopted descendants is not supported")
+            elif name=="pipelines":
+                record = _read_json(folder/"pipeline.json")
+                if record.get("pipeline_id")!=folder.name or record.get("status")!="released" or record.get("released") is not True:
+                    _fail("reapproval requires terminal released pipelines")
+            elif _read_json(folder/"status.json").get("status")!="released":
+                _fail("reapproval requires terminal released attempts")
+
+
+def reapprove(builder, generation, *, approval, expected_approval_id):
+    """Append explicit fresh approval before any adopted descendants exist.
+
+    Caller is independently authorized and must provide current installation
+    evidence, a reconciled controller/runtime fence and protected expected ID.
+    No grant, selector publication, or external authority is created here.
+    """
+    with builder.locked():
+        subject = _approval(approval,expected_approval_id)
+        if approval["kind"]!=REAPPROVAL:
+            _fail("explicit reapproval document required")
+        op = builder.state/"image-build/imports"/_hex(generation)
+        chain = _receipt_chain(op)
+        receipt = _receipt_value(approval,expected_approval_id)
+        if chain[-1]==receipt:
+            _reobserve(builder,generation,approval,expected_approval_id,recheck_evidence=True)
+            sync_directory(op/"reapprovals")
+            sync_directory(op)
+            return receipt
+        predecessor = chain[-1]
+        if (approval["predecessor_approval_id"]!=predecessor["approval_id"]
+                or approval["predecessor_receipt"]!=identity(predecessor)):
+            _fail("reapproval predecessor is not current")
+        _reapproval_idle(builder,generation)
+        observed = _reobserve(builder,generation,approval,expected_approval_id,recheck_evidence=True)
+        _same_custody(predecessor["approval"]["subject"],observed)
+        folder = op/"reapprovals"
+        if not _present(folder):
+            folder.mkdir(mode=0o700)
+            sync_directory(op)
+        path = folder/(predecessor["approval_id"]+".json")
+        if _present(path):
+            _fail("conflicting reapproval history")
+        # Atomic publication; the original adoption.json is never overwritten.
+        # Any interrupted .pending file leaves selection on HOLD, not rollback.
+        write_json(path,receipt)
+        sync_directory(op)
+        return receipt
+
+
 def _accepted(builder, generation, expected_approval_id):
-    path = builder.state / "image-build/imports" / _hex(generation) / "adoption.json"
-    receipt = _read_json(path)
-    if (set(receipt) != {"schema", "kind", "approval", "approval_id", "purpose", "status"}
-            or receipt["schema"] != 1 or receipt["kind"] != "portable-generation-adoption-receipt-v1"
-            or receipt["approval_id"] != expected_approval_id or receipt["purpose"] != PURPOSE
-            or receipt["status"] != "accepted-custody-for-compiler-review"):
-        _fail("destination adoption receipt differs")
+    op = builder.state / "image-build/imports" / _hex(generation)
+    receipt = _receipt_chain(op)[-1]
+    if receipt["approval_id"] != expected_approval_id:
+        _fail("destination adoption receipt differs or approval superseded")
     subject = _reobserve(builder, generation, receipt["approval"], expected_approval_id,
                          recheck_evidence=False)
     return receipt, subject
