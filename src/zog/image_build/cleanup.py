@@ -12,7 +12,7 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 from .errors import ImageBuildError
-from .filesystem import inventory, discard_staging, write_json, sync_directory
+from .filesystem import inventory, discard_staging, write_json, sync_directory, require_staging_path
 from .metadata import identity
 
 
@@ -54,6 +54,7 @@ def checked_tree(path):
 
 def discard_work(directory, names, binding, *, apply):
     directory = Path(directory)
+    require_staging_path(directory)
     if directory.is_symlink() or directory.resolve() != directory.absolute():
         raise ImageBuildError('cleanup owner traverses a symlink')
     if any(name not in {'root', 'source', 'composed'} for name in names):
@@ -80,6 +81,7 @@ def discard_work(directory, names, binding, *, apply):
 
 def package_workspace(directory, *, apply=True):
     directory = Path(directory)
+    require_staging_path(directory)
     result = json.loads((directory / 'result.json').read_text())
     from .integrity import matches, from_inputs
     if not matches(directory/'output',result['outputs'],from_inputs(result.get('inputs',{}))):
@@ -97,7 +99,10 @@ def completed_workspaces(builder, *, apply=False):
     """
     from .engine import read_selection
     report = {'apply': apply, 'paths': [], 'retained': []}
+    # Match the abandoned sweep's mount boundary, including ancestor bind mounts.
+    validate_cleanup_mounts(builder.state)
     with builder.locked():
+        validate_cleanup_mounts(builder.state)
         base = builder.state / 'image-build'
         for path in sorted((base / 'pipelines').glob('*/pipeline.json')):
             record = json.loads(path.read_text())
