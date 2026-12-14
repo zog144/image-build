@@ -168,9 +168,11 @@ class ImageBuild(PipelineMixin):
         with (self.state / "image-build.lock").open("a+") as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
             self._project_lock_held = True
+            self._operation_adoption = {}
             try:
                 yield
             finally:
+                self._operation_adoption = None
                 self._project_lock_held = False
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
