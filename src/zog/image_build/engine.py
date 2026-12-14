@@ -84,7 +84,7 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None, compiler_adoption=None):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None, compiler_adoption=None, adoption_authority=None):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
@@ -105,6 +105,9 @@ class ImageBuild(PipelineMixin):
             provenance.integrity_policy = self.integrity_policy
         self.provenance = provenance
         self.compiler_adoption = None
+        self.adoption_authority = adoption_authority
+        if adoption_authority is not None and compiler_adoption != adoption_authority.snapshot['selection']:
+            raise ImageBuildError('compiler adoption configuration differs from protected selection')
         if compiler_adoption is not None:
             from .portable_adoption import configured
             self.compiler_adoption = configured(compiler_adoption)
