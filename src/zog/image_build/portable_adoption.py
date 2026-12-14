@@ -326,7 +326,8 @@ def _check_local_root(p, key, receipt, base, prefix):
         _fail("adopted descendant must be a local development generation")
     data = root["data"]
     owner = _json(data["generation_id"])
-    if owner[:2] != [p.host_id, p.project_id]:
+    if (not isinstance(owner, list) or len(owner) != 3
+            or owner[:2] != [p.host_id, p.project_id]):
         _fail("adopted descendant scope differs")
     result = p.store.get(data["assembly_result"])["data"]
     start = p.store.get(result["attempt"])["data"]
@@ -375,6 +376,18 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     expected_path = builder.state.resolve() / "image-build" / area / selection.generation / "root"
     if Path(selection.root).absolute() != expected_path or Path(selection.root).resolve() != expected_path:
         _fail("adopted compiler selection path differs")
+    if area == "publication":
+        pipeline = builder._pipeline_record
+        attempt = pipeline["attempts"].get("image")
+        if not isinstance(attempt, str) or not re.fullmatch("image-[0-9a-f]{32}", attempt):
+            _fail("descendant publication attempt identity differs")
+        expected_owner = dict(schema=1, attempt=attempt, pipeline=pipeline["pipeline_id"],
+                              generation=selection.generation, inputs=selection.manifest["inputs"])
+        if (_read_json(expected_path.parent / "owner.json") != expected_owner
+                or _read_json(builder.state / "image-build/attempts" / attempt / "direct-publication.json") != expected_owner):
+            _fail("descendant publication owner differs")
+        if selection.manifest["build_record"]["build_id"] != "attempt:" + attempt:
+            _fail("descendant publication assembly owner differs")
     raw = _read(expected_path.parent / "manifest.json", MAX_MANIFEST)
     if _json(raw) != selection.manifest:
         _fail("adopted compiler selected manifest differs")
