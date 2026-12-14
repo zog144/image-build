@@ -130,14 +130,14 @@ class ImageBuild(PipelineMixin):
         with io_phase('filesystem-inventory',root=str(root),integrity=self.integrity_policy):
             return inventory(root) if self.integrity_policy==FULL else tree(root,self.integrity_policy)
 
-    def _select(self, directory):
+    def _select(self, directory, *, _publication_candidate=False):
         with io_phase('generation-selection',directory=str(directory),integrity=self.integrity_policy):
             selection = (read_selection(directory) if self.integrity_policy==FULL
                          else read_selection(directory,integrity_policy=self.integrity_policy))
-        self._require_selection_policy(selection)
+        self._require_selection_policy(selection, _publication_candidate=_publication_candidate)
         return selection
 
-    def _selection_lineage(self, selection):
+    def _selection_lineage(self, selection, *, _publication_candidate=False):
         receipt = Path(selection.root).parent / "import-receipt.json"
         journal = self.state / "image-build/imports" / selection.generation
         pointer = selection.manifest.get('build_record')
@@ -147,13 +147,13 @@ class ImageBuild(PipelineMixin):
         if (receipt.exists() or receipt.is_symlink() or journal.exists() or journal.is_symlink()
                 or foreign or 'compiler_lineage' in selection.manifest['inputs']):
             from .portable_adoption import selection_lineage
-            return selection_lineage(self, selection)
+            return selection_lineage(self, selection, publication_candidate=_publication_candidate)
         return None
 
-    def _require_selection_policy(self, selection):
+    def _require_selection_policy(self, selection, *, _publication_candidate=False):
         if self.integrity_policy==FULL and from_inputs(selection.manifest['inputs'])!=FULL:
             raise ImageBuildError('development generation is not a full-integrity input')
-        return self._selection_lineage(selection)
+        return self._selection_lineage(selection, _publication_candidate=_publication_candidate)
 
     def _bind_integrity(self, inputs):
         if self.integrity_policy!=FULL:
@@ -184,7 +184,7 @@ class ImageBuild(PipelineMixin):
         return path
 
     def _verify_generation(self, selection, *, repair_indexes=True):
-        lineage = self._require_selection_policy(selection)
+        lineage = self._require_selection_policy(selection, _publication_candidate=not repair_indexes)
         if lineage is not None and selection.generation == lineage['adopted_generation']:
             # Historical root was verified in its explicit adoption context;
             # never index it as an ordinary destination-owned generation.
@@ -455,7 +455,7 @@ class ImageBuild(PipelineMixin):
             sync_directory(pending)
         elif pending.exists() or pending.is_symlink():
             try:
-                retained=self._select(pending)
+                retained=self._select(pending,_publication_candidate=True)
             except ImageBuildError:
                 if (pending/'manifest.json').exists():
                     raise ImageBuildError('retained development publication manifest is invalid')
@@ -483,7 +483,7 @@ class ImageBuild(PipelineMixin):
                 manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest)
             write_json(pending/'manifest.json',manifest)
             sync_tree(pending)
-        candidate=self._select(pending)
+        candidate=self._select(pending,_publication_candidate=True)
         if candidate.manifest!=manifest:
             raise ImageBuildError('generation publication candidate differs')
         if assembly is not None:
