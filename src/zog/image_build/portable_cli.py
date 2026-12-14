@@ -7,12 +7,12 @@ from pathlib import Path
 from .errors import ImageBuildError
 from .portable_generation import export, inspect, _json, _read, MAX_ENVELOPE
 from .portable_import import import_generation, recover_import, retire_import
-from .portable_adoption import inspect_adoption, adopt, inspect_compiler_lineage
+from .portable_adoption import inspect_adoption, adopt, reapprove, inspect_compiler_lineage
 
 OPERATIONS = {
     "generation-export", "generation-inspect", "generation-import",
     "generation-recover", "generation-retire", "generation-adoption-inspect",
-    "generation-adopt", "generation-select", "generation-lineage",
+    "generation-adopt", "generation-reapprove", "generation-select", "generation-lineage",
     "generation-retention",
 }
 
@@ -57,10 +57,11 @@ def add_commands(sub):
     p.add_argument("--destination-owner", type=numeric_owner, required=True)
     p.add_argument("--controller-peer", type=numeric_owner, required=True)
     p.add_argument("--installation-evidence", type=Path, required=True)
-    p = sub.add_parser("generation-adopt")
-    p.add_argument("generation")
-    p.add_argument("--approval", type=Path, required=True)
-    p.add_argument("--expected-approval-id", required=True)
+    for name in ("generation-adopt","generation-reapprove"):
+        p = sub.add_parser(name)
+        p.add_argument("generation")
+        p.add_argument("--approval", type=Path, required=True)
+        p.add_argument("--expected-approval-id", required=True)
     for name in ("generation-select", "generation-lineage"):
         p = sub.add_parser(name)
         p.add_argument("generation")
@@ -118,8 +119,9 @@ def dispatch(builder, args):
                     expected_transfer_id=args.expected_transfer_id,
                     destination_owner=args.destination_owner,controller_peer=args.controller_peer,
                     installation=_file(args.installation_evidence))
-    elif op == "generation-adopt":
-        result = adopt(builder,args.generation,approval=_file(args.approval),
+    elif op in ("generation-adopt","generation-reapprove"):
+        fn = adopt if op == "generation-adopt" else reapprove
+        result = fn(builder,args.generation,approval=_file(args.approval),
                        expected_approval_id=args.expected_approval_id)
     elif op == "generation-select":
         from .portable_generation import _hex
