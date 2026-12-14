@@ -117,9 +117,47 @@ def test_imported_driver_ordinary_compile_and_descendant_lineage(tmp_path, monke
                                         lineage["provenance_root"]]
     with pytest.raises(ImageBuildError, match="explicit destination adoption"):
         b._select(second.root.parent)
-    with pytest.raises(ImageBuildError, match="mixed-lineage descendant"):
-        export(reopen(), second.generation, tmp_path/"out", io.BytesIO(), source_owner=OWNER)
-    assert not (tmp_path/"out").exists()
+    from zog.image_build.portable_generation import inspect, LINEAGE_FORMAT
+    from zog.image_build.portable_import import import_generation, recover_import
+    from zog.image_build.portable_adoption import inspect_adoption
+    from zog.image_build.portable_retention import protected_generations
+    from zog.image_build.provenance import Provenance
+    # Transfer is an explicitly requested content-verification operation.
+    monkeypatch.undo()
+    stream = io.BytesIO()
+    envelope = tmp_path/"out"
+    transfer = export(reopen(), second.generation, envelope, stream, source_owner=OWNER)
+    assert transfer["kind"] == LINEAGE_FORMAT
+    assert transfer["lineage_roots"] == report["lineage_roots"]
+    checked = inspect(envelope, expected_id=transfer["transfer_id"],
+                      expected_source=["host-b","project-b"],
+                      architecture=transfer["architecture"])
+    assert checked["bundle"] == report["bundle"]
+    assert checked["original_manifest"] == (second.root.parent/"manifest.json").read_bytes()
+    state = tmp_path/"third"/"state"
+    p = Provenance(state,host_id="host-c",project_id="project-c",pin=b.provenance.pin)
+    third = ImageBuild(package_dir=b.package_dir,state_dir=state,provenance=p,
+                       integrity_policy=DEVELOPMENT)
+    stream.seek(0)
+    opts = dict(expected_id=transfer["transfer_id"],destination_owner=OWNER)
+    imported = import_generation(third,envelope,stream,expected_source=["host-b","project-b"],**opts)
+    assert imported["lineage_roots"] == report["lineage_roots"]
+    assert p.store.bundle(imported["lineage_roots"]) == report["bundle"]
+    assert recover_import(third,second.generation,**opts) == imported
+    with pytest.raises(ImageBuildError,match="custody-only"):
+        inspect_adoption(third,second.generation,expected_transfer_id=transfer["transfer_id"],
+                         destination_owner=OWNER,controller_peer=OWNER,installation={})
+    assert protected_generations(third.state) == {second.generation}
+    assert protected_generations(b.state) == {source.generation,second.generation}
+    # Removing a historical root from an otherwise self-consistent transfer
+    # descriptor must fail even if a new transfer identity is supplied.
+    value = json.loads((envelope/"transfer.json").read_text())
+    value["lineage_roots"].pop()
+    value["transfer_id"] = identity({k:v for k,v in value.items() if k!="transfer_id"})
+    (envelope/"transfer.json").write_text(json.dumps(value))
+    with pytest.raises(ImageBuildError,match="lineage roots differ"):
+        inspect(envelope,expected_id=value["transfer_id"],expected_source=["host-b","project-b"],
+                architecture=transfer["architecture"])
 
 
 def test_resume_and_selection_refuse_approval_substitution(tmp_path):
