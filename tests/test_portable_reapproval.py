@@ -87,11 +87,29 @@ def test_reapproval_refuses_changed_backing_even_with_new_approval(tmp_path,monk
         migration.reapprove(b,source.generation,approval=approval,expected_approval_id=identity(approval))
 
 
-def test_reapproval_after_success_preserves_descendant_and_allows_reuse(tmp_path,monkeypatch):
+@pytest.mark.parametrize('mode',['isolated','shared'])
+def test_reapproval_after_success_preserves_descendant_and_allows_reuse(tmp_path,monkeypatch,mode):
     from test_portable_compiler import selected_fixture
+    from zog.image_build.runner import BoxControlRunner
     reopen,b,source,target,old,calls=selected_fixture(tmp_path)
-    builder=reopen()
-    first=builder.ensure(["fixture"],toolchain=builder._select(target))
+    builder=reopen(compilation_environment=mode)
+    callback=builder.runner.execute
+    controls=[]
+    def build_with(selected_builder,selection):
+        if mode=="isolated":
+            return selected_builder.ensure(["fixture"],toolchain=selection)
+        from dataclasses import replace
+        from test_shared_compilation import FixtureController
+        from zog.image_build.runner import BoxControlRunner
+        class Control(FixtureController):
+            def execute_for_attempt(self,req,checkpoint):
+                return callback(replace(req,root=self.root))
+        control=Control(tmp_path,selection,DEVELOPMENT,"shared")
+        controls.append(control)
+        selected_builder.runner=BoxControlRunner(execute=control)
+        plan=selected_builder.plan_shared_open(["fixture"],toolchain=selection)
+        return selected_builder.ensure(["fixture"],toolchain=selection,shared_open_plan=plan)
+    first=build_with(builder,builder._select(target))
     op,_=paths(b,source.generation)
     original_receipt=(op/"adoption.json").read_bytes()
     original_manifest=(target/"manifest.json").read_bytes()
@@ -110,12 +128,15 @@ def test_reapproval_after_success_preserves_descendant_and_allows_reuse(tmp_path
     with pytest.raises(ImageBuildError,match="superseded"):
         reopen()._select(first.root.parent)
     current=ImageBuild(package_dir=b.package_dir,state_dir=b.state,provenance=b.provenance,
-                       integrity_policy=DEVELOPMENT,runner=builder.runner,
+                       integrity_policy=DEVELOPMENT,runner=BoxControlRunner(execute=callback),
+                       compilation_environment=mode,
                        compiler_adoption=dict(generation=source.generation,approval_id=aid))
     selected=current._select(first.root.parent)
     binding=current._selection_lineage(selected)
     assert binding["approval_id"]==aid and binding["local_roots"]==[first_key]
-    second=current.ensure(["fixture"],toolchain=selected)
+    second=build_with(current,selected)
+    if mode=="shared":
+        assert [c.copies for c in controls]==[1,1]
     assert second.manifest["inputs"]["toolchain"]==first.generation
     assert second.manifest["inputs"]["compiler_lineage"]["approval_id"]==aid
     assert second.manifest["inputs"]["compiler_lineage"]["local_roots"]==[first_key]
