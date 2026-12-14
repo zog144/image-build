@@ -16,7 +16,7 @@ from zog.image_build import ImageBuild
 from zog.image_build.errors import ImageBuildError
 from zog.image_build.integrity import DEVELOPMENT
 from zog.image_build.metadata import identity
-from zog.image_build.portable_adoption import adopt
+from zog.image_build.portable_adoption import adopt, inspect_compiler_lineage
 from zog.image_build.portable_generation import export
 from zog.image_build.runner import BoxControlRunner, BuildExecutionResult
 from test_portable_adoption import prepared, approve
@@ -93,6 +93,11 @@ def test_imported_driver_ordinary_compile_and_descendant_lineage(tmp_path):
     assert len(calls) == 4
     assert second.manifest["inputs"]["compiler_lineage"]["local_roots"] == [pointer["record"]]
     assert reopen()._select(second.root.parent).generation == second.generation
+    report = inspect_compiler_lineage(reopen(), second.generation)
+    assert report["lineage_roots"] == [pointer["record"], second.manifest["build_record"]["record"],
+                                        lineage["provenance_root"]]
+    with pytest.raises(ImageBuildError, match="explicit destination adoption"):
+        b._select(second.root.parent)
     with pytest.raises(ImageBuildError, match="mixed-lineage descendant"):
         export(reopen(), second.generation, tmp_path/"out", io.BytesIO(), source_owner=OWNER)
     assert not (tmp_path/"out").exists()
