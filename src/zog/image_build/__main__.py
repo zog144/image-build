@@ -11,7 +11,8 @@ def main():
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--controller-config", type=Path)
     parser.add_argument("--provenance-config", type=Path, help="explicit destination/source Build Record configuration")
-    parser.add_argument("--compiler-adoption", type=Path, help="independently selected generation and approval ID")
+    parser.add_argument("--compiler-adoption", type=Path, help="source-review adoption configuration; not protected execution authority")
+    parser.add_argument("--protected-adoption-selection",type=Path,help="independently selected protected current.json (installer/launcher contract)")
     parser.add_argument("--integrity-policy",choices=("full","development","development-final-sha256"),default="full")
     parser.add_argument("--compilation-environment",choices=("shared","isolated"),default="isolated")
     parser.add_argument("--fresh-verification",action="store_true")
@@ -40,6 +41,17 @@ def main():
     from .portable_cli import add_commands, dispatch, OPERATIONS
     add_commands(sub)
     args = parser.parse_args()
+    authority = None
+    if args.protected_adoption_selection is not None:
+        if args.compiler_adoption is not None or args.provenance_config is None or args.controller_config is None:
+            parser.error("protected adoption requires provenance and controller configs, without --compiler-adoption")
+        from .portable_authority import CurrentSelection
+        authority = CurrentSelection(args.protected_adoption_selection,state=args.state_dir,
+                    package_dir=args.package_dir,provenance_path=args.provenance_config,
+                    controller_path=args.controller_config)
+        authority.recheck(phase="pending" if args.operation in ("generation-adopt","generation-reapprove") else "current")
+    if args.compiler_adoption is not None and args.operation in ("build","plan-shared","resume"):
+        parser.error("adopted execution/planning requires --protected-adoption-selection and independently reviewed launcher")
     runner = None
     if args.operation not in ("import-bootstrap", "inspect", "plan-shared") and args.operation not in OPERATIONS:
         if args.controller_config is None:
@@ -54,8 +66,8 @@ def main():
     if args.provenance_config is not None:
         from .provenance import Provenance
         from .portable_generation import _json, _read, MAX_ENVELOPE
-        provenance = Provenance.from_configuration(args.state_dir, _json(_read(args.provenance_config, MAX_ENVELOPE)))
-    compiler_adoption = None
+        provenance = Provenance.from_configuration(args.state_dir, authority.provenance if authority else _json(_read(args.provenance_config, MAX_ENVELOPE)))
+    compiler_adoption = authority.snapshot['selection'] if authority else None
     if args.compiler_adoption is not None:
         from .portable_generation import _json, _read, MAX_ENVELOPE
         compiler_adoption = _json(_read(args.compiler_adoption, MAX_ENVELOPE))
@@ -70,6 +82,7 @@ def main():
         dependency_diagnostics=args.dependency_diagnostics,
         provenance=provenance,
         compiler_adoption=compiler_adoption,
+        adoption_authority=authority,
     )
     if args.operation in OPERATIONS:
         dispatch(builder,args)
