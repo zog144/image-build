@@ -499,6 +499,60 @@ class Provenance:
         # unresolved. It must not become a second/final uncertain result on resume.
 
 
+def reconcile_artifact_alias(target):
+    """Under the existing Project lock, retire only the exact publisher link.
+
+    No directory sweep on the ordinary path. A multiply linked digest name
+    is exceptional; prove the original mkstemp name, inode, owner, mode and
+    content before removing just that alias. Unknown links remain evidence.
+    """
+    import re
+    from .cleanup import validate_cleanup_mounts
+    target=Path(target)
+    before=target.lstat()
+    if before.st_nlink==1:
+        return before
+    directory=target.parent
+    if (directory.resolve()!=directory.absolute() or directory.is_symlink()
+            or not re.fullmatch("[0-9a-f]{64}",target.name)
+            or not stat.S_ISREG(before.st_mode) or before.st_nlink!=2
+            or before.st_uid!=os.geteuid() or before.st_gid!=os.getegid()
+            or stat.S_IMODE(before.st_mode)!=0o600):
+        raise ImageBuildError("unresolved artifact alias custody")
+    validate_cleanup_mounts(directory.parent.parent.parent)
+    aliases=[]
+    for path in directory.glob(".prepared-*"):
+        st=path.lstat()
+        if (st.st_dev,st.st_ino)==(before.st_dev,before.st_ino):
+            aliases.append(path)
+    if len(aliases)!=1 or not re.fullmatch(r"\.prepared-[a-z0-9_]{8}",aliases[0].name):
+        raise ImageBuildError("unknown artifact linked alias")
+    alias=aliases[0]
+    def stamp(st):
+        return (_content_stat(st),st.st_mode,st.st_uid,st.st_gid,st.st_nlink)
+    expected=stamp(before)
+    if stamp(alias.lstat())!=expected:
+        raise ImageBuildError("artifact publisher alias changed")
+    with os.fdopen(os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+        if stamp(os.fstat(stream.fileno()))!=expected:
+            raise ImageBuildError("artifact publisher target changed")
+        digest=hashlib.sha256()
+        while chunk:=stream.read(1024*1024):
+            digest.update(chunk)
+        if (digest.hexdigest()!=target.name or stamp(os.fstat(stream.fileno()))!=expected
+                or stamp(target.lstat())!=expected or stamp(alias.lstat())!=expected):
+            raise ImageBuildError("artifact publisher alias content or custody differs")
+        alias.unlink()
+        sync_directory(directory)
+        after=os.fstat(stream.fileno())
+        named=target.lstat()
+        if (after.st_nlink!=1 or stamp(named)!=stamp(after)
+                or (after.st_dev,after.st_ino,after.st_size,after.st_mode,after.st_uid,after.st_gid)
+                !=(before.st_dev,before.st_ino,before.st_size,before.st_mode,before.st_uid,before.st_gid)):
+            raise ImageBuildError("artifact publisher alias reconciliation changed target")
+        return after
+
+
 def _publish_artifact(root, *, raw=None, source=None, expected=None, name='artifact'):
     directory=Path(root)/'artifacts'
     ensure_directory(directory)
@@ -535,6 +589,7 @@ def _publish_artifact(root, *, raw=None, source=None, expected=None, name='artif
         return dict(name=name,digest=key,size=size)
     finally:
         Path(temporary).unlink(missing_ok=True)
+        sync_directory(directory)
 
 
 def _content_stat(info):
