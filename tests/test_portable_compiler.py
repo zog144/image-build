@@ -136,8 +136,9 @@ def test_resume_and_selection_refuse_approval_substitution(tmp_path):
     assert not calls
     with pytest.raises(ImageBuildError, match="explicit destination adoption"):
         b._select(target)
-    with pytest.raises(ImageBuildError, match="isolated development"):
-        reopen(compilation_environment="shared")
+    with pytest.raises(ImageBuildError, match="exact prospective plan"):
+        shared = reopen(compilation_environment="shared")
+        shared.prepare_pipeline("image", shared._select(target), targets=["fixture"])
     with pytest.raises(ImageBuildError, match="direct imported generation activation"):
         reopen()._activate(selection, "active")
 
@@ -187,3 +188,45 @@ def test_staging_cannot_be_used_as_compiler(tmp_path, monkeypatch):
         reopen()._select(candidate)
     with pytest.raises(ImageBuildError, match="active pipeline"):
         reopen()._select(candidate, _publication_candidate=True)
+
+
+def test_adopted_shared_plan_binds_unchanged_wire_and_imports_once(tmp_path):
+    from dataclasses import replace
+    from test_shared_compilation import FixtureController
+    reopen, b, source, target, receipt, calls = selected_fixture(tmp_path)
+    shared = reopen(compilation_environment="shared")
+    selection = shared._select(target)
+    callback = shared.runner.execute
+    class Control(FixtureController):
+        def execute_for_attempt(self, req, checkpoint):
+            assert req.root == selection.root
+            return callback(replace(req, root=self.root))
+    control = Control(tmp_path, selection, DEVELOPMENT, "shared")
+    shared.runner = BoxControlRunner(execute=control)
+    plan = shared.plan_shared_open(["fixture"], toolchain=selection)
+    assert plan["compiler_lineage"]["adoption_receipt"] == identity(receipt)
+    wire = plan["opening"]
+    assert set(wire) == {"operation","contract","pipeline_id","attempt_id","root_id",
+                         "compiler_generation","compiler_root","compiler_manifest_identity",
+                         "integrity_policy","package_order"}
+    assert control.copies == 0
+    with pytest.raises(ImageBuildError, match="exact prospective plan"):
+        shared.ensure(["fixture"], toolchain=selection, shared_open_plan=wire)
+    wrong = json.loads(json.dumps(plan))
+    wrong["compiler_lineage"]["approval_id"] = "0"*64
+    with pytest.raises(ImageBuildError, match="plan differs"):
+        shared.ensure(["fixture"], toolchain=selection, shared_open_plan=wrong)
+    assert control.copies == 0
+    result = shared.ensure(["fixture"], toolchain=selection, shared_open_plan=plan)
+    assert control.copies == 1 and control.integrated == ["fixture"] and len(calls) == 2
+    assert result.manifest["inputs"]["compilation_environment"] == "shared"
+    record = shared.inspect_pipeline(wire["pipeline_id"])
+    assert record["shared_open_plan"] == wire and record["adopted_open_plan"] == plan
+    assert shared.resume(wire["pipeline_id"]).generation == result.generation
+    assert control.copies == 1
+    path = shared._pipeline_directory(wire["pipeline_id"]) / "pipeline.json"
+    record["adopted_open_plan"]["nonce"] = "0"*32
+    path.write_text(json.dumps(record))
+    with pytest.raises(ImageBuildError, match="plan differs"):
+        shared.resume(wire["pipeline_id"])
+    assert control.copies == 1
