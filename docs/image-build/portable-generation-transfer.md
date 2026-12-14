@@ -378,10 +378,176 @@ goes to stderr when stdout carries the binary stream. Explicit source and
 destination UID:GID and controller peer selections are never inferred or
 assigned.
 
-## Remaining production gates
+## Production integration candidate: current authority and reapproval
 
-Native acceptance, actual installed identity and independent approval
-distribution, real Fonts compatibility, final no-supported-deletion boundary review,
-boot/backing reapproval and multi-origin adoption remain open. No direct
-imported activation or remote adopted compiler execution. No live Host
-operations or changes to the accepted PR45 tuple.
+Host-install issues #74/#75 and Host-deploy issue #70 specify independent
+installation evidence and protected approval publication. This is a proposed
+producer consumption contract, not a live collector, verifier, launcher or
+authorization. Native use remains HOLD until these companions review the
+exact implementation, produce the real protected evidence and establish
+freshness and the complete writer fence. A root-owned JSON file alone
+does not establish the actual active installation.
+
+### Protected current selection
+
+portable_authority.CurrentSelection accepts the single canonical current.json
+selected independently by the reviewed launcher (no latest-directory discovery,
+no copied historical selector and no fallback to the import journal). Host-install
+and Host-deploy must agree the root-owned location and reader group; the path is
+not inferred by Image-build. The schema-1 kind
+zog-compiler-adoption-current-v1 object contains exactly:
+
+* phase: pending or current; boot_id; canonical state_path and package_dir;
+* selection: {generation,approval_id} as in the existing adoption configuration;
+* approval, provenance_config, controller_config: each {path,sha256}, where
+  path is a canonical protected absolute file and sha256 is the bare raw-byte
+  lowercase SHA256 (the approval_id separately binds canonical approval JSON);
+* installation: existing {identity,evidence_path,evidence_sha256} descriptor.
+
+The selected file and each referenced file have root-owned non-group/other
+writable ancestry, no symlink, bounded regular single-link leaf, descriptor
+readback and unchanged named inode during read. Recheck selector, config,
+approval, summary and actual boot before adoption/reapproval or admitted use.
+Compare exact provenance scope, controller Project, actual numeric producer
+UID:GID, selected owner/peer, backing and summary purpose. The summary uses
+Host-install #74 proposed schema and seven report references. The producer
+binds the small summary, not all detailed runtime report bytes per compilation.
+Host-deploy independently verifies all report evidence, actual selected
+runtime/service/installation/peer and mount state, and invalidates selection
+before changes under the external fence. Root custody/mount namespace and
+exact current selector path must be verified by that launcher. The producer
+does NOT prove live freshness if an administrator replaces runtime bytes
+without invalidating the selector. No security boundary against arbitrary
+privileged callers or malicious Project-owner Python execution is asserted.
+
+For an actual deployment use --protected-adoption-selection CURRENT_JSON with
+explicit --provenance-config and --controller-config matching the protected
+paths. Never combine it with --compiler-adoption. The legacy plain
+--compiler-adoption source-review config does not authorize CLI build,
+plan-shared or resume. Pending permits only explicit generation-adopt or
+generation-reapprove; current is required for protected admission. The
+producer never publishes, promotes or chooses a protected current selector.
+A separate controller grant authorizes only the exact opening member. Remote
+adoption, direct imported activation and second-hop adoption stay disabled.
+
+### Explicit stale-approval recovery
+
+Old approval refuses on changed boot/mount evidence, installation evidence or
+physical backing. Initial same-custody reapproval is a separate operation:
+
+1. Withdraw stale current selection; independently reconcile all controller
+   jobs/roots/grants and prove writer exclusion. No automatic service action
+   or regrant. Reconcile/explicitly release unfinished work through supported
+   recovery with its retained identity. Missing evidence is HOLD.
+2. Confirm original verified import and exact original physical custody,
+   including original STATE/device/inodes, source/manifest/graph, owner/peer
+   and canonical path. No descendants, pending publication, or nonterminal
+   pipeline/attempt may remain (this initial lane conservatively requires
+   all retained pipelines and attempts to be released). Changed underlying
+   device/inodes, source, filesystem/mount root, scope/path or owner/peer
+   require separate custody review, not reapproval.
+3. Obtain fresh independently verified installed identity and summary;
+   generation-adoption-inspect with the original transfer ID and exact
+   current evidence. Only boot/mount IDs and independently verified
+   installation descriptor may differ. No unchanged observation reapproval.
+4. Independent authority selects the new exact subject. Schema-1 approval
+   kind portable-generation-adoption-reapproval-v1 has subject, authority,
+   predecessor_approval_id and predecessor_receipt (canonical bare SHA256 of
+   the exact predecessor receipt), in addition to schema/kind. Convey expected
+   canonical approval ID independently. Publish protected pending selector.
+5. Run generation-reapprove GENERATION --approval APPROVAL_JSON
+   --expected-approval-id APPROVED_ID with matching protected pending config.
+   Producer appends immutable receipt under imports/GENERATION/reapprovals/
+   PREDECESSOR_APPROVAL_ID.json, exclusive link from fsynced staging, durable
+   directory barriers. adoption.json, original import journal, canonical
+   graph and manifest unchanged. Retry same exact successor reconciles lost
+   publication response; no fork or overwrite. Staging scratch is not
+   authority. The previous approval is refused for future selection.
+6. Independent custodian verifies receipt bytes and publishes protected
+   current selector LAST, under the fence. A pending selector, missing
+   receipt, wrong phase, changed snapshot or stale boot refuses. Create fresh
+   prospective plan and separate grant. No reuse of old opening/grant.
+
+No automatic reapproval. Reapproval after a descendant exists is outside
+this initial implementation: HOLD with all historical receipts preserved.
+Existing descendant lineage freezes original approval and receipt; do not
+rewrite its material. Separate lineage-aware reapproval review is required.
+
+### Operator sequence for initial single-origin Fonts migration
+
+This is an operator sequence template, not a live authorization. Use actual
+owner-selected canonical paths and numeric IDs; the Project owner and peer
+are separate selections. The selected compiler must be a verified ordinary
+image/promoted compiler, not a diagnostic seed. Work must use the reviewed
+installed aggregate runtime; the component-development wheel smoke test is
+not installed native attestation. Keep existing Host, 20 GiB disposable
+acceptance first; expansion to 200 GiB and actual Fonts transfer are later
+owner-authorized operations. Keep all published roots. No deletion.
+
+Use python -m zog.image_build with explicit --package-dir PACKAGE,
+--state-dir STATE, --provenance-config PROVENANCE_JSON, and
+--integrity-policy development. Add --compilation-environment shared for
+prospective plan/build. For protected current/pending operations supply
+--controller-config CONTROLLER_JSON and
+--protected-adoption-selection CURRENT_JSON (the selected current file).
+Paths and IDs are independently selected, not calculated from incoming
+metadata as authorization.
+
+* Source under the Project lock: generation-export SOURCE_GEN METADATA
+  ROOT_STREAM --source-owner SOURCE_UID:GID. Deliver transfer_id through
+  independent authenticated channel; only one selected root stream and
+  mandatory evidence. Do not automatically retain another TAR.
+* Destination: generation-inspect METADATA --expected-transfer-id TRANSFER_ID
+  --source-host SOURCE_HOST --source-project SOURCE_PROJECT --architecture
+  DEST_ARCH. Check original policy, generation and closure and unavailable
+  archive roles. generation-import METADATA ROOT_STREAM
+  --expected-transfer-id TRANSFER_ID --source-host SOURCE_HOST
+  --source-project SOURCE_PROJECT --destination-owner DEST_UID:GID.
+  Do not select/activate. generation-recover SOURCE_GEN
+  --expected-transfer-id TRANSFER_ID --destination-owner DEST_UID:GID for
+  verified interrupted publication. Only exact unverified staging may
+  generation-retire; never retire verified/published import.
+* Independently authenticated installation/readback and actual peer/mount
+  evidence must pass. generation-adoption-inspect SOURCE_GEN
+  --expected-transfer-id TRANSFER_ID --destination-owner DEST_UID:GID
+  --controller-peer PEER_UID:GID --installation-evidence DESCRIPTOR_JSON.
+  Owner compares exact subject and supplies approval and expected ID through
+  protected publication. Pending selector, then generation-adopt SOURCE_GEN
+  --approval APPROVAL_JSON --expected-approval-id APPROVAL_ID. Read receipt
+  back; independent custodian publishes current selector last.
+* With protected current configuration: generation-select SOURCE_GEN,
+  generation-lineage SOURCE_GEN, generation-retention. Verify exact local
+  compiler root and original graph; selection is read-only, not activation.
+* plan-shared CANONICAL_GENERATION_DIRECTORY TARGETS...; retain complete
+  producer plan. Independent Root-control authority checks exact opening
+  member, actual destination backing/peer and protected grant; no grant
+  inferred from receipt. Keep capability off until separate native approval.
+* build CANONICAL_GENERATION_DIRECTORY TARGETS...
+  --shared-open-plan PLAN_JSON under the same selected config and fence.
+  Use resume PIPELINE_ID only with its unchanged approval, policy, plan and
+  exact retained output/attempt. Completed readback must bind the actual
+  destination pipeline and assembly, not another valid generation. For
+  adopted output identity, adopted_pipeline is the exact producing pipeline;
+  no cross-pipeline output reuse. Ordinary successful descendant publication
+  may activate; imported compiler activation remains refused.
+* Native acceptance: actual installed runtime bytes/RECORD/ELF/manager/socket,
+  peer UID:GID and exact grant; original manifest/graph readback, no copied
+  live controller/credential state, one protected compiler import, zero
+  development root content hashing (metadata walks measured separately),
+  real small package build and destination-owned generation provenance,
+  refusal of wrong/stale approval/grant, interruption/recovery and normal
+  cleanup. Verify 20 GiB disposable capacity or HOLD; no eviction. Only after
+  reviewed disposable acceptance consider permanent 200 GiB migration.
+
+### Remaining production gates
+
+Current protected-selector consumer is a source review candidate. Host-install
+must deliver actual supported collector and compatible aggregate installation
+selection; Host-deploy must deliver protected current-selector publication,
+freshness and operator launcher/fence; controller owners and Build Record must
+review the exact successor, including supersession and completed result binding.
+The installed component-wheel fixture is not a complete selected installation
+candidate or native acceptance. The exact installed tuple and native execution
+require independent disposition and owner authorization. Keep multi-origin
+adoption, remote adoption, general artifact GC and direct imported activation
+off. No live Host operations or changes to the accepted PR45 tuple.
