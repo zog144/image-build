@@ -10,6 +10,8 @@ def main():
     parser.add_argument("--package-dir", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--controller-config", type=Path)
+    parser.add_argument("--provenance-config", type=Path, help="explicit destination/source Build Record configuration")
+    parser.add_argument("--compiler-adoption", type=Path, help="independently selected generation and approval ID")
     parser.add_argument("--integrity-policy",choices=("full","development","development-final-sha256"),default="full")
     parser.add_argument("--compilation-environment",choices=("shared","isolated"),default="isolated")
     parser.add_argument("--fresh-verification",action="store_true")
@@ -35,9 +37,11 @@ def main():
     for name in ("resume", "inspect", "release"):
         command = sub.add_parser(name)
         command.add_argument("pipeline_id")
+    from .portable_cli import add_commands, dispatch, OPERATIONS
+    add_commands(sub)
     args = parser.parse_args()
     runner = None
-    if args.operation not in ("import-bootstrap", "inspect", "plan-shared"):
+    if args.operation not in ("import-bootstrap", "inspect", "plan-shared") and args.operation not in OPERATIONS:
         if args.controller_config is None:
             parser.error("--controller-config is required for execution and release")
         from .configuration import configured_runner
@@ -46,6 +50,15 @@ def main():
     if args.source_mirror_config is not None:
         from .archive_mirror import configured_source_mirror
         source_mirror = configured_source_mirror(args.source_mirror_config)
+    provenance = None
+    if args.provenance_config is not None:
+        from .provenance import Provenance
+        from .portable_generation import _json, _read, MAX_ENVELOPE
+        provenance = Provenance.from_configuration(args.state_dir, _json(_read(args.provenance_config, MAX_ENVELOPE)))
+    compiler_adoption = None
+    if args.compiler_adoption is not None:
+        from .portable_generation import _json, _read, MAX_ENVELOPE
+        compiler_adoption = _json(_read(args.compiler_adoption, MAX_ENVELOPE))
     builder = ImageBuild(
         package_dir=args.package_dir,
         state_dir=args.state_dir,
@@ -55,7 +68,12 @@ def main():
         compilation_environment=args.compilation_environment,
         fresh_verification=args.fresh_verification,
         dependency_diagnostics=args.dependency_diagnostics,
+        provenance=provenance,
+        compiler_adoption=compiler_adoption,
     )
+    if args.operation in OPERATIONS:
+        dispatch(builder,args)
+        return
     if args.operation == "plan-shared":
         print(json.dumps(builder.plan_shared_open(args.targets,toolchain=builder._select(args.toolchain_generation)),indent=2))
         return
