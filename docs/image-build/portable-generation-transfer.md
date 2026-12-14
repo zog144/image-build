@@ -173,17 +173,60 @@ added to this verifier; mandatory provenance bytes are verified, historical
 archive-only availability reported separately. Explicit full consumption
 remains unsupported by this adoption path.
 
-## Pending actual compiler integration
+## Isolated ordinary compiler integration (source review candidate)
 
-The current receipt and verifier are independently callable review-only APIs.
-The engine import-receipt/journal fence remains unconditional. Ordinary
-selection, pipeline/plan/resume identity, package and assembly receipt
-materials, generation lineage freezing, activation and descendant re-export
-are not enabled. The next implementation must freeze the independently
-approved adoption identity in pipeline and compiler selection and package/
-assembly materials before dispatch; preserve explicit lineage root sets in
-destination generation metadata, check recovery and no foreign retry/reuse,
-and verify a real ordinary build using the adopted image. Re-export mixed
-lineage or fail closed. No public CLI or native compilation acceptance yet.
-Controller plan/grant remains independently authorized and capability stays
-off. No live Host operations.
+The ImageBuild constructor accepts an explicit compiler_adoption selection
+with exactly generation and approval_id. The expected approval identity is
+independently selected, not inferred from adoption.json. Canonical provenance,
+isolated compilation and explicit development policy are required. Default
+builders refuse imported and lineage-bearing descendant generations. The
+remote submission/continuation/retry lane and shared-opening plan remain
+closed for adopted compilers; no controller wire or grant changes.
+
+Ordinary image pipeline preparation freezes the exact adoption selection in
+policy and compiler_lineage in the durable intent. Continuation revalidates
+the actual selection and exact lineage, including the completed-pipeline
+shortcut. Package inputs and assembly owner inputs include compiler_lineage;
+the immutable compiler-adoption.json provenance material captures the same
+receipt and binding. New package attempts and assembly remain strictly local;
+foreign retry is refused, and cross-attempt cache reuse is disabled for this
+initial adopted-compiler lane. Retained package preparation checks its exact
+local producing attempt and adoption material before continuation.
+
+The initial lineage binding identifies the exact admitted historical root,
+original manifest hash, approval/receipt and an initially empty list of local
+predecessor roots. Each new destination generation freezes the existing
+predecessor list in its immutable inputs. Selecting a descendant validates the
+ordinary local generation pointer/inventory/package graph, reopens the
+combined historical + local roots, and checks the ordered local assembly
+predecessor chain and exact receipt materials of each installed output.
+Only an active bound pipeline may verify its unpublished descendant candidate;
+the candidate cannot be used as a compiler input. The explicit inspection API
+portable_adoption.inspect_compiler_lineage(builder, generation) returns the
+complete admitted multi-root report, rather than claiming a local-only
+Build Record bundle includes the historical predecessor edges.
+
+Direct activation of the imported generation is still refused; ordinary
+successful local descendant publication/activation retains the normal
+Image-build behaviour. The original imported generation and its receipt
+must remain retained while descendants depend on its local backing. No
+automatic retention pinning or reboot reapproval is implemented yet.
+
+Hosted fixture copies a real GCC driver into the source ordinary image,
+transfers it and executes that driver from the destination's prepared
+compiler root to generate an ELF object. Host cc1/assembler and a synthetic
+execution callback are explicit fixture dependencies, not a native controller
+or self-hosting proof. Ordinary local generation and descendant compile,
+receipt/material lineage, recovery and refusal tests run against the pinned
+companion revisions. Existing development compilation does not rehash the
+imported root on selection; metadata walks and mandatory evidence checks
+remain.
+
+## Pending production integration
+
+Mixed-lineage descendant export refuses rather than silently dropping the
+explicit predecessor roots. Multi-origin portable envelope/admission,
+production authority distribution and installation readback, retention and
+reapproval, shared prospective plan and protected local grant integration,
+public CLI, and actual native acceptance remain separate open tasks. No live
+Host operations or changes to the accepted PR45 tuple.
