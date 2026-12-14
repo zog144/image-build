@@ -1057,7 +1057,7 @@ class ImageBuild(PipelineMixin):
                         from .portable_adoption import capture_material, receipt_for_binding
                         assembly_materials.append(capture_material(self.provenance, receipt_for_binding(self,lineage), lineage))
                     assembly = prepare(self.provenance, attempt, packages, targets, built, inputs,
-                                       composition_materials=assembly_materials, integrity_policy=self.integrity_policy)
+                                       compiler_materials=assembly_materials, integrity_policy=self.integrity_policy)
             root=attempt/'composed'
             if self.integrity_policy!=FULL:
                 root=self._direct_composition_root(attempt,inputs)
