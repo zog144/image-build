@@ -137,7 +137,8 @@ def protected_generations(state):
                 verified_imports.add(gen)
                 adoption_path = op / "adoption.json"
                 if _present(adoption_path):
-                    adoption = _read_record(adoption_path, MAX_ENVELOPE)
+                    from .portable_adoption import _receipt_chain
+                    adoption = _receipt_chain(op)[-1]
                     approval = adoption.get("approval", {})
                     subject = approval.get("subject", {})
                     if (adoption.get("kind") != "portable-generation-adoption-receipt-v1"
