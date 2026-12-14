@@ -92,6 +92,10 @@ def test_imported_driver_ordinary_compile_and_descendant_lineage(tmp_path, monke
     assert [pointer["host_id"], pointer["project_id"]] == ["host-b","project-b"]
     assert (target.parent.parent / "active").resolve() == result.root.parent
     graph = b.provenance.store.bundle([pointer["record"], lineage["provenance_root"]])
+    assembly_inputs = graph["records"][pointer["inputs"]]["data"]
+    recipe = json.loads((b.provenance.root / "artifacts" / assembly_inputs["recipe"]["digest"][7:]).read_bytes())
+    assert not any("security.selinux" in action for action in recipe["actions"])
+    assert any(a["name"] == "compiler-adoption.json" for a in assembly_inputs["materials"])
     assert graph["records"][lineage["provenance_root"]]["data"]["generation_id"].startswith('["host-a","project-a",')
     for row in graph["records"].values():
         if row["kind"] == "attempt-start":
@@ -145,3 +149,41 @@ def test_imported_attempt_is_not_local_retry(tmp_path):
     with pytest.raises(ImageBuildError, match="scope differs"):
         builder.ensure(["fixture"], toolchain=builder._select(target))
     assert not calls
+
+
+@pytest.mark.parametrize("cut", ["before", "after"])
+def test_adopted_publication_resume(tmp_path, monkeypatch, cut):
+    from zog.image_build import engine
+    reopen, b, source, target, _, calls = selected_fixture(tmp_path)
+    real = engine._publish_generation_candidate
+    def interrupted(candidate, destination):
+        if cut == "after":
+            real(candidate, destination)
+        raise OSError("publication interruption")
+    with monkeypatch.context() as m:
+        m.setattr(engine, "_publish_generation_candidate", interrupted)
+        builder = reopen()
+        with pytest.raises(OSError, match="publication interruption"):
+            builder.ensure(["fixture"], toolchain=builder._select(target))
+    pipeline = next((b.state / "image-build/pipelines").iterdir()).name
+    before = len(calls)
+    result = reopen().resume(pipeline)
+    assert result.manifest["inputs"]["compiler_lineage"]["adopted_generation"] == source.generation
+    assert len(calls) == before
+
+
+def test_staging_cannot_be_used_as_compiler(tmp_path, monkeypatch):
+    from zog.image_build import engine
+    reopen, b, source, target, _, calls = selected_fixture(tmp_path)
+    def interrupted(candidate, destination):
+        raise OSError("publication interruption")
+    with monkeypatch.context() as m:
+        m.setattr(engine, "_publish_generation_candidate", interrupted)
+        builder = reopen()
+        with pytest.raises(OSError):
+            builder.ensure(["fixture"], toolchain=builder._select(target))
+    candidate = next((b.state / "image-build/publication").iterdir())
+    with pytest.raises(ImageBuildError, match="selection path differs"):
+        reopen()._select(candidate)
+    with pytest.raises(ImageBuildError, match="active pipeline"):
+        reopen()._select(candidate, _publication_candidate=True)
