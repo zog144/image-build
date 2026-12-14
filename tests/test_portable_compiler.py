@@ -268,3 +268,25 @@ def test_adopted_shared_plan_binds_unchanged_wire_and_imports_once(tmp_path):
     with pytest.raises(ImageBuildError, match="plan differs"):
         shared.resume(wire["pipeline_id"])
     assert control.copies == 1
+
+
+def test_completed_adopted_pipeline_cannot_return_another_valid_generation(tmp_path):
+    reopen,b,source,target,_,calls=selected_fixture(tmp_path)
+    builder=reopen()
+    first=builder.ensure(["fixture"],toolchain=builder._select(target))
+    pid=next((b.state/"image-build/pipelines").iterdir()).name
+    second=reopen().ensure(["fixture"],toolchain=reopen()._select(first.root.parent))
+    assert len(calls)==4
+    path=builder._pipeline_directory(pid)/"pipeline.json"
+    record=json.loads(path.read_text())
+    assert reopen().resume(pid).generation==first.generation
+    for wrong in (source.generation,second.generation):
+        path.write_text(json.dumps(dict(record,generation=wrong)))
+        with pytest.raises(ImageBuildError,match="adopted pipeline output binding differs"):
+            reopen().resume(pid)
+        assert len(calls)==4
+    path.write_text(json.dumps(record))
+    assert reopen().resume(pid).generation==first.generation
+    # Same compiler and targets but a new pipeline must own its own assembly.
+    third=reopen().ensure(["fixture"],toolchain=reopen()._select(target))
+    assert third.generation!=first.generation and len(calls)==6
