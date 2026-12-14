@@ -229,61 +229,180 @@ def verify_lineage(builder, local_roots, *, adopted_generation, expected_approva
     even where its digest/record is also in historical ancestry.
     """
     with builder.locked():
-        receipt, subject = _accepted(builder, adopted_generation, expected_approval_id)
-        p = builder.provenance
-        original_root = subject["provenance_root"]
-        original = p.store.bundle([original_root])
-        if sorted(original["records"]) != subject["record_ids"]:
-            _fail("adopted historical record set differs")
-        if not isinstance(local_roots, list) or len(set(local_roots)) != len(local_roots):
-            _fail("explicit local lineage roots required")
-        local = p.store.bundle(local_roots) if local_roots else {"records": {}}
-        # No foreign retry or ordinary graph exception: the initial lineage
-        # design supports the imported compiler as a separate historical root.
-        if local_roots:
-            p.verify_scope(local)
-            for key in local_roots:
-                row = local["records"][key]
-                if row["kind"] == "attempt-start":
-                    owner = _json(row["data"]["attempt_id"])
-                elif row["kind"] in {"generation", "development-generation"}:
-                    owner = _json(row["data"]["generation_id"])
-                else:
-                    _fail("local lineage root must be local attempt or generation")
-                if owner[:2] != [p.host_id, p.project_id]:
-                    _fail("local lineage root scope differs")
-        roots = local_roots + [original_root]
-        combined = p.store.bundle(roots)
-        if set(combined["records"]) != set(local["records"]) | set(subject["record_ids"]):
-            _fail("lineage contains unadmitted records")
-        required, archives, sizes = verification_requirements(combined, development=True)
-        allowed = {(r["record"], r["occurrence"], r["digest"]) for r in subject["omissions"]}
-        missing_allowed = set(archives)
-        for key, index, asset, archive_only in artifact_occurrences(combined, development=True):
-            if (not archive_only or key in local["records"]
-                    or (key, index, asset["digest"]) not in allowed):
-                missing_allowed.discard(asset["digest"])
-        paths = {}
-        availability = []
-        for digest in sorted(required | archives):
-            path = p.root / "artifacts" / digest[7:]
-            if not _present(path):
-                if digest not in missing_allowed:
-                    _fail("required or locally referenced lineage artifact unavailable: " + digest)
-                availability.append(dict(digest=digest, status="omitted-unavailable"))
-                continue
-            st = path.lstat()
-            if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
-                    or st.st_uid != os.geteuid() or st.st_mode & 0o022
-                    or (digest in sizes and st.st_size != sizes[digest])):
-                _fail("lineage artifact custody differs: " + digest)
-            if digest in required:
-                paths[digest] = path
+        return _verify_lineage_locked(builder, local_roots, adopted_generation=adopted_generation,
+                                      expected_approval_id=expected_approval_id)
+
+
+def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id):
+    """Internal entry: caller owns Project lock (or read-only inspection)."""
+    receipt, subject = _accepted(builder, adopted_generation, expected_approval_id)
+    p = builder.provenance
+    original_root = subject["provenance_root"]
+    original = p.store.bundle([original_root])
+    if sorted(original["records"]) != subject["record_ids"]:
+        _fail("adopted historical record set differs")
+    if not isinstance(local_roots, list) or len(set(local_roots)) != len(local_roots):
+        _fail("explicit local lineage roots required")
+    local = p.store.bundle(local_roots) if local_roots else {"records": {}}
+    # No foreign retry or ordinary graph exception: the initial lineage
+    # design supports the imported compiler as a separate historical root.
+    if local_roots:
+        p.verify_scope(local)
+        for key in local_roots:
+            row = local["records"][key]
+            if row["kind"] == "attempt-start":
+                owner = _json(row["data"]["attempt_id"])
+            elif row["kind"] in {"generation", "development-generation"}:
+                owner = _json(row["data"]["generation_id"])
             else:
-                availability.append(dict(digest=digest, status="available-not-content-verified"))
-        report = p.library.verify_artifacts(combined, paths)
-        statuses = {a["digest"]: a["status"] for a in report["artifact_verification"]}
-        if statuses != {d: ("verified" if d in required else "not-provided") for d in required | archives}:
-            _fail("lineage mandatory artifact content differs")
-        return dict(bundle=combined, report=report, archive_availability=availability,
-                    adoption_receipt=identity(receipt), lineage_roots=roots)
+                _fail("local lineage root must be local attempt or generation")
+            if owner[:2] != [p.host_id, p.project_id]:
+                _fail("local lineage root scope differs")
+    roots = local_roots + [original_root]
+    combined = p.store.bundle(roots)
+    if set(combined["records"]) != set(local["records"]) | set(subject["record_ids"]):
+        _fail("lineage contains unadmitted records")
+    required, archives, sizes = verification_requirements(combined, development=True)
+    allowed = {(r["record"], r["occurrence"], r["digest"]) for r in subject["omissions"]}
+    missing_allowed = set(archives)
+    for key, index, asset, archive_only in artifact_occurrences(combined, development=True):
+        if (not archive_only or key in local["records"]
+                or (key, index, asset["digest"]) not in allowed):
+            missing_allowed.discard(asset["digest"])
+    paths = {}
+    availability = []
+    for digest in sorted(required | archives):
+        path = p.root / "artifacts" / digest[7:]
+        if not _present(path):
+            if digest not in missing_allowed:
+                _fail("required or locally referenced lineage artifact unavailable: " + digest)
+            availability.append(dict(digest=digest, status="omitted-unavailable"))
+            continue
+        st = path.lstat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                or st.st_uid != os.geteuid() or st.st_mode & 0o022
+                or (digest in sizes and st.st_size != sizes[digest])):
+            _fail("lineage artifact custody differs: " + digest)
+        if digest in required:
+            paths[digest] = path
+        else:
+            availability.append(dict(digest=digest, status="available-not-content-verified"))
+    report = p.library.verify_artifacts(combined, paths)
+    statuses = {a["digest"]: a["status"] for a in report["artifact_verification"]}
+    if statuses != {d: ("verified" if d in required else "not-provided") for d in required | archives}:
+        _fail("lineage mandatory artifact content differs")
+    return dict(bundle=combined, report=report, archive_availability=availability,
+                adoption_receipt=identity(receipt), lineage_roots=roots)
+
+
+def configured(value):
+    if (not isinstance(value, dict) or set(value) != {"generation", "approval_id"}):
+        _fail("explicit imported compiler approval configuration required")
+    return dict(generation=_hex(value["generation"]), approval_id=_hex(value["approval_id"]))
+
+
+def _base_lineage(receipt, subject):
+    return dict(schema=1, adopted_generation=subject["generation"],
+                approval_id=receipt["approval_id"], adoption_receipt=identity(receipt),
+                provenance_root=subject["provenance_root"], manifest_sha256=subject["manifest_sha256"])
+
+
+def _material(p, receipt, binding):
+    raw = json.dumps(dict(receipt=receipt, lineage=binding), sort_keys=True,
+                     separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode()
+    return dict(name="compiler-adoption.json", digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+                size=len(raw))
+
+
+def capture_material(p, receipt, binding):
+    """Capture the same receipt and explicit lineage in every producing input."""
+    return p._bytes("compiler-adoption.json", dict(receipt=receipt, lineage=binding))
+
+
+def _check_local_root(p, key, receipt, base, prefix):
+    """Require a local assembly with exact immutable adoption material."""
+    root = p.store.get(key)
+    if root["kind"] != "development-generation" or root["data"]["integrity_policy"] != DEVELOPMENT:
+        _fail("adopted descendant must be a local development generation")
+    data = root["data"]
+    owner = _json(data["generation_id"])
+    if owner[:2] != [p.host_id, p.project_id]:
+        _fail("adopted descendant scope differs")
+    result = p.store.get(data["assembly_result"])["data"]
+    start = p.store.get(result["attempt"])["data"]
+    inputs = p.store.get(start["inputs"])["data"]
+    recipe = _json(_read(p.root / "artifacts" / inputs["recipe"]["digest"][7:], MAX_MANIFEST))
+    binding = dict(base, local_roots=prefix)
+    owner_inputs = recipe["owner_inputs"]
+    if (owner_inputs.get("compiler_lineage") != binding
+            or identity(owner_inputs) != owner[2]
+            or inputs["options"].get("owner_generation") != owner[2]
+            or _material(p, receipt, binding) not in inputs["materials"]):
+        _fail("descendant assembly adoption material or lineage differs")
+    # Each installed output belongs to a local producing input frozen to
+    # this very same compiler lineage (legacy/replayed foreign outputs refuse).
+    for installed in data["packages"]:
+        output = p.store.get(installed["output"])["data"]
+        if not output["attempt"] or not installed["result"]:
+            _fail("adopted descendant package lacks local producing attempt")
+        prepared = p.store.get(output["attempt"])["data"]
+        captured = p.store.get(prepared["inputs"])["data"]
+        if _material(p, receipt, binding) not in captured["materials"]:
+            _fail("descendant package adoption material differs")
+    return owner_inputs
+
+
+def selection_lineage(builder, selection):
+    """Read-only exact admission; never derive approval from a journal.
+
+    Return the ancestry binding to freeze in the next package/assembly inputs.
+    Caller serializes mutations using the existing Project lock.
+    """
+    cfg = builder.compiler_adoption
+    if cfg is None or builder.provenance is None:
+        _fail("imported generation requires explicit destination adoption")
+    if builder.integrity_policy != DEVELOPMENT or builder.compilation_environment != "isolated":
+        _fail("adopted compiler integration currently requires isolated development execution")
+    generation, aid = cfg["generation"], cfg["approval_id"]
+    receipt, subject = _accepted(builder, generation, aid)
+    base = _base_lineage(receipt, subject)
+    expected_path = builder.state.resolve() / "image-build/generations" / selection.generation / "root"
+    if Path(selection.root).absolute() != expected_path or Path(selection.root).resolve() != expected_path:
+        _fail("adopted compiler selection path differs")
+    raw = _read(expected_path.parent / "manifest.json", MAX_MANIFEST)
+    if _json(raw) != selection.manifest:
+        _fail("adopted compiler selected manifest differs")
+    if selection.generation == generation:
+        if hashlib.sha256(raw).hexdigest() != subject["manifest_sha256"]:
+            _fail("adopted compiler original manifest differs")
+        _verify_lineage_locked(builder, [], adopted_generation=generation, expected_approval_id=aid)
+        return dict(base, local_roots=[])
+    binding = selection.manifest["inputs"].get("compiler_lineage")
+    if not isinstance(binding, dict) or set(binding) != set(base) | {"local_roots"}:
+        _fail("descendant compiler lineage missing")
+    prefix = binding["local_roots"]
+    if (not isinstance(prefix, list) or len(set(prefix)) != len(prefix)
+            or binding != dict(base, local_roots=prefix)):
+        _fail("descendant compiler lineage differs")
+    key = selection.manifest["build_record"]["record"]
+    roots = prefix + [key]
+    if len(set(roots)) != len(roots):
+        _fail("descendant compiler lineage cycle")
+    _verify_lineage_locked(builder, roots, adopted_generation=generation, expected_approval_id=aid)
+    previous = generation
+    for index, root in enumerate(roots):
+        inputs = _check_local_root(builder.provenance, root, receipt, base, roots[:index])
+        if inputs.get("toolchain") != previous:
+            _fail("descendant compiler predecessor differs")
+        previous = identity(inputs)
+    if previous != selection.generation:
+        _fail("descendant compiler root identity differs")
+    return dict(base, local_roots=roots)
+
+
+def receipt_for_binding(builder, binding):
+    cfg = builder.compiler_adoption
+    receipt, subject = _accepted(builder, cfg["generation"], cfg["approval_id"])
+    if binding != dict(_base_lineage(receipt, subject), local_roots=binding["local_roots"]):
+        _fail("compiler adoption binding changed")
+    return receipt
