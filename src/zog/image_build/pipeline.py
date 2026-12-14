@@ -22,7 +22,7 @@ class PipelineMixin:
         pipeline, sending RPCs or granting authority. The independent
         privileged owner must select it before normal capability admission.
         """
-        from .shared_compilation import opening_binding
+        from .shared_compilation import opening_binding, adopted_open_plan
         from .metadata import order
         if self.compilation_environment!='shared':
             raise ImageBuildError('shared opening plan requires shared compilation')
@@ -32,6 +32,10 @@ class PipelineMixin:
             packages=load_packages(self.package_dir)
             from .pins import validate
             validate(self.package_dir,packages)
+            lineage=self._selection_lineage(selected)
+            if lineage is not None:
+                return adopted_open_plan(selected,self.integrity_policy,order(packages,targets),
+                                         lineage,uuid.uuid4().hex)
             return dict(operation='open',**opening_binding(selected,self.integrity_policy,
                 order(packages,targets),uuid.uuid4().hex,'image-'+uuid.uuid4().hex))
 
@@ -81,8 +85,17 @@ class PipelineMixin:
         from .cleanup import validate_cleanup_mounts
         validate_cleanup_mounts(self.state)
         lineage = self._require_selection_policy(selection)
-        if lineage is not None and (operation != 'image' or shared_open_plan is not None):
-            raise ImageBuildError('adopted compiler requires isolated ordinary image pipeline')
+        adopted_plan=None
+        if lineage is not None:
+            if operation!='image':
+                raise ImageBuildError('adopted compiler requires ordinary image pipeline')
+            if self.compilation_environment=='shared':
+                from .shared_compilation import validate_adopted_open_plan
+                adopted_plan=validate_adopted_open_plan(self,selection,load_packages(self.package_dir),
+                                                        arguments['targets'],shared_open_plan,lineage)
+                shared_open_plan=adopted_plan['opening']
+            elif shared_open_plan is not None:
+                raise ImageBuildError('isolated adopted compiler cannot use shared opening plan')
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:
@@ -136,6 +149,8 @@ class PipelineMixin:
                       policy=self._policy(), source_pins=identity(pins), attempts={}, status='prepared')
         if lineage is not None:
             record['compiler_lineage']=lineage
+        if adopted_plan is not None:
+            record['adopted_open_plan']=adopted_plan
         if shared_open_plan is not None:
             record['shared_open_plan']=shared_open_plan
         if owner is not None:
@@ -201,6 +216,14 @@ class PipelineMixin:
             selected = self._select(record['selection'])
             if self._selection_lineage(selected) != record.get('compiler_lineage'):
                 raise ImageBuildError('pipeline compiler lineage changed')
+            if record.get('compiler_lineage') is not None and self.compilation_environment=='shared':
+                from .shared_compilation import validate_adopted_open_plan
+                plan=validate_adopted_open_plan(self,selected,load_packages(directory/'package'),
+                        record['arguments']['targets'],record.get('adopted_open_plan'),record['compiler_lineage'])
+                if (record.get('shared_open_plan')!=plan['opening']
+                        or record['pipeline_id']!=plan['opening']['pipeline_id']
+                        or record['attempts'].get('image',plan['opening']['attempt_id'])!=plan['opening']['attempt_id']):
+                    raise ImageBuildError('retained adopted shared opening differs')
             _validated_selection = selected
         if record['status'] == 'complete':
             return self._verify_generation(self._select(self.state / 'image-build' / 'generations' / record['generation']))
