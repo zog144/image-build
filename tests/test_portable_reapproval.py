@@ -1,4 +1,4 @@
-"""Append-only initial single-origin reapproval, no real authority or Host."""
+"""Append-only same-custody local reapproval, no real authority or Host."""
 import hashlib
 import json
 from pathlib import Path
@@ -87,25 +87,52 @@ def test_reapproval_refuses_changed_backing_even_with_new_approval(tmp_path,monk
         migration.reapprove(b,source.generation,approval=approval,expected_approval_id=identity(approval))
 
 
-def test_reapproval_refuses_existing_descendants(tmp_path,monkeypatch):
+def test_reapproval_after_success_preserves_descendant_and_allows_reuse(tmp_path,monkeypatch):
     from test_portable_compiler import selected_fixture
-    reopen,b,source,target,old,_=selected_fixture(tmp_path)
+    reopen,b,source,target,old,calls=selected_fixture(tmp_path)
     builder=reopen()
-    builder.ensure(["fixture"],toolchain=builder._select(target))
-    # Even after terminal release evidence, the immutable descendant blocks
-    # initial-only reapproval. This test does not change controller state.
-    for path in (b.state/"image-build/pipelines").glob("*/pipeline.json"):
-        record=json.loads(path.read_text())
-        path.write_text(json.dumps(dict(record,status="released",released=True)))
-    for path in (b.state/"image-build/attempts").glob("*/status.json"):
-        record=json.loads(path.read_text())
-        path.write_text(json.dumps(dict(record,status="released")))
+    first=builder.ensure(["fixture"],toolchain=builder._select(target))
+    op,_=paths(b,source.generation)
+    original_receipt=(op/"adoption.json").read_bytes()
+    original_manifest=(target/"manifest.json").read_bytes()
+    first_manifest=(first.root.parent/"manifest.json").read_bytes()
+    first_root=(first.root/"usr/share/fixture").read_bytes()
+    first_key=first.manifest["build_record"]["record"]
+    canonical_before=b.provenance.store.bundle([first_key,old["approval"]["subject"]["provenance_root"]])
     oldsubject=old["approval"]["subject"]
     opts=dict(expected_transfer_id=oldsubject["transfer_id"],destination_owner=oldsubject["destination_owner"],
               controller_peer=oldsubject["controller_peer"],installation=oldsubject["installation"])
     approval,aid=successor(b,source,opts,old,monkeypatch)
-    with pytest.raises(ImageBuildError,match="existing adopted descendants"):
-        migration.reapprove(b,source.generation,approval=approval,expected_approval_id=aid)
+    with pytest.raises(ImageBuildError,match="binding changed"):
+        reopen()._select(first.root.parent)
+    fresh=migration.reapprove(b,source.generation,approval=approval,expected_approval_id=aid)
+    assert migration._receipt_chain(op)==[old,fresh]
+    with pytest.raises(ImageBuildError,match="superseded"):
+        reopen()._select(first.root.parent)
+    current=ImageBuild(package_dir=b.package_dir,state_dir=b.state,provenance=b.provenance,
+                       integrity_policy=DEVELOPMENT,runner=builder.runner,
+                       compiler_adoption=dict(generation=source.generation,approval_id=aid))
+    selected=current._select(first.root.parent)
+    binding=current._selection_lineage(selected)
+    assert binding["approval_id"]==aid and binding["local_roots"]==[first_key]
+    second=current.ensure(["fixture"],toolchain=selected)
+    assert second.manifest["inputs"]["toolchain"]==first.generation
+    assert second.manifest["inputs"]["compiler_lineage"]["approval_id"]==aid
+    assert second.manifest["inputs"]["compiler_lineage"]["local_roots"]==[first_key]
+    assert first.manifest["inputs"]["compiler_lineage"]["approval_id"]==old["approval_id"]
+    assert len(calls)==4
+    assert (op/"adoption.json").read_bytes()==original_receipt
+    assert (target/"manifest.json").read_bytes()==original_manifest
+    assert (first.root.parent/"manifest.json").read_bytes()==first_manifest
+    assert (first.root/"usr/share/fixture").read_bytes()==first_root
+    assert b.provenance.store.bundle([first_key,oldsubject["provenance_root"]])==canonical_before
+    assert current._select(second.root.parent).generation==second.generation
+    assert protected_generations(b.state)=={source.generation,second.generation}
+    # Historical lineage is still bound, not an authorization to replay an old
+    # pipeline. A fresh opening would use the new current receipt identity.
+    old_pipeline=first.manifest["inputs"]["adopted_pipeline"]
+    with pytest.raises(ImageBuildError,match="policy changed"):
+        current.resume(old_pipeline)
 
 
 @pytest.mark.parametrize("cut",["before","after"])
