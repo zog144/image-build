@@ -14,8 +14,8 @@ from zog.image_build import portable_import as migration
 from test_portable_generation import make_transfer, OWNER, SCOPE
 
 
-def fixture(tmp_path, policy=FULL, maximum=10, ordinary=False):
-    source, selection, envelope, data, transfer = make_transfer(tmp_path, policy, ordinary=ordinary)
+def fixture(tmp_path, policy=FULL, maximum=10, ordinary=False, compiler_fixture=False):
+    source, selection, envelope, data, transfer = make_transfer(tmp_path, policy, ordinary=ordinary, compiler_fixture=compiler_fixture)
     state = tmp_path / "destination" / "state"
     state.mkdir(parents=True)
     pin = Provenance.capture_pin(state, source.original, repository="fixture:catalogue",
