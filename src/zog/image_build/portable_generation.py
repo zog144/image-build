@@ -280,6 +280,8 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
         raw = _read(selected / "manifest.json", MAX_MANIFEST)
         architecture = _json(raw)["inputs"]["architecture"]
         m = _manifest(raw, scope, architecture)
+        if "compiler_lineage" in m["inputs"]:
+            _fail("mixed-lineage descendant re-export is not yet supported")
         # Original captured digests are checked inline in write_root, not by
         # a second filesystem content pass during this metadata selection.
         selection = read_selection(selected, integrity_policy=DEVELOPMENT)
