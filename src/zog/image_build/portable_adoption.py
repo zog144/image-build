@@ -390,6 +390,10 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     if (not isinstance(prefix, list) or len(set(prefix)) != len(prefix)
             or binding != dict(base, local_roots=prefix)):
         _fail("descendant compiler lineage differs")
+    # Descendant selection is still an ordinary destination-owned generation:
+    # validate the complete local pointer, package bindings and root inventory.
+    from .generation_provenance import verify_development
+    verify_development(builder.provenance, selection)
     key = selection.manifest["build_record"]["record"]
     roots = prefix + [key]
     if len(set(roots)) != len(roots):
@@ -412,3 +416,20 @@ def receipt_for_binding(builder, binding):
     if binding != dict(_base_lineage(receipt, subject), local_roots=binding["local_roots"]):
         _fail("compiler adoption binding changed")
     return receipt
+
+
+def inspect_compiler_lineage(builder, generation):
+    """Return the exact admitted multi-root report for a published compiler.
+
+    Unlike a local-only canonical Store.bundle call, this explicitly includes
+    the historical compiler root and all retained destination predecessors.
+    Requires the same independently configured adoption as selection.
+    """
+    with builder.locked():
+        selected = builder._select(builder.state / "image-build/generations" / _hex(generation))
+        binding = selection_lineage(builder, selected)
+        cfg = builder.compiler_adoption
+        result = _verify_lineage_locked(builder, binding["local_roots"],
+                                        adopted_generation=cfg["generation"],
+                                        expected_approval_id=cfg["approval_id"])
+        return dict(result, compiler_generation=generation, compiler_lineage=binding)
