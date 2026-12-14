@@ -74,6 +74,78 @@ def _layout(builder, generation, owner):
     return base, imports, store, imports / _hex(generation), destination
 
 
+def _preparation_name(intent):
+    return ".preparing-" + identity(intent)
+
+
+def _reconcile_preparation(op, intent, transfer, owner):
+    """Under the Project lock, abandon only identifiable metadata scratch.
+
+    A new scratch name binds the exact intent even before its first write.
+    Legacy random names require a matching durable intent (or an empty
+    recognized scratch directory). No root, provenance or unknown entries
+    may be removed. A conflicting or unrelated durable preparation stays
+    on HOLD.
+    """
+    import re
+    from .cleanup import validate_cleanup_mounts
+    scratch = list(op.parent.glob(".preparing-*"))
+    if not scratch:
+        return
+    validate_cleanup_mounts(op.parent.parent.parent)
+    expected = {"intent.json":intent,"transfer.json":transfer}
+    for candidate in scratch:
+        suffix=candidate.name.removeprefix(".preparing-")
+        if not re.fullmatch("[0-9a-f]{32}|[0-9a-f]{64}",suffix):
+            _fail("unknown import intent preparation")
+        inode=_owned(candidate,owner)
+        info=candidate.lstat()
+        if stat.S_IMODE(info.st_mode)!=0o700 or info.st_dev!=op.parent.lstat().st_dev:
+            _fail("import preparation custody differs")
+        entries=list(candidate.iterdir())
+        exact=candidate.name==_preparation_name(intent)
+        legacy=len(suffix)==32
+        if not exact:
+            if not legacy:
+                continue
+            if entries and (not _present(candidate/"intent.json")
+                            or _read_json(candidate/"intent.json")!=intent):
+                continue
+        # Only the publisher's two JSON files or their partial write names.
+        stamps={}
+        for leaf in entries:
+            name=leaf.name.removesuffix(".pending")
+            st=leaf.lstat()
+            if (name not in expected or not stat.S_ISREG(st.st_mode)
+                    or st.st_nlink!=1 or (st.st_uid,st.st_gid)!=owner
+                    or st.st_dev!=info.st_dev or st.st_mode&0o022
+                    or st.st_size>MAX_ENVELOPE):
+                _fail("unexpected import preparation evidence")
+            if leaf.name==name:
+                if _read_json(leaf)!=expected[name]:
+                    _fail("conflicting import preparation evidence")
+            else:
+                # A pending file can be truncated, but a complete conflicting
+                # document is evidence, not disposable publisher scratch.
+                try:
+                    saved=_read_json(leaf)
+                except (ValueError,UnicodeError):
+                    saved=None
+                if saved is not None and saved!=expected[name]:
+                    _fail("conflicting pending import preparation")
+            stamps[leaf]=(st.st_dev,st.st_ino,st.st_mode,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        if _owned(candidate,owner)!=inode or set(candidate.iterdir())!=set(entries):
+            _fail("import preparation changed")
+        for leaf,stamp in stamps.items():
+            st=leaf.lstat()
+            if (st.st_dev,st.st_ino,st.st_mode,st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=stamp:
+                _fail("import preparation changed")
+        for leaf in entries:
+            leaf.unlink()
+        candidate.rmdir()
+        sync_directory(op.parent)
+
+
 def _operation(op, intent, transfer, owner):
     if _present(op):
         _owned(op, owner)
@@ -84,8 +156,8 @@ def _operation(op, intent, transfer, owner):
         sync_directory(op.parent)
     else:
         # Intent becomes durable before any root or provenance bytes are received.
-        # A crash before rename can leave only an unowned metadata scratch dir.
-        temp = op.parent / (".preparing-" + uuid.uuid4().hex)
+        # The exact independently selected intent identifies empty scratch.
+        temp = op.parent / _preparation_name(intent)
         temp.mkdir(mode=0o700)
         try:
             write_json(temp / "intent.json", intent)
@@ -253,6 +325,7 @@ def import_generation(builder, directory, root_stream, *, expected_id,
         generation = transfer["generation"]
         base, imports, store, op, destination = _layout(builder, generation, owner)
         intent = _intent(transfer, destination)
+        _reconcile_preparation(op,intent,transfer,owner)
         target = store / generation
         if _present(target) and not _present(op):
             _fail("generation already exists without this import intent")
