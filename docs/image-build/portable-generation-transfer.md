@@ -262,19 +262,82 @@ require independent review. Do not infer local authority from historical
 receipt material. Existing v1 envelopes and receipts retain their original
 format.
 
-## Retention contract
+## Retention contract and destructive ownership
 
-portable_retention.protected_generations(state) is a read-only fail-closed
-inventory for the reclamation owner, called under the Image-build lock.
-It protects verified imports (including inactive imports), active selections
-and unfinished pipeline inputs, refuses unresolved or inconsistent import
-custody, and requires the original imported root to remain present while
-local descendants refer to it. Local predecessor graphs do not require extra
-physical root copies. All verified imports remain pinned until a separately
-reviewed retirement contract exists. The destructive owner must union this
-inventory with live controller, runtime and other protection references and
-coordinate the writer fence. No destructive reclaimer is implemented here;
-external enforcement is an integration prerequisite, not an existing guarantee.
+Published compiler generations live in STATE/image-build/generations. They
+are not Box-control application rootfs generations (STATE/rootfs/generations
+with the .box-control-rootfs.json marker). On the reviewed source tuple,
+Image-build owns compiler publication, selection and custody but provides no
+supported published-generation deletion operation. Capacity refusal is a
+hold, not an instruction to call the unrelated application reclaimer. No
+general-purpose compiler reclaimer is added for portability.
+
+Destructive-path audit (selected source revisions):
+* Image-build engine publication and direct-publication recovery operate on
+  STATE/image-build/publication, not the published generations directory.
+  Activation only replaces the selection pointer. Completed and explicitly
+  released abandoned-workspace cleanup remove disposable attempt trees
+  and unpublished composition roots, retaining outputs/evidence as defined
+  by their existing contracts. Pipeline release retires controller resources,
+  not the selected compiler. The staging deletion helper and package/work
+  cleanup now explicitly refuse published compiler paths, including
+  redirected aliases. Completed cleanup also checks the selected STATE
+  mount boundary under the Image-build lock.
+* Image-build portable_import.retire_import may retire only exact unverified
+  private import staging, never a verified/published generation. Its
+  journal and immutable evidence remain. No verified-import retirement.
+* Box-control Project.rootfs_dir and Reconciler's GenerationStore target
+  STATE/rootfs; application software and storage deletion are separate
+  stores. Compiler images.py resolves published compiler roots read-only.
+  BuildJobs and SharedBuilds resource operations/pruning concern registered
+  controller copies, jobs and receipts, not compiler-generation deletion.
+* Root-control BuildStore release/forget remove protected build resource
+  copies/metadata; SharedStore._release removes its own protected root
+  and delta after its authoritative cleanup checks. SharedStore._open
+  reads the exact compiler selection into a separate protected store.
+  These operations must never be used to retire the original compiler.
+* Reviewed Host-deploy compiler RPC, gateway execution/dispatch, lanes,
+  workspace and graphics-chain paths, Host-install compiler runtime,
+  rollback, initialization, layout/migration and STATE initialization
+  paths, and Station-access compiler RPC/inventory paths provide no
+  compiler generation reclamation operation. Full Host or STATE disposal
+  is not per-generation reclamation and remains outside this assignment.
+
+portable_retention.protected_generations(state) remains a read-only
+fail-closed inventory, called under the existing Image-build Project
+lock. It protects verified imports (including inactive imports), active
+selections and unfinished pipeline inputs. A release request does not unpin
+an unfinished pipeline; the terminal released state is required. The
+inventory refuses unresolved import/retirement, changed transfer or custody
+receipt, original manifest, root/directory/STATE inode, absent canonical
+graph and inconsistent descendant lineage. It reopens canonical record
+closure, not historical physical archives or root content. Imported roots
+remain pinned while local descendants refer to them; predecessor graphs
+do not require physical predecessor root copies. All verified imports
+stay pinned until a separately reviewed retirement contract exists.
+
+Absence from this inventory is not eligibility or deletion permission.
+Current supported disposition: retain ALL published compiler generations,
+including ones not present in the protection inventory. If capacity is
+exhausted, stop. Any later destructive operation requires a separately
+reviewed owner/eligibility and retention contract, Image-build lock,
+controller/runtime writer fence, independently authoritative live and
+unresolved job/root/grant/runtime references, exact target/backing identity
+revalidation and evidence preservation. Missing controller evidence refuses.
+Do not infer that release, a pruned local row or root absence authorizes
+generation deletion. Completed-pipeline replay and predecessor retention
+semantics also require explicit disposition before such an operation.
+No physical artifact GC is needed for the initial single-origin migration.
+
+Review scope: Image-build PR48 (base PR45 9a01131ef5fa9985386ce96e44bc99af451d91a7);
+Box-control de44fc95945bb957bc3799f784bdf36679b16117; Root-control
+6d75a571bb3cc87d4d7fb026ee7405966f122032; reviewed Host-deploy
+09bd7c939a3598c06e1ea6d29718c6c1aae29dae, Host-install
+73ea45cdd97786c1c1a6d42cc6dcac627a919397, Station-access
+147dd83719d4931851fb6763220eac9d4a570756. This is a supported-interface
+audit, not a proof against arbitrary administrator commands or unreviewed
+branches. Independent Box-control review: issue #47 comment 7711700202.
+No live deletion or Host access.
 
 ## CLI (source review candidate)
 
@@ -318,7 +381,7 @@ assigned.
 ## Remaining production gates
 
 Native acceptance, actual installed identity and independent approval
-distribution, real Fonts compatibility, external retention enforcement,
+distribution, real Fonts compatibility, final no-supported-deletion boundary review,
 boot/backing reapproval and multi-origin adoption remain open. No direct
 imported activation or remote adopted compiler execution. No live Host
 operations or changes to the accepted PR45 tuple.
