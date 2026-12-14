@@ -59,9 +59,9 @@ but not root stream bytes. receive(directory, root_stream, destination,
 expected_id=..., expected_source=..., architecture=..., destination_owner=...)
 adds verified extraction into a new private unpublished root only. Returned
 adoption remains not-adopted. These APIs require trusted local owner-controlled
-source and staging paths, not concurrent hostile local writers. The exporter
-currently refuses foreign/mixed ancestry even if it was previously imported;
-re-export of descendants is deferred until exact adoption-bound scope review.
+source and staging paths, not concurrent hostile local writers. A single-origin export retains format v1. The v2 descendant format below retains
+explicit historical and local predecessor roots; arbitrary foreign ancestry
+and second-hop adoption remain refused.
 
 The root codec uses explicit single-owner mapping, refuses hard links, xattrs,
 set-id bits, special types and known live/credential paths. No generic TAR
@@ -173,15 +173,15 @@ added to this verifier; mandatory provenance bytes are verified, historical
 archive-only availability reported separately. Explicit full consumption
 remains unsupported by this adoption path.
 
-## Isolated ordinary compiler integration (source review candidate)
+## Ordinary compiler integration (source review candidate)
 
 The ImageBuild constructor accepts an explicit compiler_adoption selection
 with exactly generation and approval_id. The expected approval identity is
-independently selected, not inferred from adoption.json. Canonical provenance,
-isolated compilation and explicit development policy are required. Default
+independently selected, not inferred from adoption.json. Canonical provenance and explicit development policy are required. Default
 builders refuse imported and lineage-bearing descendant generations. The
-remote submission/continuation/retry lane and shared-opening plan remain
-closed for adopted compilers; no controller wire or grant changes.
+remote submission/continuation/retry lane remains closed for adopted compilers;
+shared plans use the producer-only envelope described below. No controller
+wire or grant changes.
 
 Ordinary image pipeline preparation freezes the exact adoption selection in
 policy and compiler_lineage in the durable intent. Continuation revalidates
@@ -209,8 +209,8 @@ Build Record bundle includes the historical predecessor edges.
 Direct activation of the imported generation is still refused; ordinary
 successful local descendant publication/activation retains the normal
 Image-build behaviour. The original imported generation and its receipt
-must remain retained while descendants depend on its local backing. No
-automatic retention pinning or reboot reapproval is implemented yet.
+must remain retained while descendants depend on its local backing. The read-only retention contract below exposes required physical roots to
+reclamation owners. Reboot reapproval remains unimplemented.
 
 Hosted fixture copies a real GCC driver into the source ordinary image,
 transfers it and executes that driver from the destination's prepared
@@ -222,11 +222,103 @@ companion revisions. Existing development compilation does not rehash the
 imported root on selection; metadata walks and mandatory evidence checks
 remain.
 
-## Pending production integration
+## Shared compilation integration
 
-Mixed-lineage descendant export refuses rather than silently dropping the
-explicit predecessor roots. Multi-origin portable envelope/admission,
-production authority distribution and installation readback, retention and
-reapproval, shared prospective plan and protected local grant integration,
-public CLI, and actual native acceptance remain separate open tasks. No live
-Host operations or changes to the accepted PR45 tuple.
+plan-shared for an adopted compiler returns a producer-only schema-1 envelope:
+nonce, compiler_lineage and opening. The existing wire operation is the
+opening member only. Its pipeline and attempt identities are deterministically
+derived from the nonce, exact approved lineage, compiler identity, policy and
+ordered package graph. Root ID retains the existing derivation. This binds the
+same protected grant wire to only one approved lineage. The independent
+controller authority must still approve the exact opening request and selected
+local backing using the existing protocol. Planning itself sends no RPC and
+grants nothing.
+
+A shared adopted build requires the complete prospective envelope, not just
+its wire opening. The pipeline freezes both the envelope and unchanged wire;
+continuation verifies the exact envelope and policy before dispatch, including
+the completed-pipeline shortcut. SharedCompilation validates the retained
+opening before importing or continuing the protected root. No controller
+source, protocol, grant or capability changes. The hosted fixture models one
+protected compiler import and executes the transferred GCC driver; this is
+not native protected execution evidence.
+
+## Mixed-lineage transfer v2 (custody only on the next Host)
+
+A descendant of a v1 adoption exports the original selected manifest bytes,
+selected root stream, canonical multi-root bundle and required immutable
+artifacts. The schema-2 image-build-generation-transfer-v2 envelope adds
+lineage_roots in exact order: local predecessor generation roots, selected
+local generation root, original adopted historical root. It does not carry
+old physical predecessor root copies. Inspect walks the local predecessor
+chain using the canonical toolchain-manifest and compiler-adoption materials,
+checks every root's original scope, package and assembly evidence, original
+adopted exact record set/graph digest, and required-reference precedence across
+the full bundle. Historical receipt evidence is not current authority.
+A v2 import retains the entire closure and explicit root set in the local
+intent and custody receipt; recovery reopens the complete graph. A new
+destination cannot adopt v2 yet: multi-origin adoption and reapproval rules
+require independent review. Do not infer local authority from historical
+receipt material. Existing v1 envelopes and receipts retain their original
+format.
+
+## Retention contract
+
+portable_retention.protected_generations(state) is a read-only fail-closed
+inventory for the reclamation owner, called under the Image-build lock.
+It protects verified imports (including inactive imports), active selections
+and unfinished pipeline inputs, refuses unresolved or inconsistent import
+custody, and requires the original imported root to remain present while
+local descendants refer to it. Local predecessor graphs do not require extra
+physical root copies. All verified imports remain pinned until a separately
+reviewed retirement contract exists. The destructive owner must union this
+inventory with live controller, runtime and other protection references and
+coordinate the writer fence. No destructive reclaimer is implemented here;
+external enforcement is an integration prerequisite, not an existing guarantee.
+
+## CLI (source review candidate)
+
+Use python -m zog.image_build with explicit --package-dir and --state-dir.
+Supply --provenance-config with the selected local Provenance configuration
+(schema 2, canonical generation contract). For adoption/selection/build
+choose --integrity-policy development; --compiler-adoption supplies a
+separately authorized JSON configuration containing exactly generation and
+approval_id. It must come from the independent owner authority, never the
+incoming transfer or a caller reading the journal and approving itself.
+Controller execution still needs the separately selected --controller-config.
+
+Commands (use --help for exact argument syntax):
+* generation-export GENERATION METADATA ROOT_STREAM --source-owner UID:GID
+  [--include-archives]
+* generation-inspect METADATA --expected-transfer-id ID --source-host HOST
+  --source-project PROJECT --architecture ARCH
+* generation-import METADATA ROOT_STREAM --expected-transfer-id ID
+  --source-host HOST --source-project PROJECT --destination-owner UID:GID
+* generation-recover / generation-retire GENERATION --expected-transfer-id ID
+  --destination-owner UID:GID
+* generation-adoption-inspect GENERATION --expected-transfer-id ID
+  --destination-owner UID:GID --controller-peer UID:GID
+  --installation-evidence DESCRIPTOR_JSON
+* generation-adopt GENERATION --approval APPROVAL_JSON --expected-approval-id ID
+* generation-select GENERATION (verification only, no activation)
+* generation-lineage GENERATION (explicit approved multi-root report)
+* generation-retention (protection inventory, no deletion)
+* plan-shared GENERATION_PATH TARGETS and build GENERATION_PATH TARGETS
+  --shared-open-plan PLAN_JSON use the adopted plan envelope in shared mode.
+
+ROOT_STREAM may be a new binary file outside the source Project or '-' for
+stdout on export/stdin on import. Export metadata and independent expected
+identity must be available before import starts; if transferring a stream
+before its final descriptor is available, the transport needs its own bounded
+spool. The CLI does not retain an automatic extra TAR. JSON export report
+goes to stderr when stdout carries the binary stream. Explicit source and
+destination UID:GID and controller peer selections are never inferred or
+assigned.
+
+## Remaining production gates
+
+Native acceptance, actual installed identity and independent approval
+distribution, real Fonts compatibility, external retention enforcement,
+boot/backing reapproval and multi-origin adoption remain open. No direct
+imported activation or remote adopted compiler execution. No live Host
+operations or changes to the accepted PR45 tuple.
