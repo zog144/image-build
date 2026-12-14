@@ -119,6 +119,11 @@ class PipelineMixin:
         for path in (self.state / 'image-build' / 'attempts').glob('*/status.json'):
             if json.loads(path.read_text())['status'] in ('running', 'pending'):
                 raise ImageBuildError(f'unfinished attempt {path.parent}; use its pipeline resume identity')
+        if lineage is not None:
+            # Adopted pipelines own distinct output identities. No previous
+            # generation can be reused by a newly allocated pipeline.
+            from .portable_import import _capacity
+            _capacity(self,self.state/"image-build/generations")
         from .cleanup import abandoned_workspaces
         abandoned_workspaces(self, apply=True, locked=True)
         if shared_open_plan is not None:
