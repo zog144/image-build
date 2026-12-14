@@ -22,6 +22,7 @@ from .metadata import identity
 from .portable_root import CHUNK, FORMAT as ROOT_FORMAT, write_root, receive_root, validate_descriptor
 
 FORMAT_VERSION = "image-build-generation-transfer-v1"
+LINEAGE_FORMAT = "image-build-generation-transfer-v2"
 MAX_MANIFEST = 256 * 1024 * 1024
 MAX_ENVELOPE = 32 * 1024 * 1024
 
@@ -203,6 +204,106 @@ def _graph(manifest, bundle, scope):
     return report, root, inputs
 
 
+def _subgraph(bundle, key):
+    from zog.build_record.model import references
+    records, pending = {}, [key]
+    while pending:
+        current = pending.pop()
+        if current in records:
+            continue
+        row = bundle["records"][current]
+        records[current] = row
+        pending.extend(target for target, _ in references(row))
+    return dict(schema_version=1, roots=[key], records=records)
+
+
+def _lineage_graph(manifest, bundle, scope, directory):
+    """Validate historical evidence, never replay the prior adoption approval.
+
+    v2 covers a first migration followed by local descendants. A second
+    migration's adoption is deliberately a separate future authority review.
+    """
+    from zog.build_record import inspect, canonical
+    report = inspect(bundle)
+    binding = manifest["inputs"]["compiler_lineage"]
+    base_keys = {"schema","adopted_generation","approval_id","adoption_receipt",
+                 "provenance_root","manifest_sha256","local_roots"}
+    if set(binding) != base_keys or binding["schema"] != 1:
+        _fail("invalid descendant lineage binding")
+    prefix = binding["local_roots"]
+    if not isinstance(prefix,list) or len(set(prefix)) != len(prefix):
+        _fail("invalid descendant predecessor roots")
+    local = prefix + [manifest["build_record"]["record"]]
+    original = binding["provenance_root"]
+    roots = local + [original]
+    if (len(set(roots)) != len(roots) or bundle["roots"] != roots
+            or report["missing_records"] or set(report["records"]) != set(bundle["records"])):
+        _fail("incomplete or extraneous mixed lineage closure")
+    records = bundle["records"]
+    def asset(a):
+        return _json(_read(directory / a["digest"][7:], MAX_MANIFEST))
+    def material(data, name):
+        matches = [a for a in data["materials"] if a["name"] == name]
+        if len(matches) != 1:
+            _fail("missing or ambiguous lineage material: " + name)
+        return asset(matches[0])
+    current = manifest
+    historical_receipt = None
+    for i in range(len(local)-1,-1,-1):
+        key = local[i]
+        if current["build_record"]["record"] != key:
+            _fail("lineage predecessor pointer differs")
+        part = _subgraph(bundle,key)
+        _, root, inputs = _graph(current,part,scope)
+        _evidence(current,part,root,inputs,directory)
+        expected = dict(binding,local_roots=local[:i])
+        evidence = material(inputs,"compiler-adoption.json")
+        if (current["inputs"].get("compiler_lineage") != expected
+                or evidence["lineage"] != expected
+                or identity(evidence["receipt"]) != binding["adoption_receipt"]):
+            _fail("historical adoption material differs")
+        receipt = evidence["receipt"]
+        if historical_receipt is not None and receipt != historical_receipt:
+            _fail("historical adoption receipt substitution")
+        historical_receipt = receipt
+        prior = None
+        for installed in root["packages"]:
+            output = records[installed["output"]]["data"]
+            start = records[output["attempt"]]["data"]
+            captured = records[start["inputs"]]["data"]
+            if material(captured,"compiler-adoption.json") != evidence:
+                _fail("historical package adoption material differs")
+            predecessor = material(captured,"toolchain-manifest.json")
+            if prior is not None and prior != predecessor:
+                _fail("historical compiler manifest disagreement")
+            prior = predecessor
+        if prior is None or prior["generation"] != current["inputs"]["toolchain"]:
+            _fail("historical compiler predecessor missing")
+        prior_scope = scope if i else _scope(historical_receipt["approval"]["subject"]["source_scope"])
+        current = _manifest(canonical(prior),prior_scope,manifest["inputs"]["architecture"])
+    if (current["generation"] != binding["adopted_generation"]
+            or current["build_record"]["record"] != original
+            or "compiler_lineage" in current["inputs"]):
+        _fail("unsupported or changed original lineage")
+    receipt = historical_receipt
+    subject = receipt["approval"]["subject"]
+    if (receipt["kind"] != "portable-generation-adoption-receipt-v1"
+            or receipt["approval_id"] != binding["approval_id"]
+            or identity(receipt["approval"]) != binding["approval_id"]
+            or subject["destination_scope"] != scope
+            or subject["generation"] != binding["adopted_generation"]
+            or subject["provenance_root"] != original
+            or subject["manifest_sha256"] != binding["manifest_sha256"]):
+        _fail("historical adoption subject differs")
+    part = _subgraph(bundle,original)
+    if (sorted(part["records"]) != subject["record_ids"]
+            or _hash(canonical(part)) != subject["graph_sha256"]):
+        _fail("historical adopted closure differs")
+    _,root,inputs = _graph(current,part,_scope(subject["source_scope"]))
+    _evidence(current,part,root,inputs,directory)
+    return report
+
+
 def _catalog(bundle, include_archives):
     # Exemption is by exact reference role, not filename or digest alone.
     required, archive_only, sizes = verification_requirements(bundle, development=True)
@@ -280,16 +381,21 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
         raw = _read(selected / "manifest.json", MAX_MANIFEST)
         architecture = _json(raw)["inputs"]["architecture"]
         m = _manifest(raw, scope, architecture)
-        if "compiler_lineage" in m["inputs"]:
-            _fail("mixed-lineage descendant re-export is not yet supported")
+        mixed = "compiler_lineage" in m["inputs"]
         # Original captured digests are checked inline in write_root, not by
         # a second filesystem content pass during this metadata selection.
         selection = read_selection(selected, integrity_policy=DEVELOPMENT)
         if selection.manifest != m:
             _fail("original manifest changed")
-        bundle = p.store.bundle([m["build_record"]["record"]])
-        report, root, inputs = _graph(m, bundle, scope)
-        p.verify_scope(bundle)
+        if mixed:
+            from .portable_adoption import selection_lineage
+            lineage = selection_lineage(builder,selection)
+            bundle = p.store.bundle(lineage["local_roots"] + [lineage["provenance_root"]])
+            _lineage_graph(m,bundle,scope,p.root / "artifacts")
+        else:
+            bundle = p.store.bundle([m["build_record"]["record"]])
+            report, root, inputs = _graph(m, bundle, scope)
+            p.verify_scope(bundle)
         from zog.build_record import canonical
         raw_bundle = canonical(bundle)
         catalog = _catalog(bundle, include_archives)
@@ -301,7 +407,10 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
                 if a["transfer"] == "included":
                     name = a["digest"][7:]
                     _copy_asset(p.root / "artifacts" / name, artifacts / name, a)
-            _evidence(m, bundle, root, inputs, artifacts)
+            if mixed:
+                _lineage_graph(m,bundle,scope,artifacts)
+            else:
+                _evidence(m, bundle, root, inputs, artifacts)
             sync_directory(artifacts)
             descriptor = write_root(selection.root, root_stream, m["outputs"], source_owner=source_owner)
             if _read(selected / "manifest.json", MAX_MANIFEST) != raw:
@@ -312,6 +421,8 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
                         manifest_sha256=_hash(raw), manifest_identity=identity(m),
                         graph_sha256=_hash(raw_bundle), provenance_root=m["build_record"]["record"],
                         root=descriptor, include_archives=include_archives, artifacts=catalog)
+            if mixed:
+                body.update(schema=2,kind=LINEAGE_FORMAT,lineage_roots=bundle["roots"])
             transfer = dict(body, transfer_id=identity(body))
             _write(pending / "manifest.json", raw)
             _write(pending / "records.json", raw_bundle)
@@ -342,11 +453,12 @@ def _inspect(directory, *, expected_id, scope, architecture):
         _fail("unexpected transfer metadata files")
     transfer = _json(_read(directory / "transfer.json", MAX_ENVELOPE))
     body = {k: v for k, v in transfer.items() if k != "transfer_id"}
-    if (set(body) != {"schema", "kind", "source_scope", "architecture", "generation",
+    mixed = body.get("kind") == LINEAGE_FORMAT
+    if (set(body) != ({"schema", "kind", "source_scope", "architecture", "generation",
                       "original_policy", "manifest_sha256", "manifest_identity",
-                      "graph_sha256", "provenance_root", "root", "include_archives", "artifacts"}
+                      "graph_sha256", "provenance_root", "root", "include_archives", "artifacts"} | ({"lineage_roots"} if mixed else set()))
             or transfer["transfer_id"] != expected_id or identity(body) != expected_id
-            or type(body["schema"]) is not int or body["schema"] != 1 or body["kind"] != FORMAT_VERSION
+            or type(body["schema"]) is not int or body["schema"] != (2 if mixed else 1) or body["kind"] != (LINEAGE_FORMAT if mixed else FORMAT_VERSION)
             or body["source_scope"] != scope or body["architecture"] != architecture
             or type(body["include_archives"]) is not bool):
         _fail("unauthorized or incompatible transfer envelope")
@@ -364,7 +476,13 @@ def _inspect(directory, *, expected_id, scope, architecture):
     bundle = loads(raw_bundle, MAX_BUNDLE_BYTES)
     if _hash(raw_bundle) != body["graph_sha256"] or raw_bundle != canonical(bundle):
         _fail("canonical closure bytes differ")
-    report, root, inputs = _graph(m, bundle, scope)
+    if mixed != ("compiler_lineage" in m["inputs"]):
+        _fail("transfer lineage format differs")
+    if mixed:
+        if bundle["roots"] != body["lineage_roots"]:
+            _fail("transfer lineage roots differ")
+    else:
+        report, root, inputs = _graph(m,bundle,scope)
     catalog = _catalog(bundle, body["include_archives"])
     if catalog != body["artifacts"]:
         _fail("transfer artifact coverage differs from canonical roles")
@@ -381,7 +499,10 @@ def _inspect(directory, *, expected_id, scope, architecture):
     if statuses != {a["digest"]: ("verified" if a["transfer"] == "included" else "not-provided")
                     for a in catalog}:
         _fail("required provenance artifact missing or changed")
-    _evidence(m, bundle, root, inputs, artifacts)
+    if mixed:
+        _lineage_graph(m,bundle,scope,artifacts)
+    else:
+        _evidence(m,bundle,root,inputs,artifacts)
     return dict(transfer=transfer, manifest=m, original_manifest=raw, bundle=bundle,
                 provenance_report=verified, root_verification="not-checked",
                 adoption="not-adopted")
