@@ -61,6 +61,8 @@ class PipelineMixin:
         default_diagnostics=self.integrity_policy=='full' and self.compilation_environment=='shared'
         if self.dependency_diagnostics!=default_diagnostics:
             policy=dict(policy or {},dependency_diagnostics=self.dependency_diagnostics)
+        if self.compiler_adoption is not None:
+            policy=dict(policy or {},compiler_adoption=self.compiler_adoption)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -78,7 +80,9 @@ class PipelineMixin:
     def _prepare_pipeline(self, operation, selection, *, owner=None, shared_open_plan=None, **arguments):
         from .cleanup import validate_cleanup_mounts
         validate_cleanup_mounts(self.state)
-        self._require_selection_policy(selection)
+        lineage = self._require_selection_policy(selection)
+        if lineage is not None and (operation != 'image' or shared_open_plan is not None):
+            raise ImageBuildError('adopted compiler requires isolated ordinary image pipeline')
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:
@@ -130,6 +134,8 @@ class PipelineMixin:
                       selection=str(Path(selection.root).resolve().parent),
                       arguments=arguments, recipes=inventory(directory / 'package'),
                       policy=self._policy(), source_pins=identity(pins), attempts={}, status='prepared')
+        if lineage is not None:
+            record['compiler_lineage']=lineage
         if shared_open_plan is not None:
             record['shared_open_plan']=shared_open_plan
         if owner is not None:
@@ -189,11 +195,19 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline monthly pin identity changed')
         if record['policy'] != self._policy():
             raise ImageBuildError('pipeline execution policy changed')
+        if record.get('compiler_lineage') is not None or self.compiler_adoption is not None:
+            # Do not let the one-shot remote selection or completed-pipeline
+            # shortcut bypass the retained compiler admission boundary.
+            selected = self._select(record['selection'])
+            if self._selection_lineage(selected) != record.get('compiler_lineage'):
+                raise ImageBuildError('pipeline compiler lineage changed')
+            _validated_selection = selected
         if record['status'] == 'complete':
             return self._verify_generation(self._select(self.state / 'image-build' / 'generations' / record['generation']))
         old_packages = self.package_dir
         self.package_dir = directory / 'package'
         self._pipeline_path, self._pipeline_record = directory, record
+        self._compiler_lineage = record.get('compiler_lineage')
         try:
             record['status'] = 'running'
             write_json(directory / 'pipeline.json', record)
@@ -237,6 +251,7 @@ class PipelineMixin:
         finally:
             self.package_dir = old_packages
             self._pipeline_path = self._pipeline_record = None
+            self._compiler_lineage = None
 
     def _pipeline_candidate(self, kind):
         record = self._pipeline_record
