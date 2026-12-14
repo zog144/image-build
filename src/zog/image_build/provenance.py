@@ -385,6 +385,50 @@ class Provenance:
             ['Legacy output: no captured producing attempt; no current pins/recipes substituted.'])
         return dict(output=output,result=None)
 
+    def _check_adopted_package_producer(self, package_dir, binding, result, expected):
+        """Reopen the durable *local* attempt intents, not just equal outputs."""
+        from zog.build_record.model import record_id
+        from .portable_generation import _read, _json, MAX_ENVELOPE
+        from .portable_adoption import _material
+        lineage=result["inputs"]["compiler_lineage"]
+        def record(name):
+            return _json(_read(package_dir/name,MAX_ENVELOPE))
+        try:
+            prepared=record("provenance-preparing.json")
+            captured=self.store.get(binding["inputs"])
+            materials=captured["data"]["materials"]
+            matches=[a for a in materials if a["name"]=="compiler-adoption.json"]
+            if len(matches)!=1:
+                raise ImageBuildError("missing exact package adoption material")
+            asset=matches[0]
+            evidence=_json(_read(self.root/"artifacts"/asset["digest"][7:],MAX_ENVELOPE))
+            receipt=evidence["receipt"]
+            if (record_id(prepared)!=binding["prepared"]
+                    or self.store.get(binding["prepared"])!=prepared
+                    or prepared["kind"]!="attempt-start"
+                    or prepared["data"]["attempt_id"]!=expected
+                    or prepared["data"]["inputs"]!=binding["inputs"]
+                    or captured["kind"]!="build-inputs"
+                    or captured["data"]["package"]!=package_dir.name
+                    or binding["owner_inputs"]!=identity(result["inputs"])
+                    or captured["data"]["options"].get("owner_inputs")!=binding["owner_inputs"]
+                    or evidence["lineage"]!=lineage
+                    or identity(receipt)!=lineage["adoption_receipt"]
+                    or receipt["approval_id"]!=lineage["approval_id"]
+                    or _material(self,receipt,lineage)!=asset):
+                raise ImageBuildError("canonical package producing attempt or adoption material differs")
+            if binding.get("result"):
+                final=record("provenance-finalizing.json")
+                if (record_id(final)!=binding["result"]
+                        or self.store.get(binding["result"])!=final
+                        or final["kind"]!="attempt-result"
+                        or final["data"]["attempt"]!=binding["prepared"]
+                        or final["data"]["outputs"]!=[binding["output"]]
+                        or final["data"]["outcome"]!="succeeded"):
+                    raise ImageBuildError("canonical package finalization intent differs")
+        except (OSError,KeyError,TypeError,ValueError) as error:
+            raise ImageBuildError("canonical package producing evidence unavailable") from error
+
     def finish(self, package_dir, *, result=None, outcome=None, summary=None):
         path=package_dir/'provenance.json'
         binding=self._binding(path)
@@ -392,6 +436,8 @@ class Provenance:
         if (binding.get('attempt_id') != expected or binding.get('package') != package_dir.name
                 or binding.get('build_id') != 'attempt:'+package_dir.parent.parent.name):
             raise ImageBuildError('package producing identity differs from owner')
+        if result is not None and result['inputs'].get('compiler_lineage') is not None:
+            self._check_adopted_package_producer(package_dir,binding,result,expected)
         if binding.get('result'):
             bundle=self._verify([binding['result']])
             final=bundle['records'][binding['result']]
