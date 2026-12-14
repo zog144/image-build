@@ -288,14 +288,19 @@ def adopt(builder, generation, *, approval, expected_approval_id):
 
 
 def _reapproval_idle(builder,generation):
-    """Initial migration only: no descendants or unresolved local execution.
+    """Permit only settled local work; controller/runtime fence is external.
 
-    This is a producer journal check, not a controller/runtime writer fence.
-    Independent authority must reconcile controller state before invoking it.
+    Successful generations and their exact completed producing attempts are
+    historical evidence, not unresolved execution. Verify them without
+    treating the old approval as current permission.
     """
     base = builder.state/"image-build"
     from .cleanup import validate_cleanup_mounts
+    from .portable_retention import protected_generations
+    from .engine import read_selection
     validate_cleanup_mounts(builder.state)
+    protected_generations(builder.state)
+    completed = set()
     for name in ("pipelines","attempts","generations","publication"):
         area = base/name
         if not _present(area):
@@ -308,19 +313,47 @@ def _reapproval_idle(builder,generation):
             if name=="publication":
                 _fail("reapproval requires no pending publication")
             if name=="generations":
-                manifest = _json(_read(folder/"manifest.json",MAX_MANIFEST))
-                if manifest["inputs"].get("compiler_lineage",{}).get("adopted_generation")==generation:
-                    _fail("reapproval with existing adopted descendants is not supported")
-            elif name=="pipelines":
+                # protected_generations already validates historical ancestry.
+                continue
+            if name=="pipelines":
                 record = _read_json(folder/"pipeline.json")
-                if record.get("pipeline_id")!=folder.name or record.get("status")!="released" or record.get("released") is not True:
-                    _fail("reapproval requires terminal released pipelines")
-            elif _read_json(folder/"status.json").get("status")!="released":
-                _fail("reapproval requires terminal released attempts")
+                if record.get("pipeline_id")!=folder.name:
+                    _fail("reapproval pipeline identity differs")
+                if record.get("status")=="released" and record.get("released") is True:
+                    continue
+                lineage = record.get("compiler_lineage") or {}
+                if (record.get("status")!="complete" or record.get("released")
+                        or lineage.get("adopted_generation")!=generation):
+                    _fail("reapproval requires terminal released pipelines or exact completed adopted pipelines")
+                output = read_selection(base/"generations"/_hex(record["generation"]),integrity_policy=DEVELOPMENT)
+                builder._verify_adopted_pipeline_output(record,output,terminal=True)
+                if set(record["attempts"])!={"image"}:
+                    _fail("reapproval completed pipeline attempt differs")
+                attempt=record["attempts"]["image"]
+                if attempt in completed:
+                    _fail("reapproval completed attempt is ambiguous")
+                if record.get("shared_open_plan") is not None:
+                    release=_read_json(base/"attempts"/attempt/"shared-compilation/release.json")
+                    request=release.get("request",{})
+                    response=release.get("receipt",{})
+                    if (request.get("operation")!="release" or request.get("reason")!="complete"
+                            or request.get("root_id")!=record["shared_open_plan"]["root_id"]
+                            or release.get("request_id")!=identity(request)
+                            or response.get("root_id")!=request["root_id"]
+                            or response.get("request_id")!=release["request_id"]
+                            or response.get("state")!="released"):
+                        _fail("reapproval completed shared release differs")
+                completed.add(attempt)
+            else:
+                status = _read_json(folder/"status.json")
+                if status.get("status")=="released":
+                    continue
+                if status.get("status")!="complete" or folder.name not in completed:
+                    _fail("reapproval requires terminal released attempts or exact completed adopted attempts")
 
 
 def reapprove(builder, generation, *, approval, expected_approval_id):
-    """Append explicit fresh approval before any adopted descendants exist.
+    """Append explicit fresh permission for unchanged custody and settled work.
 
     Caller is independently authorized and must provide current installation
     evidence, a reconciled controller/runtime fence and protected expected ID.
@@ -340,6 +373,8 @@ def reapprove(builder, generation, *, approval, expected_approval_id):
             sync_directory(op/"reapprovals")
             sync_directory(op)
             return receipt
+        if len(chain)>=64:
+            _fail("reapproval history limit reached")
         predecessor = chain[-1]
         if (approval["predecessor_approval_id"]!=predecessor["approval_id"]
                 or approval["predecessor_receipt"]!=identity(predecessor)):
@@ -372,9 +407,9 @@ def reapprove(builder, generation, *, approval, expected_approval_id):
         return receipt
 
 
-def _accepted(builder, generation, expected_approval_id):
+def _accepted(builder, generation, expected_approval_id, *, chain=None):
     op = builder.state / "image-build/imports" / _hex(generation)
-    receipt = _receipt_chain(op)[-1]
+    receipt = (chain if chain is not None else _receipt_chain(op))[-1]
     if receipt["approval_id"] != expected_approval_id:
         _fail("destination adoption receipt differs or approval superseded")
     subject = _reobserve(builder, generation, receipt["approval"], expected_approval_id,
@@ -397,9 +432,10 @@ def verify_lineage(builder, local_roots, *, adopted_generation, expected_approva
                                       expected_approval_id=expected_approval_id)
 
 
-def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id):
+def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id, _observation=None):
     """Internal entry: caller owns Project lock (or read-only inspection)."""
-    receipt, subject = _accepted(builder, adopted_generation, expected_approval_id)
+    receipt, subject = (_accepted(builder, adopted_generation, expected_approval_id)
+                        if _observation is None else _observation)
     p = builder.provenance
     original_root = subject["provenance_root"]
     original = p.store.bundle([original_root])
@@ -484,7 +520,18 @@ def capture_material(p, receipt, binding):
     return p._bytes("compiler-adoption.json", dict(receipt=receipt, lineage=binding))
 
 
-def _check_local_root(p, key, receipt, base, prefix):
+def _historical_binding(chain, binding, prefix):
+    """Find immutable producing receipt, never grant current admission."""
+    if not isinstance(binding,dict):
+        _fail("descendant compiler lineage missing")
+    for index, receipt in enumerate(chain):
+        base = _base_lineage(receipt,receipt["approval"]["subject"])
+        if binding == dict(base,local_roots=prefix):
+            return index, receipt
+    _fail("descendant compiler lineage differs from retained approval history")
+
+
+def _check_local_root(p, key, chain, prefix):
     """Require a local assembly with exact immutable adoption material."""
     root = p.store.get(key)
     if root["kind"] != "development-generation" or root["data"]["integrity_policy"] != DEVELOPMENT:
@@ -498,10 +545,10 @@ def _check_local_root(p, key, receipt, base, prefix):
     start = p.store.get(result["attempt"])["data"]
     inputs = p.store.get(start["inputs"])["data"]
     recipe = _json(_read(p.root / "artifacts" / inputs["recipe"]["digest"][7:], MAX_MANIFEST))
-    binding = dict(base, local_roots=prefix)
     owner_inputs = recipe["owner_inputs"]
-    if (owner_inputs.get("compiler_lineage") != binding
-            or identity(owner_inputs) != owner[2]
+    binding = owner_inputs.get("compiler_lineage")
+    epoch, receipt = _historical_binding(chain,binding,prefix)
+    if (identity(owner_inputs) != owner[2]
             or inputs["options"].get("owner_generation") != owner[2]
             or _material(p, receipt, binding) not in inputs["materials"]):
         _fail("descendant assembly adoption material or lineage differs")
@@ -515,7 +562,7 @@ def _check_local_root(p, key, receipt, base, prefix):
         captured = p.store.get(prepared["inputs"])["data"]
         if _material(p, receipt, binding) not in captured["materials"]:
             _fail("descendant package adoption material differs")
-    return owner_inputs
+    return owner_inputs, epoch
 
 
 def selection_lineage(builder, selection, *, publication_candidate=False):
@@ -530,7 +577,8 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     if builder.integrity_policy != DEVELOPMENT:
         _fail("adopted compiler integration currently requires development execution")
     generation, aid = cfg["generation"], cfg["approval_id"]
-    receipt, subject = _accepted(builder, generation, aid)
+    chain = _receipt_chain(builder.state / "image-build/imports" / generation)
+    receipt, subject = _accepted(builder, generation, aid, chain=chain)
     base = _base_lineage(receipt, subject)
     area = "generations"
     if publication_candidate and selection.generation != generation:
@@ -559,15 +607,16 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     if selection.generation == generation:
         if hashlib.sha256(raw).hexdigest() != subject["manifest_sha256"]:
             _fail("adopted compiler original manifest differs")
-        _verify_lineage_locked(builder, [], adopted_generation=generation, expected_approval_id=aid)
+        _verify_lineage_locked(builder, [], adopted_generation=generation, expected_approval_id=aid,
+                               _observation=(receipt,subject))
         return dict(base, local_roots=[])
     binding = selection.manifest["inputs"].get("compiler_lineage")
     if not isinstance(binding, dict) or set(binding) != set(base) | {"local_roots"}:
         _fail("descendant compiler lineage missing")
     prefix = binding["local_roots"]
-    if (not isinstance(prefix, list) or len(set(prefix)) != len(prefix)
-            or binding != dict(base, local_roots=prefix)):
+    if not isinstance(prefix, list) or len(set(prefix)) != len(prefix):
         _fail("descendant compiler lineage differs")
+    _historical_binding(chain,binding,prefix)
     # Descendant selection is still an ordinary destination-owned generation:
     # validate the complete local pointer, package bindings and root inventory.
     from .generation_provenance import verify_development
@@ -576,13 +625,16 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     roots = prefix + [key]
     if len(set(roots)) != len(roots):
         _fail("descendant compiler lineage cycle")
-    _verify_lineage_locked(builder, roots, adopted_generation=generation, expected_approval_id=aid)
+    _verify_lineage_locked(builder, roots, adopted_generation=generation, expected_approval_id=aid,
+                           _observation=(receipt,subject))
     previous = generation
+    previous_epoch = -1
     for index, root in enumerate(roots):
-        inputs = _check_local_root(builder.provenance, root, receipt, base, roots[:index])
-        if inputs.get("toolchain") != previous:
-            _fail("descendant compiler predecessor differs")
+        inputs, epoch = _check_local_root(builder.provenance, root, chain, roots[:index])
+        if inputs.get("toolchain") != previous or epoch < previous_epoch:
+            _fail("descendant compiler predecessor or approval epoch differs")
         previous = identity(inputs)
+        previous_epoch = epoch
     if previous != selection.generation:
         _fail("descendant compiler root identity differs")
     return dict(base, local_roots=roots)
