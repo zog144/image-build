@@ -19,6 +19,8 @@ def test_actual_publisher_pending_and_verifier_hold(tmp_path):
     root=Path("/etc/zog/compiler-adoption")
     verifier=Path("/usr/libexec/zog/compiler-installation-verify-current")
     assert not root.exists() and not verifier.exists()
+    # Disposable runner: make the protected parent exist, not the verifier.
+    subprocess.run(["sudo","install","-d","-o","root","-g","root","-m","0755",str(verifier.parent)],check=True)
     subprocess.run(["sudo","install","-d","-o","root","-g","root","-m","0755",str(root)],check=True)
     evidence=Path("/etc/zog")/("portable-integration-"+uuid.uuid4().hex)
     subprocess.run(["sudo","install","-d","-o","root","-g","root","-m","0755",str(evidence)],check=True)
@@ -69,7 +71,7 @@ def test_actual_publisher_pending_and_verifier_hold(tmp_path):
                    cwd=tmp_path,env=env,capture_output=True,text=True)
     assert read.returncode!=0 and "wrong phase" in read.stderr,read.stderr
     refused=publisher("complete")
-    assert refused.returncode!=0 and str(verifier) in refused.stderr,refused.stderr
+    assert refused.returncode!=0 and verifier.name in refused.stderr,refused.stderr
     assert json.loads((root/"current.json").read_bytes())==pending
     assert not (b.state/"image-build/imports"/source.generation/"adoption.json").exists()
     assert not (b.state/"image-build/active").exists()
