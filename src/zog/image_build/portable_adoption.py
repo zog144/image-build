@@ -10,6 +10,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 from pathlib import Path
 
 from .artifact_roles import artifact_occurrences, verification_requirements
@@ -327,6 +328,8 @@ def reapprove(builder, generation, *, approval, expected_approval_id):
     """
     with builder.locked():
         subject = _approval(approval,expected_approval_id)
+        if builder.adoption_authority is not None:
+            builder.adoption_authority.recheck(phase="pending",approval=approval,approval_id=expected_approval_id)
         if approval["kind"]!=REAPPROVAL:
             _fail("explicit reapproval document required")
         op = builder.state/"image-build/imports"/_hex(generation)
@@ -351,10 +354,21 @@ def reapprove(builder, generation, *, approval, expected_approval_id):
         path = folder/(predecessor["approval_id"]+".json")
         if _present(path):
             _fail("conflicting reapproval history")
-        # Atomic publication; the original adoption.json is never overwritten.
-        # Any interrupted .pending file leaves selection on HOLD, not rollback.
-        write_json(path,receipt)
-        sync_directory(op)
+        # Stage outside the authoritative chain. A crash before the link
+        # leaves only a non-authoritative scratch file; after the link the
+        # exact retry reconciles directory durability. Never overwrite.
+        fd,temporary=tempfile.mkstemp(prefix=".reapproval-prepared-",dir=op)
+        try:
+            with os.fdopen(fd,"w") as stream:
+                json.dump(receipt,stream,sort_keys=True,indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(temporary,path)
+            sync_directory(folder)
+        finally:
+            os.unlink(temporary)
+            sync_directory(op)
         return receipt
 
 
