@@ -42,6 +42,24 @@ def _read_record(path, limit):
         _fail("unreadable retained record: " + str(path) + ": " + str(error))
 
 
+def _canonical_bundle(base, roots):
+    from zog.build_record import Store
+    try:
+        records = _directory(base / "build-record" / "records")
+        return Store(records).bundle(roots)
+    except Exception as error:
+        raise ImageBuildError("generation retention: canonical lineage unavailable: " + str(error)) from error
+
+
+def _verify_descendant(base, manifest, roots, scope):
+    from .portable_generation import _lineage_graph
+    try:
+        bundle = _canonical_bundle(base, roots)
+        _lineage_graph(manifest,bundle,scope,_directory(base / "build-record" / "artifacts"))
+    except Exception as error:
+        raise ImageBuildError("generation retention: descendant canonical lineage differs: " + str(error)) from error
+
+
 def protected_generations(state):
     """Return a conservative set; malformed or unresolved custody fails closed.
 
@@ -108,6 +126,13 @@ def protected_generations(state):
                 raw = _read(custody / "manifest.json", MAX_MANIFEST)
                 if hashlib.sha256(raw).hexdigest() != intent.get("manifest_sha256"):
                     _fail("import original manifest differs")
+                from zog.build_record import canonical
+                roots = intent.get("lineage_roots",[intent["provenance_root"]])
+                if intent.get("lineage_roots") != transfer.get("lineage_roots"):
+                    _fail("import lineage root set differs")
+                bundle = _canonical_bundle(base, roots)
+                if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
+                    _fail("import canonical graph differs")
                 protected.add(gen)
                 verified_imports.add(gen)
                 adoption_path = op / "adoption.json"
@@ -197,4 +222,7 @@ def protected_generations(state):
                         or len(roots)!=len(set(roots))
                         or lineage != dict(base_lineage,local_roots=roots)):
                     _fail("descendant adoption lineage differs")
+                pointer = m["build_record"]
+                _verify_descendant(base,m,roots+[pointer["record"],lineage["provenance_root"]],
+                                   [pointer["host_id"],pointer["project_id"]])
     return protected
