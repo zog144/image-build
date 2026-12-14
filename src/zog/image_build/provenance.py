@@ -315,6 +315,10 @@ class Provenance:
         recipe = self._bytes('resolved-recipe.json',dict(files=recipe_files,resolved=resolved))
         materials = recipe_files + [self._file('prepared-root.json',package_dir/'prepared.json'),
                                    self._bytes('toolchain-manifest.json',toolchain.manifest)]
+        lineage = inputs.get('compiler_lineage')
+        if lineage is not None:
+            from .portable_adoption import capture_material, receipt_for_binding
+            materials.append(capture_material(self, receipt_for_binding(builder,lineage), lineage))
         bindings = []
         for name in dependencies:
             dep = built[name].get('provenance')
@@ -339,6 +343,8 @@ class Provenance:
             environment={k:v for k,v in environment.items() if k in ENVIRONMENT},materials=materials,dependencies=bindings),input_gaps)
         previous = self.retry_of.get(package.name)
         if previous:
+            # Retry is a new local attempt, not an adopted historical retry.
+            self.verify_scope(self.store.bundle([previous]))
             prior=self.store.get(previous)
             if prior['kind'] != 'attempt-result' or prior['data']['outcome'] not in ('failed','cancelled'):
                 raise ImageBuildError('retry must name a final failed/cancelled result')
