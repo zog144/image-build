@@ -41,3 +41,23 @@ def test_exact_xcb_plan_and_runtime_composition_boundary(tmp_path):
     # A normal image composition is exactly the runtime closure of selected
     # targets, not its toolchain root plus those outputs.
     assert "gcc-final" not in runtime and "xcb-proto-final" not in runtime
+
+
+def test_core_then_xcb_util_retains_existing_membership(tmp_path):
+    if not os.environ.get("ZOG_XCB_MONTHLY_PIN"):
+        pytest.skip("independently pinned XCB monthly catalogue not supplied")
+    pin=Path(os.environ["ZOG_XCB_MONTHLY_PIN"])
+    assert hashlib.sha256(pin.read_bytes()).hexdigest()==PIN_SHA
+    core=ast.literal_eval((ROOT/"bootstrap/graphics-xcb.py").read_text())
+    support=ast.literal_eval((ROOT/"bootstrap/graphics-xcb-i3-support.py").read_text())
+    util=next(row for row in support["stages"] if row["id"]=="xcb-util-final")
+    _,packages=materialize(ROOT/"package",core["stages"]+[util],tmp_path/"recipes",
+                           pin_date="2026-10-01",monthly_pin_path=pin)
+    assert order(packages,core["targets"])==XCB
+    assert order(packages,core["targets"],runtime_only=True)==XCB
+    assert order(packages,["xcb-util-final"])==("xcb-util-final",)
+    assert order(packages,["xcb-util-final"],runtime_only=True)==("xcb-util-final",)
+    build=packages["xcb-util-final"].steps
+    assert "xcb" in json.dumps(build).lower()
+    print("XCB_SUCCESSOR_PLAN",json.dumps(dict(first=list(XCB),second=["xcb-util-final"],
+        cumulative_additions=list(XCB)+["xcb-util-final"],second_source=list(packages["xcb-util-final"].sources)),sort_keys=True))
