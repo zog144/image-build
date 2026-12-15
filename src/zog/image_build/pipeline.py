@@ -246,6 +246,15 @@ class PipelineMixin:
             raise ImageBuildError('adopted pipeline output recipes differ')
         if bool(inputs.get('compiler_extension'))!=bool(record['policy'].get('extend_compiler')):
             raise ImageBuildError('adopted pipeline compiler extension policy differs')
+        if record['policy'].get('extend_compiler'):
+            from .compiler_extension import binding
+            from .portable_generation import MAX_MANIFEST
+            prior=self.state/'image-build/generations'/inputs['toolchain']
+            if Path(record['selection'])!=prior.resolve():
+                raise ImageBuildError('compiler extension pipeline predecessor path differs')
+            previous=_json(_read(prior/'manifest.json',MAX_MANIFEST))
+            if inputs['compiler_extension']!=binding(previous,order(packages,record['arguments']['targets'],runtime_only=True)):
+                raise ImageBuildError('compiler extension pipeline membership differs')
         folder = self.state/'image-build/attempts'/attempt
         try:
             intent = _json(_read(folder/'direct-publication.json',MAX_ENVELOPE))
