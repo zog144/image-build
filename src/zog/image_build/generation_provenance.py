@@ -105,7 +105,7 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
     if path.exists() and _read(path) != expected:
         raise ImageBuildError('frozen assembly binding changed')
     if extension is not None:
-        _verify_extension_root(builder,prepared,owner_inputs)
+        _verify_extension_root(builder,prepared,owner_inputs,current_assembly=(prepared,inputs))
     else:
         p._verify([prepared])
     _same_pointer(path, expected)
@@ -221,7 +221,7 @@ def verify(p, selection, *, builder=None):
     return bundle
 
 
-def _verify_extension_root(builder, key, owner_inputs):
+def _verify_extension_root(builder, key, owner_inputs, *, current_assembly=None):
     if builder is None:
         raise ImageBuildError('compiler extension requires explicit adopted verification context')
     from .portable_adoption import _verify_lineage_locked
@@ -229,7 +229,7 @@ def _verify_extension_root(builder, key, owner_inputs):
     cfg=builder.compiler_adoption
     if cfg is None or cfg['generation']!=lineage['adopted_generation']:
         raise ImageBuildError('compiler extension adopted scope differs')
-    _verify_lineage_locked(builder,lineage['local_roots']+[key],adopted_generation=cfg['generation'],expected_approval_id=cfg['approval_id'])
+    _verify_lineage_locked(builder,lineage['local_roots']+[key],adopted_generation=cfg['generation'],expected_approval_id=cfg['approval_id'],_current_assembly=current_assembly)
     return builder.provenance.store.bundle([key])
 
 
@@ -240,7 +240,7 @@ def finish_development(p, attempt, binding, manifest, *, builder=None):
     if value==FULL or _read(directory/'prepared.json')!=binding:
         raise ImageBuildError('development assembly binding differs')
     extension=manifest['inputs'].get('compiler_extension')
-    graph=(_verify_extension_root(builder,binding['prepared'],manifest['inputs']) if extension is not None
+    graph=(_verify_extension_root(builder,binding['prepared'],manifest['inputs'],current_assembly=(binding['prepared'],binding['inputs'])) if extension is not None
            else p._verify([binding['prepared']],integrity_policy=value))['records']
     inputs=graph[binding['inputs']]['data']
     if inputs['options'].get('integrity_policy')!=value or binding['generation']!=manifest['generation']:

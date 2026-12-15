@@ -4,6 +4,7 @@ Compile and link inside a chroot of the disposable shared-root fixture.
 No host cc1, linker, system headers or dynamic libraries are used at execution.
 The distro-derived toolchain is fixture input only, not Fonts acceptance.
 """
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -219,6 +220,7 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         assert (b.root/path).is_file()
         assert (b.root/path).read_bytes()==(target/"root"/path).read_bytes()
     assert (b.root/"usr/lib/libalpha.so").is_file()
+    check_inherited_edge_guard(p,a,b)
     old_b=(b.root.parent/"manifest.json").read_bytes()
     manifest_path=b.root.parent/"manifest.json"
     changed=json.loads(old_b);del changed["packages"]["fixture"]
@@ -252,3 +254,114 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         memberships=[sorted(x.manifest["packages"]) for x in (a,b,c)],
         execution="chroot GCC + cc1 + assembler + linker + libc + headers; B builds C; C beta prints 42",
         roots=[str(x.root) for x in (a,b,c)]),sort_keys=True))
+
+
+def check_inherited_edge_guard(p,a,b):
+    """Exercise the real A/B graph, with independently introduced local edges."""
+    from zog.build_record.model import canonical
+    from zog.image_build.compiler_extension import assembly_parts, binding, local_records
+    from zog.image_build.compiler_extension import _asset
+    akey=a.manifest["build_record"]["record"]
+    bkey=b.manifest["build_record"]["record"]
+    records=p.store.bundle([akey,bkey])["records"]
+    directory=p.root/"artifacts"
+    allowed={akey,bkey}
+    inherited=a.manifest["packages"]["fixture"]["provenance"]
+    alpha=b.manifest["packages"]["alpha"]["provenance"]
+    alpha_start=records[records[alpha["result"]]["data"]["attempt"]]
+    alpha_input=records[alpha_start["data"]["inputs"]]
+    assembly_start=records[b.manifest["build_record"]["prepared"]]
+    assembly_input=records[assembly_start["data"]["inputs"]]
+
+    def put(graph,row):
+        key="sha256:"+hashlib.sha256(canonical(row)).hexdigest()
+        graph[key]=row
+        return key
+
+    valid=local_records(records,[bkey],directory,allowed)
+    p.verify_scope({"records":valid})
+    assert inherited["result"] not in valid
+    start_key=b.manifest["build_record"]["prepared"]
+    input_key=b.manifest["build_record"]["inputs"]
+    p.verify_scope({"records":local_records(records,[start_key],directory,{akey},
+                                         current_assembly=(start_key,input_key))})
+    with pytest.raises(ImageBuildError,match="outside admitted assembly"):
+        local_records(records,[start_key],directory,{akey})
+
+    # New local package independently reaches the foreign output/result
+    # pair that the genuine assembly is permitted to inherit.
+    for marked in (False,True):
+        graph=dict(records)
+        inputs=deepcopy(assembly_input if marked else alpha_input)
+        if marked:
+            inputs["data"]["package"]="alpha"
+        else:
+            inputs["data"]["dependencies"]=[inherited]
+        start=deepcopy(alpha_start)
+        start["data"]["inputs"]=put(graph,inputs)
+        local_start=put(graph,start)
+        result=deepcopy(records[alpha["result"]])
+        result["data"]["attempt"]=local_start
+        output=deepcopy(records[alpha["output"]])
+        output["data"]["attempt"]=local_start
+        result["data"]["outputs"]=[put(graph,output)]
+        local_result=put(graph,result)
+        consumer=deepcopy(alpha_input)
+        consumer["data"]["dependencies"]=[dict(output=result["data"]["outputs"][0],
+                                                  result=local_result)]
+        consumer_start=deepcopy(alpha_start)
+        consumer_start["data"]["inputs"]=put(graph,consumer)
+        consumer_key=put(graph,consumer_start)
+        if marked:
+            with pytest.raises(ImageBuildError,match="outside admitted assembly"):
+                local_records(graph,[bkey,consumer_key],directory,allowed)
+            with pytest.raises(ImageBuildError,match="outside assembly"):
+                assembly_parts(inputs["data"],directory,allowed,graph)
+        else:
+            walked=local_records(graph,[bkey,consumer_key],directory,allowed)
+            assert inherited["result"] in walked
+            with pytest.raises(ImageBuildError,match="attempt scope differs"):
+                p.verify_scope({"records":walked})
+
+    # Even a copied reserved assembly input cannot exempt a second attempt
+    # merely because it has the exact same input identity.
+    graph=dict(records)
+    alternate=deepcopy(assembly_start)
+    owner=json.loads(alternate["data"]["attempt_id"])
+    owner[2]+="-unbound"
+    alternate["data"]["attempt_id"]=json.dumps(owner)
+    alternate_key=put(graph,alternate)
+    with pytest.raises(ImageBuildError,match="outside admitted assembly"):
+        local_records(graph,[bkey,alternate_key],directory,allowed)
+
+    # Supply a different canonical output/result for the same inherited
+    # package name, with self-consistent manifest and recipe bindings.
+    graph=dict(records)
+    original_result=records[inherited["result"]]
+    start=deepcopy(records[original_result["data"]["attempt"]])
+    owner=json.loads(start["data"]["attempt_id"])
+    owner[2]+="-substitute"
+    start["data"]["attempt_id"]=json.dumps(owner)
+    start_key=put(graph,start)
+    output=deepcopy(records[inherited["output"]])
+    output["data"]["attempt"]=start_key
+    output_key=put(graph,output)
+    result=deepcopy(original_result)
+    result["data"]["attempt"]=start_key
+    result["data"]["outputs"]=[output_key]
+    substituted=dict(output=output_key,result=put(graph,result))
+    forged=deepcopy(a.manifest)
+    forged["packages"]["fixture"]["provenance"]=substituted
+    inputs=deepcopy(assembly_input["data"])
+    recipe=_asset(directory,inputs["recipe"])
+    owner=recipe["owner_inputs"]
+    owner["compiler_extension"]=binding(forged,["alpha"])
+    inputs["options"]["owner_generation"]=identity(owner)
+    inputs["dependencies"][0]=substituted
+    recipe["packages"]=inputs["dependencies"]
+    inputs["recipe"]=p._bytes("assembly-recipe.json",recipe)
+    inputs["materials"]=[p._bytes("toolchain-manifest.json",forged)
+                         if row["name"]=="toolchain-manifest.json" else row
+                         for row in inputs["materials"]]
+    with pytest.raises(ImageBuildError,match="canonical inherited package set differs"):
+        assembly_parts(inputs,directory,allowed,graph)

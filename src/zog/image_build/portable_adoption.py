@@ -448,7 +448,7 @@ def verify_lineage(builder, local_roots, *, adopted_generation, expected_approva
                                       expected_approval_id=expected_approval_id)
 
 
-def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id, _observation=None):
+def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id, _observation=None, _current_assembly=None):
     """Internal entry: caller owns Project lock (or read-only inspection)."""
     receipt, subject = (_accepted(builder, adopted_generation, expected_approval_id)
                         if _observation is None else _observation)
@@ -470,7 +470,7 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
         # predecessor package bindings. All independently reachable new
         # package edges keep the ordinary local scope/archive requirements.
         from .compiler_extension import local_records
-        execution=local_records(combined["records"],local_roots,p.root/"artifacts",set(local_roots)|{original_root})
+        execution=local_records(combined["records"],local_roots,p.root/"artifacts",set(local_roots)|{original_root},current_assembly=_current_assembly)
         local_ids=set(execution)
         p.verify_scope({"records":execution})
         for key in local_roots:

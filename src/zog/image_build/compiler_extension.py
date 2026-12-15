@@ -105,7 +105,7 @@ def assembly_parts(inputs, directory, allowed_roots, canonical_records=None):
     """
     if inputs.get("options",{}).get("compiler_extension") != "additive-v1":
         return None
-    if inputs["purpose"]!="assembly":
+    if inputs["purpose"]!="assembly" or inputs["package"]!="@rootfs-assembly":
         fail("extension flag outside assembly")
     recipe=_asset(directory,inputs["recipe"])
     owner=recipe["owner_inputs"]
@@ -148,13 +148,57 @@ def assembly_parts(inputs, directory, allowed_roots, canonical_records=None):
     return predecessor, inherited, new, old_edges
 
 
-def local_records(records, roots, directory, allowed_roots):
+def local_records(records, roots, directory, allowed_roots, *, current_assembly=None):
     """Walk canonical local execution edges, not inherited assembly edges.
 
     Do not exempt a shared record merely because the historical graph also
     contains it. If a new package reaches it independently, it remains local.
     """
     from zog.build_record.model import references
+    # Authority is attached to exact assembly record identities, not to
+    # self-declared purpose/options on arbitrary dependency inputs.
+    roots=list(roots)
+    assemblies={}
+    generation_parts={}
+
+    def admit(start_key, input_key):
+        start=records[start_key]
+        inputs=records[input_key]
+        if (start["kind"]!="attempt-start" or start["data"]["inputs"]!=input_key
+                or inputs["kind"]!="build-inputs"
+                or json.loads(start["data"]["attempt_id"])[-1]!="@rootfs-assembly"):
+            fail("extension assembly start/input binding differs")
+        part=assembly_parts(inputs["data"],directory,allowed_roots,records)
+        if part is None:
+            fail("extension assembly marker absent")
+        assemblies[start_key]=input_key
+        return part
+
+    for key in roots:
+        row=records[key]
+        if row["kind"]!="development-generation":
+            continue
+        data=row["data"]
+        result=records[data["assembly_result"]]
+        start_key=result["data"]["attempt"]
+        start=records[start_key]
+        input_key=start["data"]["inputs"]
+        inputs=records[input_key]["data"]
+        if inputs.get("options",{}).get("compiler_extension")!="additive-v1":
+            continue
+        if (result["kind"]!="attempt-result" or result["data"]["outcome"]!="succeeded"
+                or json.loads(data["generation_id"])[-1]!=inputs["options"]["owner_generation"]
+                or data["packages"]!=inputs["dependencies"]):
+            fail("generation inherited edges differ from assembly")
+        generation_parts[key]=admit(start_key,input_key)[3]
+
+    if current_assembly is not None:
+        start_key,input_key=current_assembly
+        if start_key not in roots:
+            fail("current extension assembly is not an explicit root")
+        admit(start_key,input_key)
+
+    admitted_inputs=set(assemblies.values())
     visited={}
     pending=list(roots)
     while pending:
@@ -166,17 +210,17 @@ def local_records(records, roots, directory, allowed_roots):
         data=row["data"]
         omit=set()
         if row["kind"]=="build-inputs":
-            part=assembly_parts(data,directory,allowed_roots,records)
-            if part is not None:
-                omit=part[3]
+            if data.get("options",{}).get("compiler_extension")=="additive-v1":
+                if key not in admitted_inputs:
+                    fail("extension marker outside admitted assembly input")
+                omit=assembly_parts(data,directory,allowed_roots,records)[3]
+        elif row["kind"]=="attempt-start":
+            inputs=records[data["inputs"]]["data"]
+            if (inputs.get("options",{}).get("compiler_extension")=="additive-v1"
+                    and assemblies.get(key)!=data["inputs"]):
+                fail("extension marker outside admitted assembly start")
         elif row["kind"]=="development-generation":
-            start=records[records[data["assembly_result"]]["data"]["attempt"]]["data"]
-            inputs=records[start["inputs"]]["data"]
-            part=assembly_parts(inputs,directory,allowed_roots,records)
-            if part is not None:
-                if data["packages"]!=inputs["dependencies"]:
-                    fail("generation inherited edges differ from assembly")
-                omit=part[3]
+            omit=generation_parts.get(key,set())
         pending.extend(target for target,_ in references(row) if target not in omit)
     return visited
 
