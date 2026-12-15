@@ -262,7 +262,7 @@ def _lineage_graph(manifest, bundle, scope, directory, *, _local_receipts=None):
                 _fail("compiler extension is local-only; transfer format unchanged")
             from .compiler_extension import local_records, check_manifest
             historical=set(_local_receipts[0]["approval"]["subject"]["record_ids"])
-            execution=local_records(part["records"],[key],directory,set(local[:i])|{original})
+            execution=local_records(records,[key],directory,set(local[:i])|{original})
             for row in execution.values():
                 if row["kind"]=="attempt-start" and _json(row["data"]["attempt_id"])[:2]!=scope:
                     _fail("new compiler extension package has foreign producing attempt")
