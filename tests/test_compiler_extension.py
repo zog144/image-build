@@ -115,8 +115,10 @@ def write_recipes(tmp, state):
 
 
 def chroot(root,*argv):
+    executable=shutil.which("chroot",path="/usr/bin:/usr/sbin:/bin:/sbin")
+    assert executable, "hosted fixture chroot is missing"
     return run("sudo","-n","/usr/bin/env","-i","PATH=/usr/bin:/bin","LC_ALL=C",
-               "/usr/sbin/chroot",f"--userspec={os.geteuid()}:{os.getegid()}",
+               executable,f"--userspec={os.geteuid()}:{os.getegid()}",
                "--groups=",root,*argv)
 
 
