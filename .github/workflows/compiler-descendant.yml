@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/root-control
-          ref: bac830f48c2b65c39f4b376245c2f74bacdbdb01
+          ref: 6d75a571bb3cc87d4d7fb026ee7405966f122032
           path: companions/root-control
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -63,7 +63,7 @@ jobs:
           python -m pip wheel --no-deps --no-build-isolation --wheel-dir "$RUNNER_TEMP/portable-wheel" .
           python -m pip install --no-deps --target "$RUNNER_TEMP/portable-installed" "$RUNNER_TEMP"/portable-wheel/*.whl
           echo "ZOG_PORTABLE_WHEEL_TARGET=$RUNNER_TEMP/portable-installed" >> "$GITHUB_ENV"
-      - name: Verify portable stabilization and graphical recipe graph
+      - name: Verify useful compiler descendant and exact XCB graph
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
