@@ -93,7 +93,7 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
                  ('normalize archive uid/gid and mtime to zero; preserve file modes and symlink targets' if integrity_policy==FULL else 'publish directory with explicit development filesystem integrity policy; no rootfs archive')]))
     inputs = p._record('build-inputs', dict(package=ASSEMBLY_PACKAGE, step='assemble',
         purpose='assembly', sources=[], recipe=recipe, patches=[],
-        target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':fmt, **({'integrity_policy':integrity_policy} if integrity_policy!=FULL else {}), **({'compiler_extension':True} if extension is not None else {})},
+        target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':fmt, **({'integrity_policy':integrity_policy} if integrity_policy!=FULL else {}), **({'compiler_extension':'additive-v1'} if extension is not None else {})},
         environment={}, materials=files + list(composition_materials) + list(compiler_materials), dependencies=bindings))
     owner_id = json.dumps([p.host_id, p.project_id, attempt.name, ASSEMBLY_PACKAGE], separators=(',', ':'))
     prepared = _intent(p, directory/'preparing.json', 'attempt-start',
