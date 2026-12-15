@@ -203,7 +203,7 @@ class ImageBuild(PipelineMixin):
             return selection
         if self.provenance and self.provenance.generation_contract:
             from .generation_provenance import verify, index
-            bundle = verify(self.provenance, selection, builder=self)
+            bundle = verify(self.provenance, selection, **({'builder':self} if selection.manifest['inputs'].get('compiler_extension') is not None else {}))
             if repair_indexes:
                 # Replay the namespace durability barriers after a lost rename response.
                 sync_directory(selection.root.parent)
@@ -450,7 +450,7 @@ class ImageBuild(PipelineMixin):
             if assembly is not None:
                 from .generation_provenance import finish_development
                 attempt,binding=assembly
-                manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest,builder=self)
+                manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest,**({'builder':self} if inputs.get('compiler_extension') is not None else {}))
             saved_path=pending/'manifest.json'
             if saved_path.exists():
                 if saved_path.is_symlink() or json.loads(saved_path.read_text())!=manifest:
@@ -861,11 +861,10 @@ class ImageBuild(PipelineMixin):
                 outputs=self._tree(root)
             else:
                 sync_inventory(root,outputs)
+        if extension is not None:
+            check_inventory(predecessor.manifest,added,outputs)
         write_json(composition, {"inputs": binding, "outputs": outputs})
-        return {
-            name: {k: v for k, v in built[name].items() if k != "root"}
-            for name in selected
-        }
+        return records
 
     def _bootstrap(self, host_bootstrap, stages):
         """stages: reviewed targets for first toolchain, then its self-hosted rebuild.
