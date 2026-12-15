@@ -84,7 +84,7 @@ def _publish_generation_candidate(candidate, target):
 
 
 class ImageBuild(PipelineMixin):
-    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None, compiler_adoption=None, adoption_authority=None):
+    def __init__(self, *, package_dir, state_dir, runner=None, maximum_generations=10, dependency_replacements=None, provenance=None, source_mirror=None, integrity_policy=FULL, compilation_environment='isolated', fresh_verification=False, dependency_diagnostics=None, compiler_adoption=None, adoption_authority=None, extend_compiler=False):
         self.package_dir, self.state = Path(package_dir), Path(state_dir)
         self.runner = runner or BoxControlRunner()
         self.integrity_policy = policy(integrity_policy)
@@ -104,6 +104,9 @@ class ImageBuild(PipelineMixin):
             provenance = copy(provenance)
             provenance.integrity_policy = self.integrity_policy
         self.provenance = provenance
+        if type(extend_compiler) is not bool:
+            raise ImageBuildError('extend compiler must be boolean')
+        self.extend_compiler = extend_compiler
         self.compiler_adoption = None
         self.adoption_authority = adoption_authority
         if adoption_authority is not None and compiler_adoption != adoption_authority.snapshot['selection']:
@@ -114,6 +117,8 @@ class ImageBuild(PipelineMixin):
             if (provenance is None or not provenance.generation_contract or self.integrity_policy!='development'
                     or self.dependency_diagnostics):
                 raise ImageBuildError('adopted compiler integration requires development with canonical provenance')
+        if self.extend_compiler and self.compiler_adoption is None:
+            raise ImageBuildError('compiler extension requires explicit adopted compiler')
         if source_mirror is None:
             from .archive_mirror import source_mirror_from_environment
             source_mirror = source_mirror_from_environment()
@@ -198,7 +203,7 @@ class ImageBuild(PipelineMixin):
             return selection
         if self.provenance and self.provenance.generation_contract:
             from .generation_provenance import verify, index
-            bundle = verify(self.provenance, selection)
+            bundle = verify(self.provenance, selection, builder=self)
             if repair_indexes:
                 # Replay the namespace durability barriers after a lost rename response.
                 sync_directory(selection.root.parent)
@@ -445,7 +450,7 @@ class ImageBuild(PipelineMixin):
             if assembly is not None:
                 from .generation_provenance import finish_development
                 attempt,binding=assembly
-                manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest)
+                manifest['build_record']=finish_development(self.provenance,attempt,binding,manifest,builder=self)
             saved_path=pending/'manifest.json'
             if saved_path.exists():
                 if saved_path.is_symlink() or json.loads(saved_path.read_text())!=manifest:
@@ -815,10 +820,16 @@ class ImageBuild(PipelineMixin):
             shared.finish()
         return built
 
-    def _compose(self, packages, targets, built, root):
+    def _compose(self, packages, targets, built, root, *, predecessor=None, extension=None):
         composition = root.with_suffix(".composition.json")
         selected = order(packages, targets, runtime_only=True)
         binding = {"packages": {name: built[name]["identity"] for name in selected}, "composition_policy": INFO_INDEX_POLICY}
+        added = {name: {k:v for k,v in built[name].items() if k != "root"} for name in selected}
+        records = added
+        if extension is not None:
+            from .compiler_extension import memberships, check_inventory
+            records = memberships(predecessor.manifest,added,extension)
+            binding["compiler_extension"]=extension
         if composition.exists():
             saved = json.loads(composition.read_text())
             if saved["inputs"] != binding or saved["outputs"] != self._tree(root):
@@ -827,11 +838,18 @@ class ImageBuild(PipelineMixin):
                 with composition.open('rb') as stream:
                     os.fsync(stream.fileno())
                 sync_directory(composition.parent)
-            return {name: {k: v for k, v in built[name].items() if k != "root"} for name in selected}
+            if extension is not None:
+                check_inventory(predecessor.manifest,added,saved["outputs"])
+            return records
         if root.exists():
             discard_staging(root)
         root.mkdir()
         with io_phase('generation-composition',destination=str(root)) as meter:
+            if extension is not None:
+                # Copy the exact selected immutable root once, then use the
+                # ordinary strict package merger. No output slicing or overlay.
+                merge(predecessor.root,root,content_hashes=False,
+                      **({'copy_file':copy_meter(meter)} if meter is not None else {}))
             for name in selected:
                 merge(built[name]["root"], root, compose_info=True, content_hashes=self.integrity_policy==FULL,
                       **({'copy_file':copy_meter(meter)} if meter is not None else {}))
@@ -1025,6 +1043,10 @@ class ImageBuild(PipelineMixin):
             "recipes": {n: packages[n].fingerprint for n in selected},
             "architecture": platform.machine(),
         }
+        from .compiler_extension import selected_binding
+        extension = selected_binding(self,toolchain,packages,targets)
+        if extension is not None:
+            inputs['compiler_extension']=extension
         if lineage is not None:
             inputs['compiler_lineage'] = lineage
             # A distinct adopted pipeline cannot claim another pipeline's assembly.
@@ -1074,11 +1096,13 @@ class ImageBuild(PipelineMixin):
                         from .portable_adoption import capture_material, receipt_for_binding
                         assembly_materials.append(capture_material(self.provenance, receipt_for_binding(self,lineage), lineage))
                     assembly = prepare(self.provenance, attempt, packages, targets, built, inputs,
-                                       compiler_materials=assembly_materials, integrity_policy=self.integrity_policy)
+                                       compiler_materials=assembly_materials, integrity_policy=self.integrity_policy,
+                                       **({'compiler_predecessor':toolchain,'builder':self} if extension is not None else {}))
             root=attempt/'composed'
             if self.integrity_policy!=FULL:
                 root=self._direct_composition_root(attempt,inputs)
-            records = self._compose(packages, targets, built, root)
+            records = self._compose(packages, targets, built, root,
+                                    **({'predecessor':toolchain,'extension':extension} if extension is not None else {}))
             details = {"packages": records}
             development_assembly = None
             if self.provenance and self.provenance.generation_contract:
