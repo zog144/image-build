@@ -1,0 +1,167 @@
+"""Add-only compiler composition for an explicitly adopted local compiler.
+
+The imported composed root is the retained predecessor. No extraction of
+synthetic package outputs, no foreign retry, no inherited package rebuilding
+as a publication side effect, no new transfer format.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+from .errors import ImageBuildError
+from .integrity import DEVELOPMENT, metadata_rows
+from .metadata import identity, order
+
+
+def fail(message):
+    raise ImageBuildError("compiler extension: " + message)
+
+
+def binding(predecessor, added):
+    """Freeze exact predecessor membership and ordered new runtime outputs."""
+    inherited=predecessor["packages"]
+    if (not isinstance(inherited,dict) or not inherited or not added
+            or len(set(added))!=len(added)
+            or set(added)&set(inherited)):
+        fail("requires nonempty predecessor and disjoint new runtime membership")
+    if any(not isinstance(row.get("provenance"),dict) for row in inherited.values()):
+        fail("predecessor package provenance missing")
+    return dict(schema=1, predecessor=predecessor["generation"],
+                predecessor_manifest=identity(predecessor),
+                inherited_packages=sorted(inherited), added_packages=list(added))
+
+
+def selected_binding(builder, selection, packages, targets):
+    if not builder.extend_compiler:
+        return None
+    if (builder.compiler_adoption is None or builder.integrity_policy!=DEVELOPMENT
+            or builder.provenance is None):
+        fail("requires adopted canonical development compiler")
+    return binding(selection.manifest,order(packages,targets,runtime_only=True))
+
+
+def memberships(predecessor, added_records, extension):
+    added=extension["added_packages"]
+    if extension!=binding(predecessor,added) or set(added_records)!=set(added):
+        fail("frozen package composition differs")
+    return {**predecessor["packages"], **added_records}
+
+
+def check_inventory(predecessor, added_records, rows):
+    """Exact additive metadata union. Only existing Info composition may merge.
+
+    At construction the strict merger checks bytes/path ownership; development
+    verification intentionally makes no new file-content hash claim.
+    """
+    expected={row["path"]:row for row in metadata_rows(predecessor["outputs"])}
+    for package in added_records.values():
+        for row in metadata_rows(package["outputs"]):
+            path=row["path"]
+            if path in expected:
+                if path=="usr/share/info/dir" and row["kind"]==expected[path]["kind"]=="file":
+                    expected[path]=dict(path=path,kind="file",mode=0o644)
+                    continue
+                if row["kind"]!="directory" or row!=expected[path]:
+                    fail("inherited path ownership conflict: "+path)
+            else:
+                if path=="usr/share/info/dir" and row["kind"]=="file":
+                    row=dict(row,mode=0o644)
+                expected[path]=row
+    actual=metadata_rows(rows)
+    if len(actual)!=len(expected) or {row["path"]:row for row in actual}!=expected:
+        fail("composed inventory is not exact predecessor plus new outputs")
+
+
+def _asset(directory, ref):
+    from .portable_generation import _read, _json, MAX_MANIFEST
+    raw=_read(Path(directory)/ref["digest"][7:],MAX_MANIFEST)
+    if "sha256:"+hashlib.sha256(raw).hexdigest()!=ref["digest"] or len(raw)!=ref["size"]:
+        fail("canonical composition material differs")
+    return _json(raw)
+
+
+def assembly_parts(inputs, directory, allowed_roots):
+    """Recognize inherited edges only at the explicit extension assembly.
+
+    The predecessor manifest is a mandatory, content-bound material. Its
+    canonical root must be the immediately selected lineage root. All new
+    package edges remain subject to ordinary local-attempt verification.
+    """
+    if inputs.get("options",{}).get("compiler_extension") is not True:
+        return None
+    if inputs["purpose"]!="assembly":
+        fail("extension flag outside assembly")
+    recipe=_asset(directory,inputs["recipe"])
+    owner=recipe["owner_inputs"]
+    ext=owner["compiler_extension"]
+    lineage=owner["compiler_lineage"]
+    refs=[row for row in inputs["materials"] if row["name"]=="toolchain-manifest.json"]
+    if len(refs)!=1:
+        fail("exact predecessor manifest material required")
+    predecessor=_asset(directory,refs[0])
+    prior_key=(lineage["local_roots"][-1] if lineage["local_roots"] else lineage["provenance_root"])
+    if (predecessor["build_record"]["record"]!=prior_key or prior_key not in allowed_roots
+            or identity(predecessor["inputs"])!=predecessor["generation"]
+            or owner["toolchain"]!=predecessor["generation"]
+            or ext!=binding(predecessor,ext["added_packages"])
+            or inputs["options"]["owner_generation"]!=identity(owner)):
+        fail("predecessor is not the frozen lineage selection")
+    inherited=[predecessor["packages"][name]["provenance"] for name in ext["inherited_packages"]]
+    names=ext["inherited_packages"]+ext["added_packages"]
+    if (recipe["package_order"]!=names or recipe["packages"]!=inputs["dependencies"]
+            or inputs["dependencies"][:len(inherited)]!=inherited
+            or len(inputs["dependencies"])!=len(names)):
+        fail("inherited assembly package bindings differ")
+    new=inputs["dependencies"][len(inherited):]
+    old_edges={v for row in inherited for v in row.values() if v is not None}
+    if old_edges & {v for row in new for v in row.values() if v is not None}:
+        fail("new output aliases inherited provenance")
+    return predecessor, inherited, new, old_edges
+
+
+def local_records(records, roots, directory, allowed_roots):
+    """Walk canonical local execution edges, not inherited assembly edges.
+
+    Do not exempt a shared record merely because the historical graph also
+    contains it. If a new package reaches it independently, it remains local.
+    """
+    from zog.build_record.model import references
+    visited={}
+    pending=list(roots)
+    while pending:
+        key=pending.pop()
+        if key in visited:
+            continue
+        row=records[key]
+        visited[key]=row
+        data=row["data"]
+        omit=set()
+        if row["kind"]=="build-inputs":
+            part=assembly_parts(data,directory,allowed_roots)
+            if part is not None:
+                omit=part[3]
+        elif row["kind"]=="development-generation":
+            start=records[records[data["assembly_result"]]["data"]["attempt"]]["data"]
+            inputs=records[start["inputs"]]["data"]
+            part=assembly_parts(inputs,directory,allowed_roots)
+            if part is not None:
+                if data["packages"]!=inputs["dependencies"]:
+                    fail("generation inherited edges differ from assembly")
+                omit=part[3]
+        pending.extend(target for target,_ in references(row) if target not in omit)
+    return visited
+
+
+def check_manifest(manifest, inputs, directory, allowed_roots):
+    parts=assembly_parts(inputs,directory,allowed_roots)
+    if parts is None:
+        fail("extension assembly marker absent")
+    predecessor,inherited,new,_=parts
+    ext=manifest["inputs"]["compiler_extension"]
+    added={name:manifest["packages"][name] for name in ext["added_packages"]}
+    if manifest["packages"]!=memberships(predecessor,added,ext):
+        fail("published inherited membership differs")
+    if [added[n]["provenance"] for n in ext["added_packages"]]!=new:
+        fail("new package binding differs")
+    check_inventory(predecessor,added,manifest["outputs"])
+    return predecessor,new
