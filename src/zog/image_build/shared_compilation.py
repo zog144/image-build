@@ -49,7 +49,7 @@ def opening_binding(selection, value, package_order, pipeline, attempt):
         compiler_manifest_identity=identity(selection.manifest),
         integrity_policy=value,package_order=list(package_order))
 
-def adopted_open_plan(selection, value, package_order, lineage, nonce):
+def adopted_open_plan(selection, value, package_order, lineage, nonce, *, extend_compiler=False):
     """Producer-only envelope; wire request remains exactly v1.
 
     Derive both wire identities from the frozen adoption lineage, so a
@@ -60,18 +60,21 @@ def adopted_open_plan(selection, value, package_order, lineage, nonce):
         raise ImageBuildError('invalid adopted opening nonce')
     seed=dict(nonce=nonce,lineage=lineage,compiler=selection.generation,
               manifest=identity(selection.manifest),policy=value,packages=list(package_order))
+    if extend_compiler:
+        seed['extend_compiler']=True
     pipeline=identity(dict(seed,purpose='pipeline'))[:32]
     attempt='image-'+identity(dict(seed,purpose='attempt'))[:32]
     opening=dict(operation='open',**opening_binding(selection,value,package_order,pipeline,attempt))
-    return dict(schema=1,nonce=nonce,compiler_lineage=lineage,opening=opening)
+    return dict(schema=1,nonce=nonce,compiler_lineage=lineage,opening=opening,
+                **({'extend_compiler':True} if extend_compiler else {}))
 
 
 def validate_adopted_open_plan(builder,selection,packages,targets,plan,lineage):
     from .metadata import order
-    if not isinstance(plan,dict) or set(plan)!={'schema','nonce','compiler_lineage','opening'}:
+    if not isinstance(plan,dict) or set(plan)!=({'schema','nonce','compiler_lineage','opening'} | ({'extend_compiler'} if builder.extend_compiler else set())):
         raise ImageBuildError('adopted shared opening requires exact prospective plan')
     expected=adopted_open_plan(selection,builder.integrity_policy,order(packages,targets),
-                               lineage,plan['nonce'])
+                               lineage,plan['nonce'],extend_compiler=builder.extend_compiler)
     if plan!=expected:
         raise ImageBuildError('adopted shared opening plan differs')
     return expected
@@ -120,7 +123,7 @@ class SharedCompilation:
         if lineage is not None:
             envelope=builder._pipeline_record.get('adopted_open_plan')
             expected=adopted_open_plan(selection,builder.integrity_policy,package_order,
-                                       lineage,(envelope or {}).get('nonce'))
+                                       lineage,(envelope or {}).get('nonce'),extend_compiler=builder.extend_compiler)
             if envelope!=expected or plan!=expected['opening']:
                 raise ImageBuildError('retained adopted opening plan differs')
         if plan is not None and plan!=dict(operation='open',**self.binding):

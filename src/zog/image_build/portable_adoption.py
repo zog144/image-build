@@ -448,7 +448,7 @@ def verify_lineage(builder, local_roots, *, adopted_generation, expected_approva
                                       expected_approval_id=expected_approval_id)
 
 
-def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id, _observation=None):
+def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected_approval_id, _observation=None, _current_assembly=None):
     """Internal entry: caller owns Project lock (or read-only inspection)."""
     receipt, subject = (_accepted(builder, adopted_generation, expected_approval_id)
                         if _observation is None else _observation)
@@ -462,8 +462,17 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
     local = p.store.bundle(local_roots) if local_roots else {"records": {}}
     # No foreign retry or ordinary graph exception: the initial lineage
     # design supports the imported compiler as a separate historical root.
+    roots = local_roots + [original_root]
+    combined = p.store.bundle(roots)
+    local_ids=set(local["records"])
     if local_roots:
-        p.verify_scope(local)
+        # Only an explicit compiler-extension assembly may reference exact
+        # predecessor package bindings. All independently reachable new
+        # package edges keep the ordinary local scope/archive requirements.
+        from .compiler_extension import local_records
+        execution=local_records(combined["records"],local_roots,p.root/"artifacts",set(local_roots)|{original_root},current_assembly=_current_assembly)
+        local_ids=set(execution)
+        p.verify_scope({"records":execution})
         for key in local_roots:
             row = local["records"][key]
             if row["kind"] == "attempt-start":
@@ -475,15 +484,13 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
             length = 4 if row["kind"] == "attempt-start" else 3
             if (not isinstance(owner,list) or len(owner)!=length or owner[:2] != [p.host_id, p.project_id]):
                 _fail("local lineage root scope differs")
-    roots = local_roots + [original_root]
-    combined = p.store.bundle(roots)
     if set(combined["records"]) != set(local["records"]) | set(subject["record_ids"]):
         _fail("lineage contains unadmitted records")
     required, archives, sizes = verification_requirements(combined, development=True)
     allowed = {(r["record"], r["occurrence"], r["digest"]) for r in subject["omissions"]}
     missing_allowed = set(archives)
     for key, index, asset, archive_only in artifact_occurrences(combined, development=True):
-        if (not archive_only or key in local["records"]
+        if (not archive_only or key in local_ids
                 or (key, index, asset["digest"]) not in allowed):
             missing_allowed.discard(asset["digest"])
     paths = {}
@@ -573,7 +580,14 @@ def _check_local_root(p, key, chain, prefix):
         _fail("descendant assembly adoption material or lineage differs")
     # Each installed output belongs to a local producing input frozen to
     # this very same compiler lineage (legacy/replayed foreign outputs refuse).
-    for installed in data["packages"]:
+    installed_rows=data["packages"]
+    if owner_inputs.get("compiler_extension") is not None:
+        from .compiler_extension import assembly_parts
+        parts=assembly_parts(inputs,p.root/"artifacts",set(prefix)|{binding["provenance_root"]})
+        if parts is None or installed_rows!=inputs["dependencies"]:
+            _fail("compiler extension canonical package membership differs")
+        installed_rows=parts[2]
+    for installed in installed_rows:
         output = p.store.get(installed["output"])["data"]
         if not output["attempt"] or not installed["result"]:
             _fail("adopted descendant package lacks local producing attempt")
@@ -639,23 +653,29 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
     # Descendant selection is still an ordinary destination-owned generation:
     # validate the complete local pointer, package bindings and root inventory.
     from .generation_provenance import verify_development
-    verify_development(builder.provenance, selection)
+    verify_development(builder.provenance, selection, builder=builder)
     key = selection.manifest["build_record"]["record"]
     roots = prefix + [key]
     if len(set(roots)) != len(roots):
         _fail("descendant compiler lineage cycle")
-    _verify_lineage_locked(builder, roots, adopted_generation=generation, expected_approval_id=aid,
+    combined=_verify_lineage_locked(builder, roots, adopted_generation=generation, expected_approval_id=aid,
                            _observation=(receipt,subject))
     previous = generation
+    has_extension=False
     previous_epoch = -1
     for index, root in enumerate(roots):
         inputs, epoch = _check_local_root(builder.provenance, root, chain, roots[:index])
+        has_extension=has_extension or inputs.get("compiler_extension") is not None
         if inputs.get("toolchain") != previous or epoch < previous_epoch:
             _fail("descendant compiler predecessor or approval epoch differs")
         previous = identity(inputs)
         previous_epoch = epoch
     if previous != selection.generation:
         _fail("descendant compiler root identity differs")
+    if has_extension:
+        from .portable_generation import _lineage_graph
+        p=builder.provenance
+        _lineage_graph(selection.manifest,combined["bundle"],[p.host_id,p.project_id],p.root/"artifacts",_local_receipts=chain)
     return dict(base, local_roots=roots)
 
 

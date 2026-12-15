@@ -124,7 +124,7 @@ def _manifest(raw, expected_scope, architecture):
     return m
 
 
-def _graph(manifest, bundle, scope):
+def _graph(manifest, bundle, scope, *, _historical_ids=()):
     from zog.build_record import inspect
     report = inspect(bundle)
     pointer = manifest["build_record"]
@@ -134,10 +134,10 @@ def _graph(manifest, bundle, scope):
         _fail("incomplete or extraneous canonical record closure")
     # First migration accepts only a single original scope. No foreign
     # ancestry exemption is installed by this transport implementation.
-    for row in records.values():
+    for key,row in records.items():
         if row["kind"] == "attempt-start":
             owner = _json(row["data"]["attempt_id"])
-            if not isinstance(owner, list) or len(owner) != 4 or owner[:2] != scope:
+            if not isinstance(owner, list) or len(owner) != 4 or (owner[:2] != scope and key not in _historical_ids):
                 _fail("foreign attempt outside original export scope")
     def get(key, kind):
         row = records[key]
@@ -256,7 +256,19 @@ def _lineage_graph(manifest, bundle, scope, directory, *, _local_receipts=None):
         if current["build_record"]["record"] != key:
             _fail("lineage predecessor pointer differs")
         part = _subgraph(bundle,key)
-        _, root, inputs = _graph(current,part,scope)
+        extension=current["inputs"].get("compiler_extension")
+        if extension is not None:
+            if _local_receipts is None:
+                _fail("compiler extension is local-only; transfer format unchanged")
+            from .compiler_extension import local_records, check_manifest
+            historical=set(_local_receipts[0]["approval"]["subject"]["record_ids"])
+            execution=local_records(records,[key],directory,set(local[:i])|{original})
+            for row in execution.values():
+                if row["kind"]=="attempt-start" and _json(row["data"]["attempt_id"])[:2]!=scope:
+                    _fail("new compiler extension package has foreign producing attempt")
+            _, root, inputs = _graph(current,part,scope,_historical_ids=historical)
+        else:
+            _, root, inputs = _graph(current,part,scope)
         _evidence(current,part,root,inputs,directory)
         evidence = material(inputs,"compiler-adoption.json")
         if _local_receipts is None:
@@ -280,7 +292,10 @@ def _lineage_graph(manifest, bundle, scope, directory, *, _local_receipts=None):
         historical_receipt = evidence["receipt"]
         historical_binding = expected
         prior = None
-        for installed in root["packages"]:
+        installed_rows=root["packages"]
+        if extension is not None:
+            prior,installed_rows=check_manifest(current,inputs,directory,set(local[:i])|{original})
+        for installed in installed_rows:
             output = records[installed["output"]]["data"]
             start = records[output["attempt"]]["data"]
             captured = records[start["inputs"]]["data"]
@@ -394,6 +409,8 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
         raw = _read(selected / "manifest.json", MAX_MANIFEST)
         architecture = _json(raw)["inputs"]["architecture"]
         m = _manifest(raw, scope, architecture)
+        if m["inputs"].get("compiler_extension") is not None:
+            _fail("compiler extension is local-only; transfer format unchanged")
         mixed = "compiler_lineage" in m["inputs"]
         # Original captured digests are checked inline in write_root, not by
         # a second filesystem content pass during this metadata selection.
