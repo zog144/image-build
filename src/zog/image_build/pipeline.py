@@ -33,9 +33,11 @@ class PipelineMixin:
             from .pins import validate
             validate(self.package_dir,packages)
             lineage=self._selection_lineage(selected)
+            from .compiler_extension import selected_binding
+            selected_binding(self,selected,packages,targets)
             if lineage is not None:
                 return adopted_open_plan(selected,self.integrity_policy,order(packages,targets),
-                                         lineage,uuid.uuid4().hex)
+                                         lineage,uuid.uuid4().hex,extend_compiler=self.extend_compiler)
             return dict(operation='open',**opening_binding(selected,self.integrity_policy,
                 order(packages,targets),uuid.uuid4().hex,'image-'+uuid.uuid4().hex))
 
@@ -67,6 +69,8 @@ class PipelineMixin:
             policy=dict(policy or {},dependency_diagnostics=self.dependency_diagnostics)
         if self.compiler_adoption is not None:
             policy=dict(policy or {},compiler_adoption=self.compiler_adoption)
+        if self.extend_compiler:
+            policy=dict(policy or {},extend_compiler=True)
         return policy
 
     def prepare_pipeline(self, operation, selection, *, owner=None, **arguments):
@@ -96,6 +100,11 @@ class PipelineMixin:
                 shared_open_plan=adopted_plan['opening']
             elif shared_open_plan is not None:
                 raise ImageBuildError('isolated adopted compiler cannot use shared opening plan')
+        if self.extend_compiler:
+            from .compiler_extension import selected_binding
+            if operation!='image':
+                raise ImageBuildError('compiler extension requires ordinary image pipeline')
+            selected_binding(self,selection,load_packages(self.package_dir),arguments['targets'])
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:
@@ -235,6 +244,8 @@ class PipelineMixin:
         packages = load_packages(self._pipeline_directory(record['pipeline_id'])/'package')
         if inputs.get('recipes') != {n:packages[n].fingerprint for n in order(packages,record['arguments']['targets'])}:
             raise ImageBuildError('adopted pipeline output recipes differ')
+        if bool(inputs.get('compiler_extension'))!=bool(record['policy'].get('extend_compiler')):
+            raise ImageBuildError('adopted pipeline compiler extension policy differs')
         folder = self.state/'image-build/attempts'/attempt
         try:
             intent = _json(_read(folder/'direct-publication.json',MAX_ENVELOPE))
