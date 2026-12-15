@@ -462,13 +462,15 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
     local = p.store.bundle(local_roots) if local_roots else {"records": {}}
     # No foreign retry or ordinary graph exception: the initial lineage
     # design supports the imported compiler as a separate historical root.
+    roots = local_roots + [original_root]
+    combined = p.store.bundle(roots)
     local_ids=set(local["records"])
     if local_roots:
         # Only an explicit compiler-extension assembly may reference exact
         # predecessor package bindings. All independently reachable new
         # package edges keep the ordinary local scope/archive requirements.
         from .compiler_extension import local_records
-        execution=local_records(local["records"],local_roots,p.root/"artifacts",set(local_roots)|{original_root})
+        execution=local_records(combined["records"],local_roots,p.root/"artifacts",set(local_roots)|{original_root})
         local_ids=set(execution)
         p.verify_scope({"records":execution})
         for key in local_roots:
@@ -482,8 +484,6 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
             length = 4 if row["kind"] == "attempt-start" else 3
             if (not isinstance(owner,list) or len(owner)!=length or owner[:2] != [p.host_id, p.project_id]):
                 _fail("local lineage root scope differs")
-    roots = local_roots + [original_root]
-    combined = p.store.bundle(roots)
     if set(combined["records"]) != set(local["records"]) | set(subject["record_ids"]):
         _fail("lineage contains unadmitted records")
     required, archives, sizes = verification_requirements(combined, development=True)
