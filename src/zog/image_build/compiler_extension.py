@@ -35,7 +35,9 @@ def selected_binding(builder, selection, packages, targets):
     if not builder.extend_compiler:
         return None
     if (builder.compiler_adoption is None or builder.integrity_policy!=DEVELOPMENT
-            or builder.provenance is None):
+            or builder.provenance is None
+            or (selection.generation!=builder.compiler_adoption["generation"]
+                and "compiler_lineage" not in selection.manifest["inputs"])):
         fail("requires adopted canonical development compiler")
     # This first useful compiler route is the existing x86_64 GCC C
     # toolchain. Metadata presence is only a preflight; actual package
