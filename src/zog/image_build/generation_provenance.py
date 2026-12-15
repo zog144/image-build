@@ -12,7 +12,7 @@ from .filesystem import ensure_directory, inventory, write_json
 from .info_index import POLICY
 from .metadata import identity, order
 from .provenance import _now
-from .integrity import FULL, from_inputs, matches, describe
+from .integrity import FULL, DEVELOPMENT, from_inputs, matches, describe
 
 ASSEMBLY_PACKAGE = '@rootfs-assembly'
 FORMAT = 'image-build-rootfs-ustar-all-root-v1'
@@ -48,10 +48,22 @@ def _same_pointer(path, value):
     write_json(path, value)
 
 
-def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_materials=(), composition_actions=(), compiler_materials=(), integrity_policy=FULL):
+def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_materials=(), composition_actions=(), compiler_materials=(), integrity_policy=FULL, compiler_predecessor=None, builder=None):
     """Bind exact installed outputs and assembler before composition starts."""
     selected = order(packages, targets, runtime_only=True)
     bindings = []
+    extension=owner_inputs.get('compiler_extension')
+    if extension is not None:
+        from .compiler_extension import binding
+        if (builder is None or compiler_predecessor is None or integrity_policy!=DEVELOPMENT
+                or extension!=binding(compiler_predecessor.manifest,list(selected))):
+            raise ImageBuildError('compiler extension assembly predecessor differs')
+        inherited=extension['inherited_packages']
+        bindings.extend(compiler_predecessor.manifest['packages'][n]['provenance'] for n in inherited)
+        compiler_materials=(*compiler_materials,p._bytes('toolchain-manifest.json',compiler_predecessor.manifest))
+        composition_actions=(*composition_actions,'retain exact selected compiler root and package bindings; add only new runtime package outputs')
+    elif compiler_predecessor is not None:
+        raise ImageBuildError('unexpected compiler predecessor')
     for name in selected:
         result = built[name]
         reference = result.get('provenance')
@@ -61,6 +73,8 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
             raise ImageBuildError('generation package output changed')
         p.verify_output(reference, name, result)
         bindings.append(reference)
+    if extension is not None:
+        selected=extension['inherited_packages']+list(selected)
     directory = attempt/'assembly'
     if ((attempt/'composed').exists() or (attempt/'composed.composition.json').exists()) and not (directory/'preparing.json').exists():
         raise ImageBuildError('existing assembly has no frozen provenance; legacy assembly cannot be retrofitted')
@@ -79,7 +93,7 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
                  ('normalize archive uid/gid and mtime to zero; preserve file modes and symlink targets' if integrity_policy==FULL else 'publish directory with explicit development filesystem integrity policy; no rootfs archive')]))
     inputs = p._record('build-inputs', dict(package=ASSEMBLY_PACKAGE, step='assemble',
         purpose='assembly', sources=[], recipe=recipe, patches=[],
-        target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':fmt, **({'integrity_policy':integrity_policy} if integrity_policy!=FULL else {})},
+        target=owner_inputs['architecture'], options={'owner_generation':generation, 'artifact_format':fmt, **({'integrity_policy':integrity_policy} if integrity_policy!=FULL else {}), **({'compiler_extension':True} if extension is not None else {})},
         environment={}, materials=files + list(composition_materials) + list(compiler_materials), dependencies=bindings))
     owner_id = json.dumps([p.host_id, p.project_id, attempt.name, ASSEMBLY_PACKAGE], separators=(',', ':'))
     prepared = _intent(p, directory/'preparing.json', 'attempt-start',
@@ -90,7 +104,10 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
     path = directory/'prepared.json'
     if path.exists() and _read(path) != expected:
         raise ImageBuildError('frozen assembly binding changed')
-    p._verify([prepared])
+    if extension is not None:
+        _verify_extension_root(builder,prepared,owner_inputs)
+    else:
+        p._verify([prepared])
     _same_pointer(path, expected)
     return expected
 
@@ -136,10 +153,10 @@ def finish(p, attempt, binding, root, *, verification=()):
     return pointer
 
 
-def verify(p, selection):
+def verify(p, selection, *, builder=None):
     """Validate the owner pointer and the policy-specific canonical closure."""
     if from_inputs(selection.manifest["inputs"])!=FULL:
-        return verify_development(p,selection)
+        return verify_development(p,selection,builder=builder)
     pointer = selection.manifest.get('build_record')
     if not isinstance(pointer, dict):
         raise ImageBuildError('generation has no canonical provenance; explicit legacy use requires an unconfigured owner')
@@ -204,13 +221,27 @@ def verify(p, selection):
     return bundle
 
 
-def finish_development(p, attempt, binding, manifest):
+def _verify_extension_root(builder, key, owner_inputs):
+    if builder is None:
+        raise ImageBuildError('compiler extension requires explicit adopted verification context')
+    from .portable_adoption import _verify_lineage_locked
+    lineage=owner_inputs['compiler_lineage']
+    cfg=builder.compiler_adoption
+    if cfg is None or cfg['generation']!=lineage['adopted_generation']:
+        raise ImageBuildError('compiler extension adopted scope differs')
+    _verify_lineage_locked(builder,lineage['local_roots']+[key],adopted_generation=cfg['generation'],expected_approval_id=cfg['approval_id'])
+    return builder.provenance.store.bundle([key])
+
+
+def finish_development(p, attempt, binding, manifest, *, builder=None):
     """No root archive or fabricated filesystem digest; bind actual inventory JSON."""
     directory=attempt/'assembly'
     value=from_inputs(manifest['inputs'])
     if value==FULL or _read(directory/'prepared.json')!=binding:
         raise ImageBuildError('development assembly binding differs')
-    graph=p._verify([binding['prepared']],integrity_policy=value)['records']
+    extension=manifest['inputs'].get('compiler_extension')
+    graph=(_verify_extension_root(builder,binding['prepared'],manifest['inputs']) if extension is not None
+           else p._verify([binding['prepared']],integrity_policy=value))['records']
     inputs=graph[binding['inputs']]['data']
     if inputs['options'].get('integrity_policy')!=value or binding['generation']!=manifest['generation']:
         raise ImageBuildError('development assembly policy differs')
@@ -227,12 +258,15 @@ def finish_development(p, attempt, binding, manifest):
         assembly_result=result,packages=inputs['dependencies'],integrity_policy=value,inventory=inventory_asset),
         ['No rootfs archive; filesystem contents not reverified in development.'])
     pointer=dict(binding,record=record,result=result,output=output)
-    p._verify([record],integrity_policy=value)
+    if extension is not None:
+        _verify_extension_root(builder,record,manifest['inputs'])
+    else:
+        p._verify([record],integrity_policy=value)
     _same_pointer(directory/'generation.json',pointer)
     return pointer
 
 
-def verify_development(p, selection):
+def verify_development(p, selection, *, builder=None):
     value=from_inputs(selection.manifest['inputs'])
     pointer=selection.manifest.get('build_record')
     keys={'schema','host_id','project_id','generation','build_id','prepared','inputs','record','result','output'}
@@ -240,8 +274,12 @@ def verify_development(p, selection):
             or pointer['host_id']!=p.host_id or pointer['project_id']!=p.project_id
             or pointer['generation']!=selection.generation):
         raise ImageBuildError('development generation pointer scope differs')
-    bundle=p._verify([pointer['record']],integrity_policy=value)
-    p.verify_scope(bundle)
+    extension=selection.manifest['inputs'].get('compiler_extension')
+    if extension is not None:
+        bundle=_verify_extension_root(builder,pointer['record'],selection.manifest['inputs'])
+    else:
+        bundle=p._verify([pointer['record']],integrity_policy=value)
+        p.verify_scope(bundle)
     records=bundle['records']
     root=records[pointer['record']]
     result=records[pointer['result']]
@@ -270,8 +308,19 @@ def verify_development(p, selection):
     bindings=[packages[name]['provenance'] for name in recipe['package_order']]
     if root['data']['packages']!=bindings or recipe['packages']!=bindings:
         raise ImageBuildError('development generation package bindings differ')
-    for name in recipe['package_order']:
-        p.verify_output(packages[name]['provenance'],name,packages[name],integrity_policy=value)
+    if extension is not None:
+        from .compiler_extension import check_manifest
+        from .portable_generation import _graph, _evidence
+        from .portable_adoption import _receipt_chain
+        lineage=selection.manifest['inputs']['compiler_lineage']
+        chain=_receipt_chain(builder.state/'image-build/imports'/lineage['adopted_generation'])
+        historical=set(chain[0]['approval']['subject']['record_ids'])
+        _,canonical_root,canonical_inputs=_graph(selection.manifest,bundle,[p.host_id,p.project_id],_historical_ids=historical)
+        _evidence(selection.manifest,bundle,canonical_root,canonical_inputs,p.root/'artifacts')
+        check_manifest(selection.manifest,canonical_inputs,p.root/'artifacts',set(lineage['local_roots'])|{lineage['provenance_root']})
+    else:
+        for name in recipe['package_order']:
+            p.verify_output(packages[name]['provenance'],name,packages[name],integrity_policy=value)
     inventory_asset=_read(p.root/'artifacts'/root['data']['inventory']['digest'][7:])
     expected=dict(schema=1,integrity=describe(value),entries=selection.manifest['outputs'])
     if (selection.manifest.get('filesystem_integrity')!=describe(value) or inventory_asset!=expected
