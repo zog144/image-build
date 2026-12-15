@@ -61,3 +61,75 @@ def test_core_then_xcb_util_retains_existing_membership(tmp_path):
     assert "xcb" in json.dumps(build).lower()
     print("XCB_SUCCESSOR_PLAN",json.dumps(dict(first=list(XCB),second=["xcb-util-final"],
         cumulative_additions=list(XCB)+["xcb-util-final"],second_source=list(packages["xcb-util-final"].sources)),sort_keys=True))
+
+
+def test_xcb_resolved_jobs_and_recipe_identities(tmp_path):
+    import runpy
+    from zog.image_build.errors import ImageBuildError
+    from zog.image_build.metadata import load_packages
+    if not os.environ.get("ZOG_XCB_MONTHLY_PIN"):
+        pytest.skip("independently pinned XCB monthly catalogue not supplied")
+    helper=runpy.run_path(str(ROOT/"bootstrap/prepare-xcb-recipes.py"))
+    pin=Path(os.environ["ZOG_XCB_MONTHLY_PIN"])
+    reports=[]
+    for limit, jobs in ((None,2),(1,1),(8,2)):
+        dest=tmp_path/str(limit)
+        report=helper["prepare"](ROOT,pin,dest,2,limit)
+        assert report["jobs"]==jobs
+        assert len(report["recipes"])==9
+        packages=load_packages(dest)
+        assert report["recipes"]=={n:p.fingerprint for n,p in packages.items()}
+        for name, package in packages.items():
+            commands=[argv for phase in package.steps.values() for argv in phase]
+            assert all(argv[0]=="/usr/bin/env" and "MAKEFLAGS" in argv for argv in commands)
+            joined=json.dumps(commands)
+            if name in helper["MAKE_COUNTS"]:
+                assert f"/usr/bin/make -j{jobs} MAKE=" in joined
+                assert "recursive make parallelism override refused" in joined
+                assert "make -j8" not in joined
+            elif name in helper["MESON"]:
+                assert f"-j{jobs}" in joined
+                assert "--no-rebuild" in joined and "--num-processes" in joined
+            else:
+                assert "compileall -j1" in joined
+        with pytest.raises(ImageBuildError,match="new recipe destination"):
+            helper["prepare"](ROOT,pin,dest,2,limit)
+        reports.append(report)
+        print("XCB_RESOLVED_JOBS",json.dumps(report,sort_keys=True))
+    assert reports[0]["recipes"]==reports[2]["recipes"]
+    assert reports[0]["inventory_identity"]==reports[2]["inventory_identity"]
+    for name in (*XCB,"xcb-util-final"):
+        if name!="python-libevdev-final":
+            assert reports[0]["recipes"][name]!=reports[1]["recipes"][name]
+    for invalid in (0,-1,True):
+        with pytest.raises(ImageBuildError):
+            helper["jobs_for"](invalid)
+        with pytest.raises(ImageBuildError):
+            helper["jobs_for"](2,invalid)
+
+
+@pytest.mark.parametrize("jobs",[1,2])
+def test_xcb_recursive_make_guard(tmp_path,jobs):
+    import runpy
+    import subprocess
+    helper=runpy.run_path(str(ROOT/"bootstrap/prepare-xcb-recipes.py"))
+    # Actual GNU make recursion; no package build or controller/Host access.
+    (tmp_path/"Makefile").write_text("all:\n\t+$(MAKE) -f child.mk\n")
+    (tmp_path/"child.mk").write_text("all:\n\t@printf '%s\\n' '$(MAKEFLAGS)'\n")
+    script=helper["make_prelude"](jobs)+"zog_make"
+    env=dict(os.environ)
+    for key in helper["CLEAR"]:
+        env[key]="-j99"
+    command=["/usr/bin/env",*[v for key in helper["CLEAR"] for v in ("-u",key)],
+             "/bin/bash","-eu","-o","pipefail","-c",script]
+    run=subprocess.run(command,cwd=tmp_path,env=env,text=True,capture_output=True)
+    assert run.returncode==0,run.stderr
+    assert "-j99" not in run.stdout
+    assert "jobserver unavailable" not in run.stderr
+    if jobs==2:
+        assert "-j2" in run.stdout and "--jobserver" in run.stdout
+    for call in ("$(MAKE) -j8", "make --jobs=8"):
+        (tmp_path/"Makefile").write_text("all:\n\t+"+call+" -f child.mk\n")
+        refused=subprocess.run(command,cwd=tmp_path,env=env,text=True,capture_output=True)
+        assert refused.returncode!=0
+        assert "recursive make parallelism override refused" in refused.stderr

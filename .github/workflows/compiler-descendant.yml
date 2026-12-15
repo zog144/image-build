@@ -1,9 +1,9 @@
 name: Useful compiler descendant
 on:
   push:
-    branches: [regular/compiler-descendant-20261215]
+    branches: [regular/compiler-descendant-20261215, regular/xcb-bounded-recipes-20261215]
   pull_request:
-    branches: [regular/portable-stabilization-20261214]
+    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215]
 permissions:
   contents: read
 jobs:
