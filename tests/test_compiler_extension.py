@@ -211,6 +211,8 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     partial,_=build(target,aid,"alpha",False)
     assert set(partial.manifest["packages"])=={"alpha"} and not (partial.root/"usr/bin/gcc").exists()
     b,builder=build(target,aid,"alpha",True)
+    with pytest.raises(ImageBuildError,match="lacks required GCC C compiler closure"):
+        builder.plan_shared_open(["beta"],toolchain=builder._select(partial.root.parent))
     assert set(b.manifest["packages"])=={"fixture","alpha"}
     assert b.manifest["packages"]["fixture"]==a.manifest["packages"]["fixture"]
     for path in ("usr/bin/gcc","usr/bin/cc","usr/bin/as","usr/bin/ld","usr/include/stdio.h",cc1):
@@ -218,6 +220,16 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         assert (b.root/path).read_bytes()==(target/"root"/path).read_bytes()
     assert (b.root/"usr/lib/libalpha.so").is_file()
     old_b=(b.root.parent/"manifest.json").read_bytes()
+    manifest_path=b.root.parent/"manifest.json"
+    changed=json.loads(old_b);del changed["packages"]["fixture"]
+    manifest_path.write_text(json.dumps(changed))
+    try:
+        with pytest.raises(ImageBuildError,match="package|recipe|membership"):
+            builder._select(b.root.parent)
+    finally:
+        manifest_path.write_bytes(old_b)
+    with tempfile.TemporaryFile() as stream,pytest.raises(ImageBuildError,match="local-only"):
+        export(builder,b.generation,tmp_path/"not-an-export",stream,source_owner=owner)
     # Independent fresh permission on original custody; B stays historical.
     fresh,fresh_id=successor(importer,a,opts,old,monkeypatch)
     from zog.image_build.portable_adoption import reapprove
