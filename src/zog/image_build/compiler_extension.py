@@ -37,7 +37,21 @@ def selected_binding(builder, selection, packages, targets):
     if (builder.compiler_adoption is None or builder.integrity_policy!=DEVELOPMENT
             or builder.provenance is None):
         fail("requires adopted canonical development compiler")
+    # This first useful compiler route is the existing x86_64 GCC C
+    # toolchain. Metadata presence is only a preflight; actual package
+    # compilation remains the execution proof.
+    compiler_layout(selection.manifest)
     return binding(selection.manifest,order(packages,targets,runtime_only=True))
+
+
+def compiler_layout(manifest):
+    rows={row["path"]:row for row in manifest["outputs"]}
+    required=("usr/bin/gcc","usr/bin/cc","usr/bin/as","usr/bin/ld","usr/include/stdio.h")
+    missing=[name for name in required if rows.get(name,{}).get("kind") not in ("file","symlink")]
+    leaves={Path(name).name for name,row in rows.items() if row["kind"] in ("file","symlink")}
+    missing.extend(sorted({"cc1","collect2","libc.so.6","libc.so","libgcc.a","crt1.o","ld-linux-x86-64.so.2"}-leaves))
+    if manifest["inputs"]["architecture"]!="x86_64" or missing:
+        fail("selected predecessor lacks required GCC C compiler closure: "+", ".join(missing))
 
 
 def memberships(predecessor, added_records, extension):
@@ -80,7 +94,7 @@ def _asset(directory, ref):
     return _json(raw)
 
 
-def assembly_parts(inputs, directory, allowed_roots):
+def assembly_parts(inputs, directory, allowed_roots, canonical_records=None):
     """Recognize inherited edges only at the explicit extension assembly.
 
     The predecessor manifest is a mandatory, content-bound material. Its
@@ -107,6 +121,19 @@ def assembly_parts(inputs, directory, allowed_roots):
             or inputs["options"]["owner_generation"]!=identity(owner)):
         fail("predecessor is not the frozen lineage selection")
     inherited=[predecessor["packages"][name]["provenance"] for name in ext["inherited_packages"]]
+    if canonical_records is not None:
+        # Never allow a manifest to invent an inherited edge. The exact
+        # independently admitted predecessor root must own every binding.
+        prior=canonical_records[prior_key]
+        pointer=predecessor["build_record"]
+        data=prior["data"]
+        if (prior["kind"] not in ("generation","development-generation")
+                or json.loads(data["generation_id"])!=[pointer["host_id"],pointer["project_id"],predecessor["generation"]]
+                or data["assembly_result"]!=pointer["result"]):
+            fail("predecessor canonical root differs")
+        old={canonical_records[row["output"]]["data"]["package"]:row for row in data["packages"]}
+        if old!={name:predecessor["packages"][name]["provenance"] for name in ext["inherited_packages"]}:
+            fail("predecessor canonical inherited package set differs")
     names=ext["inherited_packages"]+ext["added_packages"]
     if (recipe["package_order"]!=names or recipe["packages"]!=inputs["dependencies"]
             or inputs["dependencies"][:len(inherited)]!=inherited
@@ -137,13 +164,13 @@ def local_records(records, roots, directory, allowed_roots):
         data=row["data"]
         omit=set()
         if row["kind"]=="build-inputs":
-            part=assembly_parts(data,directory,allowed_roots)
+            part=assembly_parts(data,directory,allowed_roots,records)
             if part is not None:
                 omit=part[3]
         elif row["kind"]=="development-generation":
             start=records[records[data["assembly_result"]]["data"]["attempt"]]["data"]
             inputs=records[start["inputs"]]["data"]
-            part=assembly_parts(inputs,directory,allowed_roots)
+            part=assembly_parts(inputs,directory,allowed_roots,records)
             if part is not None:
                 if data["packages"]!=inputs["dependencies"]:
                     fail("generation inherited edges differ from assembly")
