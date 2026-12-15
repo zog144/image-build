@@ -87,7 +87,7 @@ def assembly_parts(inputs, directory, allowed_roots):
     canonical root must be the immediately selected lineage root. All new
     package edges remain subject to ordinary local-attempt verification.
     """
-    if inputs.get("options",{}).get("compiler_extension") is not True:
+    if inputs.get("options",{}).get("compiler_extension") != "additive-v1":
         return None
     if inputs["purpose"]!="assembly":
         fail("extension flag outside assembly")
