@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--integrity-policy",choices=("full","development","development-final-sha256"),default="full")
     parser.add_argument("--compilation-environment",choices=("shared","isolated"),default="isolated")
     parser.add_argument("--fresh-verification",action="store_true")
+    parser.add_argument("--extend-compiler",action="store_true",help="explicitly retain selected adopted compiler and add new runtime packages")
     parser.add_argument("--dependency-diagnostics", action=__import__("argparse").BooleanOptionalAction, default=None)
     parser.add_argument("--source-mirror-config", type=Path)
     sub = parser.add_subparsers(dest="operation", required=True)
@@ -83,6 +84,7 @@ def main():
         provenance=provenance,
         compiler_adoption=compiler_adoption,
         adoption_authority=authority,
+        extend_compiler=args.extend_compiler,
     )
     if args.operation in OPERATIONS:
         dispatch(builder,args)
