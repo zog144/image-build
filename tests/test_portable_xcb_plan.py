@@ -174,6 +174,10 @@ def test_recipe_custody_substitution_and_resume(tmp_path):
     with pytest.raises(ImageBuildError,match="selected recipe facts differ"):
         c["verify"](one_report,selected)
     state=tmp_path/"state"
+    # Ordinary imported compiler roots legitimately contain symlinks.
+    root=state/"image-build/generations"/("b"*64)/"root"
+    (root/"usr/lib").mkdir(parents=True)
+    (root/"lib").symlink_to("usr/lib",target_is_directory=True)
     directory=state/"image-build/pipelines"/pid
     snapshot=directory/"package"
     shutil.copytree(two,snapshot)
@@ -182,6 +186,13 @@ def test_recipe_custody_substitution_and_resume(tmp_path):
                 recipes=inventory(snapshot),source_pins=report["source_pins"])
     (directory/"pipeline.json").write_text(json.dumps(record))
     c["gate"](report,assoc,plan,rs,ps,state=state)
+    record_path=directory/"pipeline.json"
+    record_path.rename(directory/"redirected.json")
+    record_path.symlink_to("redirected.json")
+    with pytest.raises(ImageBuildError,match="redirected pipeline record"):
+        c["gate"](report,assoc,plan,rs,ps,state=state)
+    record_path.unlink()
+    (directory/"redirected.json").rename(record_path)
     shutil.rmtree(snapshot)
     shutil.copytree(one,snapshot)
     record["recipes"]=inventory(snapshot)
@@ -189,3 +200,66 @@ def test_recipe_custody_substitution_and_resume(tmp_path):
     with pytest.raises(ImageBuildError,match="selected recipe facts differ"):
         c["gate"](report,assoc,plan,rs,ps,state=state)
     print("RECIPE_CUSTODY: exact accepted; one/two/original substitutions and internally consistent altered snapshot refused")
+
+def test_fonts_custody_cli_and_exact_evidence(tmp_path):
+    import subprocess
+    import sys
+    from zog.image_build.first_fonts import prepare, TARGETS
+    from zog.image_build.filesystem import inventory
+    checkout=ROOT.parent
+    ref=prepare(checkout,ROOT/"package",tmp_path/"independent",TARGETS)
+    selected=prepare(checkout,ROOT/"package",tmp_path/"selected",TARGETS)
+    pin=ROOT/"bootstrap/graphics-fonts-executable-pin.py"
+    helper=ROOT/"bootstrap/verify-recipe-custody.py"
+
+    def cli(*args, accepted=True):
+        result=subprocess.run([sys.executable,"-B",str(helper),*map(str,args)],
+                              capture_output=True,text=True)
+        assert (result.returncode==0)==accepted,result.stderr
+        return result.stdout if accepted else result.stderr
+
+    def evidence(name, content):
+        path=tmp_path/name
+        path.write_text(content)
+        return path,hashlib.sha256(path.read_bytes()).hexdigest()
+
+    report,r=evidence("report.json",cli("report","--reference",ref,"--selected",selected,
+            "--monthly-pin",pin,"--workload","fonts","--capacity",2,"--limit",2))
+    rargs=["--report",report,"--report-sha256",r]
+    assert json.loads(cli("verify",*rargs))["verified"]
+    facts=json.loads(report.read_text())
+    assert facts["jobs"]==2 and facts["month"]=="2026-11-01"
+    assert facts["monthly_pin_sha256"]=="5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
+    assert set(facts["recipes"])==set(TARGETS)
+    pid="c"*32
+    plan=dict(extend_compiler=True,opening=dict(pipeline_id=pid,package_order=list(TARGETS)))
+    plan_path,p=evidence("plan.json",json.dumps(plan))
+    pargs=["--plan",plan_path,"--plan-sha256",p]
+    association,a=evidence("association.json",cli("associate",*rargs,*pargs))
+    args=[*rargs,*pargs,"--association",association,"--association-sha256",a]
+    assert json.loads(cli("submit",*args))["verified"]
+    assert "independently selected evidence digest differs" in cli("submit",*args[:-1],"0"*64,accepted=False)
+    plan_path.write_text(json.dumps({**plan,"extra":True}))
+    assert "independently selected evidence digest differs" in cli("submit",*args,accepted=False)
+    plan_path.write_text(json.dumps(plan))
+
+    state=tmp_path/"state"
+    directory=state/"image-build/pipelines"/pid
+    snapshot=directory/"package"
+    import shutil
+    shutil.copytree(selected,snapshot)
+    record=dict(pipeline_id=pid,adopted_open_plan=plan,shared_open_plan=plan["opening"],
+                arguments=dict(targets=list(TARGETS)),policy=dict(extend_compiler=True),
+                recipes=inventory(snapshot),source_pins=facts["source_pins"])
+    (directory/"pipeline.json").write_text(json.dumps(record))
+    assert json.loads(cli("resume",*args,"--state",state))["verified"]
+    recipe=selected/"fontconfig-final/build.py"
+    recipe.write_text(recipe.read_text().replace("make -j2","make -j1"))
+    assert "selected recipe facts differ" in cli("submit",*args,accepted=False)
+    # Continuation must use the retained snapshot, not the changed source directory.
+    assert json.loads(cli("resume",*args,"--state",state))["verified"]
+    (snapshot/"fontconfig-final/build.py").write_bytes(recipe.read_bytes())
+    record["recipes"]=inventory(snapshot)
+    (directory/"pipeline.json").write_text(json.dumps(record))
+    assert "selected recipe facts differ" in cli("resume",*args,"--state",state,accepted=False)
+    print("FONTS_CUSTODY: exact November two-job report/plan/association accepted; changed evidence, selected recipes and snapshot refused")

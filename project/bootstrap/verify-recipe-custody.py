@@ -12,6 +12,7 @@ from zog.image_build.pins import validate
 
 PREPARATION = {"xcb": "17d933d26509fd005d4829485253a9f990377f8d",
                "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c"}
+FONTS_PIN = "5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
 XCB_PIN = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
 XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb728226dda7",
                  2: "7903a199ae1b615d95952509df0597f44e8aed329d3fd6c715291c1d0ef95333"}
@@ -29,11 +30,12 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def real_dir(path):
+def real_dir(path, *, recipe_entries=True):
     path = Path(path)
     require(path.is_absolute() and path.resolve() == path and path.is_dir(),
             "canonical real directory required")
-    require(not any(p.is_symlink() for p in path.rglob("*")), "redirected recipe entry")
+    if recipe_entries:
+        require(not any(p.is_symlink() for p in path.rglob("*")), "redirected recipe entry")
     return path
 
 
@@ -69,7 +71,7 @@ def make_report(reference, selected, monthly_pin, workload, capacity, limit):
                 and list(order(packages,CORE))==CORE
                 and list(order(packages,["xcb-util-final"]))==["xcb-util-final"], "XCB graph differs")
     elif workload == "fonts":
-        require(jobs==2 and f["month"]=="2026-11-01"
+        require(jobs==2 and sha(monthly_pin)==FONTS_PIN and f["month"]=="2026-11-01"
                 and set(packages)==set(FONTS) and list(order(packages,FONTS))==FONTS,
                 "reviewed Fonts requires two jobs and exact three stages")
         # Reference must come from first_fonts.prepare at exact PR50;
@@ -117,12 +119,17 @@ def gate(report, association, plan, report_sha, plan_sha, *, state=None):
     if state is None:
         verify(report,report["package_dir"])
     else:
-        state=real_dir(state)
+        # STATE includes compiler root filesystems with legitimate symlinks.
+        # Check only the selected path and pipeline record, not unrelated state.
+        state=real_dir(state, recipe_entries=False)
         pid=association["pipeline_id"]
         require(re.fullmatch("[0-9a-f]{32}",pid) is not None,"invalid pipeline identity")
         directory=state/"image-build/pipelines"/pid
-        real_dir(directory)
-        record=json.loads((directory/"pipeline.json").read_bytes())
+        real_dir(directory, recipe_entries=False)
+        record_path=directory/"pipeline.json"
+        require(record_path.is_file() and not record_path.is_symlink(),
+                "redirected pipeline record")
+        record=json.loads(record_path.read_bytes())
         require(record["pipeline_id"]==pid and record["adopted_open_plan"]==plan
                 and record["shared_open_plan"]==plan["opening"]
                 and record["arguments"]["targets"]==association["targets"]
