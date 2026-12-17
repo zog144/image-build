@@ -86,6 +86,11 @@ def _installation(value, scope):
 
 
 def _omissions(bundle, transfer):
+    from .portable_generation import TRUSTED_FORMAT, transfer_catalog
+    if transfer["kind"] == TRUSTED_FORMAT:
+        transfer_catalog(bundle,transfer)
+        return [dict(record=r["record"],occurrence=r["occurrence"],digest=r["digest"])
+                for r in transfer["historical_omissions"]]
     omitted = {a["digest"] for a in transfer["artifacts"]
                if a["transfer"] == "omitted-unavailable"}
     required, archives, _ = verification_requirements(bundle, development=True)
@@ -156,7 +161,9 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
                 record_ids=sorted(bundle["records"]), omissions=_omissions(bundle, transfer),
                 destination_scope=intent["destination"]["scope"], destination_owner=list(owner),
                 controller_peer=list(peer), installation=_installation(installation, intent["destination"]["scope"]),
-                backing=backing)
+                backing=backing, **({"trusted_historical":True,
+                    "historical_omissions":transfer["historical_omissions"]}
+                    if "historical_omissions" in transfer else {}))
 
 
 def inspect_adoption(builder, generation, *, expected_transfer_id, destination_owner,
@@ -488,9 +495,11 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
         _fail("lineage contains unadmitted records")
     required, archives, sizes = verification_requirements(combined, development=True)
     allowed = {(r["record"], r["occurrence"], r["digest"]) for r in subject["omissions"]}
-    missing_allowed = set(archives)
+    trusted = subject.get("trusted_historical") is True
+    historically_omitted = {r["digest"] for r in subject.get("historical_omissions",())}
+    missing_allowed = set(required | archives) if trusted else set(archives)
     for key, index, asset, archive_only in artifact_occurrences(combined, development=True):
-        if (not archive_only or key in local_ids
+        if ((not archive_only and not trusted) or key in local_ids
                 or (key, index, asset["digest"]) not in allowed):
             missing_allowed.discard(asset["digest"])
     paths = {}
@@ -510,13 +519,13 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
                 or st.st_uid != os.geteuid() or st.st_mode & 0o022
                 or (digest in sizes and st.st_size != sizes[digest])):
             _fail("lineage artifact custody differs: " + digest)
-        if digest in required:
+        if digest in required or digest in historically_omitted:
             paths[digest] = path
         else:
             availability.append(dict(digest=digest, status="available-not-content-verified"))
     report = p.library.verify_artifacts(combined, paths)
     statuses = {a["digest"]: a["status"] for a in report["artifact_verification"]}
-    if statuses != {d: ("verified" if d in required else "not-provided") for d in required | archives}:
+    if statuses != {d: ("verified" if d in paths else "not-provided") for d in required | archives}:
         _fail("lineage mandatory artifact content differs")
     return dict(bundle=combined, report=report, archive_availability=availability,
                 adoption_receipt=identity(receipt), lineage_roots=roots)

@@ -254,7 +254,7 @@ def _intent(transfer, destination):
 def _check_retained_evidence(builder, op, intent):
     """Reopen retained canonical closure and included evidence on explicit recovery."""
     from zog.build_record import canonical, verify_artifacts
-    from .portable_generation import _catalog
+    from .portable_generation import transfer_catalog
     transfer = _read_json(op / "transfer.json")
     body = {k: v for k, v in transfer.items() if k != "transfer_id"}
     if (transfer["transfer_id"] != intent["transfer_id"] or identity(body) != intent["transfer_id"]
@@ -266,11 +266,14 @@ def _check_retained_evidence(builder, op, intent):
     bundle = p.store.bundle(intent.get("lineage_roots",[intent["provenance_root"]]))
     if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
         _fail("retained canonical graph differs")
-    catalog = _catalog(bundle, transfer["include_archives"])
-    if catalog != transfer["artifacts"]:
-        _fail("retained artifact catalog differs")
+    catalog = transfer_catalog(bundle,transfer)
     paths = {a["digest"]: p.root / "artifacts" / a["digest"][7:]
              for a in catalog if a["transfer"] == "included"}
+    for asset in catalog:
+        if asset["transfer"] == "omitted-historical":
+            path = p.root / "artifacts" / asset["digest"][7:]
+            if _present(path):
+                paths[asset["digest"]] = path
     for path in paths.values():
         st = path.lstat()
         if st.st_nlink != 1:
@@ -280,7 +283,7 @@ def _check_retained_evidence(builder, op, intent):
             _fail("retained import artifact custody differs")
     report = verify_artifacts(bundle, paths)
     if {a["digest"]: a["status"] for a in report["artifact_verification"]} != {
-            a["digest"]: ("verified" if a["transfer"] == "included" else "not-provided")
+            a["digest"]: ("verified" if a["digest"] in paths else "not-provided")
             for a in catalog}:
         _fail("retained import evidence missing or changed")
 
@@ -315,7 +318,7 @@ def _retain_evidence(builder, directory, result):
 
 
 def import_generation(builder, directory, root_stream, *, expected_id,
-                      expected_source, destination_owner):
+                      expected_source, destination_owner, trusted_historical=False):
     """Receive and publish an inactive generation; never select or grant it.
 
     If a verified checkpoint already exists, reconcile it without consuming
@@ -324,7 +327,7 @@ def import_generation(builder, directory, root_stream, *, expected_id,
     owner = _owner(destination_owner)
     with builder.locked():
         result = inspect(directory, expected_id=expected_id, expected_source=expected_source,
-                         architecture=platform.machine())
+                         architecture=platform.machine(), trusted_historical=trusted_historical)
         transfer = result["transfer"]
         generation = transfer["generation"]
         base, imports, store, op, destination = _layout(builder, generation, owner)

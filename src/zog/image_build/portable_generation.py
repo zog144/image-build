@@ -12,7 +12,7 @@ import stat
 import tempfile
 from pathlib import Path
 
-from .artifact_roles import verification_requirements
+from .artifact_roles import artifact_occurrences, verification_requirements
 from .engine import SCHEMA, read_selection
 from .errors import ImageBuildError
 from .filesystem import discard_staging, sync_directory, write_json
@@ -23,6 +23,7 @@ from .portable_root import CHUNK, FORMAT as ROOT_FORMAT, write_root, receive_roo
 
 FORMAT_VERSION = "image-build-generation-transfer-v1"
 LINEAGE_FORMAT = "image-build-generation-transfer-v2"
+TRUSTED_FORMAT = "image-build-generation-trusted-historical-v1"
 MAX_MANIFEST = 256 * 1024 * 1024
 MAX_ENVELOPE = 32 * 1024 * 1024
 
@@ -328,7 +329,8 @@ def _lineage_graph(manifest, bundle, scope, directory, *, _local_receipts=None):
             or _hash(canonical(part)) != subject["graph_sha256"]):
         _fail("historical adopted closure differs")
     _,root,inputs = _graph(current,part,_scope(subject["source_scope"]))
-    _evidence(current,part,root,inputs,directory)
+    _evidence(current,part,root,inputs,directory,
+              historical_omissions=subject.get("historical_omissions",()))
     return report
 
 
@@ -339,6 +341,31 @@ def _catalog(bundle, include_archives):
                  role="required" if d in required else "archive-only",
                  transfer="included" if d in required or include_archives else "omitted-unavailable")
             for d in sorted(required | archive_only)]
+
+
+def historical_omissions(bundle, catalog):
+    missing = {a["digest"] for a in catalog if a["transfer"] == "omitted-historical"}
+    return sorted([dict(record=key, occurrence=index, digest=asset["digest"],
+                        descriptor=asset)
+                   for key,index,asset,_ in artifact_occurrences(bundle, development=True)
+                   if asset["digest"] in missing],
+                  key=lambda row:(row["record"],row["occurrence"]))
+
+
+def transfer_catalog(bundle, transfer):
+    catalog = _catalog(bundle, transfer["include_archives"])
+    if transfer["kind"] == TRUSTED_FORMAT:
+        if "lineage_roots" in transfer or transfer["include_archives"] is not True:
+            _fail("trusted historical transfer requires original single scope and all available evidence")
+        declared = {a["digest"]:a for a in transfer["artifacts"]}
+        for row in catalog:
+            if declared.get(row["digest"],{}).get("transfer") == "omitted-historical":
+                row["transfer"] = "omitted-historical"
+        if transfer.get("historical_omissions") != historical_omissions(bundle,catalog):
+            _fail("historical omission occurrence set differs")
+    if catalog != transfer["artifacts"]:
+        _fail("transfer artifact coverage differs from canonical roles")
+    return catalog
 
 
 def _copy_asset(source, target, descriptor):
@@ -362,19 +389,30 @@ def _copy_asset(source, target, descriptor):
         os.fsync(out.fileno())
 
 
-def _evidence(manifest, bundle, root, inputs, directory):
+def _evidence(manifest, bundle, root, inputs, directory, *, historical_omissions=()):
+    omitted = {row["digest"] for row in historical_omissions}
+    absent = object()
     def asset(a):
-        return _json(_read(directory / a["digest"][7:], MAX_MANIFEST))
+        path = directory / a["digest"][7:]
+        if a["digest"] in omitted:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                return absent
+        return _json(_read(path, MAX_MANIFEST))
     recipe = asset(inputs["recipe"])
     value = from_inputs(manifest["inputs"])
     expected_format = FORMAT if value == FULL else "development-rootfs-inventory-v1"
     packages = manifest["packages"]
-    order = recipe["package_order"]
-    if (recipe["format"] != expected_format or recipe["owner_inputs"] != manifest["inputs"]
-            or len(order) != len(packages) or set(order) != set(packages)
-            or recipe["packages"] != root["packages"]
-            or recipe["packages"] != [packages[name]["provenance"] for name in order]):
-        _fail("original assembly recipe binding differs")
+    if recipe is not absent:
+        order = recipe["package_order"]
+        if (recipe["format"] != expected_format or recipe["owner_inputs"] != manifest["inputs"]
+                or len(order) != len(packages) or set(order) != set(packages)
+                or recipe["packages"] != root["packages"]
+                or recipe["packages"] != [packages[name]["provenance"] for name in order]):
+            _fail("original assembly recipe binding differs")
+    # Approved absent historical bytes are not reconstructed. _graph has
+    # bound the canonical assembly, owner generation and package descriptors.
     if value == FULL:
         expected = dict(schema=1, format=FORMAT, entries=[dict(row, uid=0, gid=0)
                                                        for row in manifest["outputs"]])
@@ -382,18 +420,29 @@ def _evidence(manifest, bundle, root, inputs, directory):
     else:
         expected = dict(schema=1, integrity=describe(value), entries=manifest["outputs"])
         actual = asset(root["inventory"])
-    if actual != expected:
+    if actual is absent:
+        # Approved historical omission permits missing bytes, not contradictory
+        # original canonical evidence. Bind the deterministic producer JSON to
+        # its retained descriptor without recreating the missing artifact.
+        descriptor = root["content_manifest"] if value == FULL else root["inventory"]
+        raw = json.dumps(expected, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=True, allow_nan=False).encode()
+        if (descriptor["digest"] != "sha256:" + _hash(raw)
+                or descriptor["size"] != len(raw)):
+            _fail("original canonical inventory descriptor differs")
+    elif actual != expected:
         _fail("original canonical inventory differs")
 
 
-def export(builder, generation, directory, root_stream, *, source_owner, include_archives=False):
+def export(builder, generation, directory, root_stream, *, source_owner, include_archives=False,
+           trusted_historical=False):
     """Create verified metadata and stream one root payload under the owner lock.
 
     The caller transports the returned transfer_id over an independent channel.
     A failed call may leave partial bytes in root_stream, never valid metadata.
     """
     generation = _hex(generation)
-    if type(include_archives) is not bool:
+    if type(include_archives) is not bool or type(trusted_historical) is not bool:
         _fail("explicit archive inclusion policy required")
     if builder.provenance is None or not builder.provenance.generation_contract:
         _fail("portable generation requires canonical provenance")
@@ -412,6 +461,11 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
         if m["inputs"].get("compiler_extension") is not None:
             _fail("compiler extension is local-only; transfer format unchanged")
         mixed = "compiler_lineage" in m["inputs"]
+        if trusted_historical and mixed:
+            _fail("trusted historical migration requires original single scope")
+        if trusted_historical:
+            from .compiler_extension import compiler_layout
+            compiler_layout(m)
         # Original captured digests are checked inline in write_root, not by
         # a second filesystem content pass during this metadata selection.
         selection = read_selection(selected, integrity_policy=DEVELOPMENT)
@@ -429,6 +483,16 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
         from zog.build_record import canonical
         raw_bundle = canonical(bundle)
         catalog = _catalog(bundle, include_archives)
+        if trusted_historical:
+            # Include and verify every available artifact, including archives.
+            include_archives = True
+            catalog = _catalog(bundle, True)
+            for row in catalog:
+                try:
+                    (p.root / "artifacts" / row["digest"][7:]).lstat()
+                except FileNotFoundError:
+                    row["transfer"] = "omitted-historical"
+        omissions = historical_omissions(bundle,catalog) if trusted_historical else []
         pending = Path(tempfile.mkdtemp(prefix=".generation-export-", dir=parent))
         try:
             artifacts = pending / "artifacts"
@@ -437,10 +501,18 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
                 if a["transfer"] == "included":
                     name = a["digest"][7:]
                     _copy_asset(p.root / "artifacts" / name, artifacts / name, a)
+                elif a["transfer"] == "omitted-historical":
+                    # A file appearing during export is not an absent artifact.
+                    try:
+                        (p.root / "artifacts" / a["digest"][7:]).lstat()
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        _fail("historical artifact appeared during export")
             if mixed:
                 _lineage_graph(m,bundle,scope,artifacts)
             else:
-                _evidence(m, bundle, root, inputs, artifacts)
+                _evidence(m, bundle, root, inputs, artifacts, historical_omissions=omissions)
             sync_directory(artifacts)
             descriptor = write_root(selection.root, root_stream, m["outputs"], source_owner=source_owner)
             if _read(selected / "manifest.json", MAX_MANIFEST) != raw:
@@ -453,6 +525,8 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
                         root=descriptor, include_archives=include_archives, artifacts=catalog)
             if mixed:
                 body.update(schema=2,kind=LINEAGE_FORMAT,lineage_roots=bundle["roots"])
+            if trusted_historical:
+                body.update(kind=TRUSTED_FORMAT,historical_omissions=omissions)
             transfer = dict(body, transfer_id=identity(body))
             _write(pending / "manifest.json", raw)
             _write(pending / "records.json", raw_bundle)
@@ -468,32 +542,38 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
                 discard_staging(pending)
 
 
-def inspect(directory, *, expected_id, expected_source, architecture):
+def inspect(directory, *, expected_id, expected_source, architecture, trusted_historical=False):
     """Verify metadata and included evidence without reading/executing root TAR."""
     try:
         return _inspect(directory, expected_id=_hex(expected_id),
-                        scope=_scope(expected_source), architecture=architecture)
+                        scope=_scope(expected_source), architecture=architecture, trusted_historical=trusted_historical)
     except (KeyError, TypeError, ValueError, OSError) as error:
         raise ImageBuildError("invalid portable generation envelope: " + str(error)) from error
 
 
-def _inspect(directory, *, expected_id, scope, architecture):
+def _inspect(directory, *, expected_id, scope, architecture, trusted_historical=False):
     directory = _directory(directory)
     if {p.name for p in directory.iterdir()} != {"manifest.json", "records.json", "transfer.json", "artifacts"}:
         _fail("unexpected transfer metadata files")
     transfer = _json(_read(directory / "transfer.json", MAX_ENVELOPE))
     body = {k: v for k, v in transfer.items() if k != "transfer_id"}
     mixed = body.get("kind") == LINEAGE_FORMAT
+    trusted = body.get("kind") == TRUSTED_FORMAT
+    if type(trusted_historical) is not bool or trusted != trusted_historical:
+        _fail("explicit trusted historical transfer selection differs")
     if (set(body) != ({"schema", "kind", "source_scope", "architecture", "generation",
                       "original_policy", "manifest_sha256", "manifest_identity",
-                      "graph_sha256", "provenance_root", "root", "include_archives", "artifacts"} | ({"lineage_roots"} if mixed else set()))
+                      "graph_sha256", "provenance_root", "root", "include_archives", "artifacts"} | ({"lineage_roots"} if mixed else {"historical_omissions"} if trusted else set()))
             or transfer["transfer_id"] != expected_id or identity(body) != expected_id
-            or type(body["schema"]) is not int or body["schema"] != (2 if mixed else 1) or body["kind"] != (LINEAGE_FORMAT if mixed else FORMAT_VERSION)
+            or type(body["schema"]) is not int or body["schema"] != (2 if mixed else 1) or body["kind"] != (LINEAGE_FORMAT if mixed else TRUSTED_FORMAT if trusted else FORMAT_VERSION)
             or body["source_scope"] != scope or body["architecture"] != architecture
             or type(body["include_archives"]) is not bool):
         _fail("unauthorized or incompatible transfer envelope")
     raw = _read(directory / "manifest.json", MAX_MANIFEST)
     m = _manifest(raw, scope, architecture)
+    if trusted:
+        from .compiler_extension import compiler_layout
+        compiler_layout(m)
     if (_hash(raw) != body["manifest_sha256"] or identity(m) != body["manifest_identity"]
             or m["generation"] != body["generation"] or from_inputs(m["inputs"]) != body["original_policy"]
             or m["build_record"]["record"] != body["provenance_root"]
@@ -513,9 +593,7 @@ def _inspect(directory, *, expected_id, scope, architecture):
             _fail("transfer lineage roots differ")
     else:
         report, root, inputs = _graph(m,bundle,scope)
-    catalog = _catalog(bundle, body["include_archives"])
-    if catalog != body["artifacts"]:
-        _fail("transfer artifact coverage differs from canonical roles")
+    catalog = transfer_catalog(bundle,body)
     artifacts = _directory(directory / "artifacts")
     included = {a["digest"]: artifacts / a["digest"][7:]
                 for a in catalog if a["transfer"] == "included"}
@@ -532,17 +610,17 @@ def _inspect(directory, *, expected_id, scope, architecture):
     if mixed:
         _lineage_graph(m,bundle,scope,artifacts)
     else:
-        _evidence(m,bundle,root,inputs,artifacts)
+        _evidence(m,bundle,root,inputs,artifacts,historical_omissions=body.get("historical_omissions",()))
     return dict(transfer=transfer, manifest=m, original_manifest=raw, bundle=bundle,
                 provenance_report=verified, root_verification="not-checked",
                 adoption="not-adopted")
 
 
 def receive(directory, root_stream, destination, *, expected_id, expected_source,
-            architecture, destination_owner):
+            architecture, destination_owner, trusted_historical=False):
     """Verify envelope and root into private unpublished staging only."""
     result = inspect(directory, expected_id=expected_id, expected_source=expected_source,
-                     architecture=architecture)
+                     architecture=architecture, trusted_historical=trusted_historical)
     descriptor = result["transfer"]["root"]
     receive_root(root_stream, destination, result["manifest"]["outputs"], descriptor,
                  expected_id=identity(descriptor), destination_owner=destination_owner)

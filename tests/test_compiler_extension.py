@@ -123,7 +123,8 @@ def chroot(root,*argv):
                "--groups=",root,*argv)
 
 
-def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch):
+@pytest.mark.parametrize("trusted_historical",[False,True])
+def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch,trusted_historical):
     if os.environ.get("ZOG_REAL_COMPILER_FIXTURE")!="1":
         pytest.skip("explicit disposable hosted chroot fixture only")
     assert run("sudo","-n","true")==""
@@ -147,11 +148,104 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     package,p=write_recipes(tmp_path,state)
     owner=(os.geteuid(),os.getegid())
     importer=ImageBuild(package_dir=package,state_dir=state,provenance=p,integrity_policy=DEVELOPMENT)
+    if trusted_historical:
+        bundle=s.provenance.store.bundle([a.manifest["build_record"]["record"]])
+        from zog.image_build.artifact_roles import verification_requirements
+        required,_,_=verification_requirements(bundle,development=True)
+        # Omit actual assembly recipe and inventory plus other historical evidence.
+        inputs=bundle["records"][a.manifest["build_record"]["inputs"]]["data"]
+        root=bundle["records"][a.manifest["build_record"]["record"]]["data"]
+        absent={inputs["recipe"]["digest"],root["inventory"]["digest"]}
+        for digest in absent:
+            (s.provenance.root/"artifacts"/digest[7:]).unlink()
+        with tempfile.TemporaryFile() as stream,pytest.raises((ImageBuildError,FileNotFoundError)):
+            export(s.builder,a.generation,tmp_path/"strict-incomplete",stream,source_owner=owner)
+        present=next(d for d in sorted(required-absent))
+        path=s.provenance.root/"artifacts"/present[7:]
+        original=path.read_bytes();path.write_bytes(b"corrupt")
+        try:
+            with tempfile.TemporaryFile() as stream,pytest.raises(ImageBuildError,match="artifact missing or changed"):
+                export(s.builder,a.generation,tmp_path/"corrupt",stream,source_owner=owner,trusted_historical=True)
+        finally:
+            path.write_bytes(original)
     with tempfile.TemporaryFile() as stream:
-        descriptor=export(s.builder,a.generation,envelope,stream,source_owner=owner)
+        descriptor=export(s.builder,a.generation,envelope,stream,source_owner=owner,trusted_historical=trusted_historical)
+        if trusted_historical:
+            assert {row["digest"] for row in descriptor["historical_omissions"]}>=absent
+            from zog.image_build.portable_generation import inspect
+            opts0=dict(expected_id=descriptor["transfer_id"],expected_source=["host-a","project-a"],architecture=a.manifest["inputs"]["architecture"])
+            with pytest.raises(ImageBuildError,match="explicit trusted"):
+                inspect(envelope,**opts0)
+            assert inspect(envelope,**opts0,trusted_historical=True)["bundle"]==bundle
+            # The historical inventory itself is approved absent, yet its
+            # canonical assembly descriptor must still agree with the original
+            # generation's manifest. Keep every other envelope binding
+            # internally consistent, including its recomputed transfer ID.
+            manifest_path=envelope/"manifest.json"
+            transfer_path=envelope/"transfer.json"
+            original_manifest=manifest_path.read_bytes()
+            original_transfer=transfer_path.read_bytes()
+            altered_manifest=deepcopy(json.loads(original_manifest))
+            directory_row=next(row for row in altered_manifest["outputs"] if row["kind"]=="directory")
+            directory_row["mode"]=0o700 if directory_row["mode"]!=0o700 else 0o755
+            altered_raw=json.dumps(altered_manifest,sort_keys=True,separators=(",",":"),
+                                   ensure_ascii=True,allow_nan=False).encode()
+            altered_transfer=deepcopy(descriptor)
+            altered_transfer["manifest_sha256"]=hashlib.sha256(altered_raw).hexdigest()
+            altered_transfer["manifest_identity"]=identity(altered_manifest)
+            altered_transfer["root"]["inventory"]=identity(altered_manifest["outputs"])
+            altered_transfer["transfer_id"]=identity({k:v for k,v in altered_transfer.items()
+                                                     if k!="transfer_id"})
+            manifest_path.write_bytes(altered_raw)
+            transfer_path.write_text(json.dumps(altered_transfer))
+            try:
+                with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+                    inspect(envelope,**dict(opts0,expected_id=altered_transfer["transfer_id"]),
+                            trusted_historical=True)
+            finally:
+                manifest_path.write_bytes(original_manifest)
+                transfer_path.write_bytes(original_transfer)
+            included=next(row for row in descriptor["artifacts"] if row["transfer"]=="included")
+            path=envelope/"artifacts"/included["digest"][7:]
+            saved=path.read_bytes();path.unlink()
+            try:
+                with pytest.raises(ImageBuildError,match="missing or unexpected"):
+                    inspect(envelope,**opts0,trusted_historical=True)
+            finally:
+                path.write_bytes(saved)
+            # An exact, independently supplied transfer ID is not replaceable
+            # by an envelope with a changed omission catalogue.
+            transfer_path=envelope/"transfer.json"
+            saved=transfer_path.read_bytes();changed=deepcopy(descriptor)
+            changed["historical_omissions"].pop()
+            transfer_path.write_text(json.dumps(changed))
+            try:
+                with pytest.raises(ImageBuildError,match="unauthorized"):
+                    inspect(envelope,**opts0,trusted_historical=True)
+                changed["transfer_id"]=identity({k:v for k,v in changed.items() if k!="transfer_id"})
+                transfer_path.write_text(json.dumps(changed))
+                with pytest.raises(ImageBuildError,match="occurrence set differs"):
+                    inspect(envelope,**dict(opts0,expected_id=changed["transfer_id"]),trusted_historical=True)
+            finally:
+                transfer_path.write_bytes(saved)
+            # Change a real file byte in the root stream (not its metadata).
+            import tarfile
+            from zog.image_build.portable_generation import receive
+            stream.seek(0)
+            with tarfile.open(fileobj=stream,mode="r:") as archive:
+                member=next(m for m in archive if m.isfile() and m.size>0)
+                offset=member.offset_data
+            stream.seek(offset);oldbyte=stream.read(1);stream.seek(offset)
+            stream.write(bytes([oldbyte[0]^1]));stream.seek(0)
+            try:
+                with pytest.raises(ImageBuildError,match="root.*digest|content.*differs|hash"):
+                    receive(envelope,stream,tmp_path/"changed-root",**opts0,
+                            destination_owner=owner,trusted_historical=True)
+            finally:
+                stream.seek(offset);stream.write(oldbyte)
         stream.seek(0)
         import_generation(importer,envelope,stream,expected_id=descriptor["transfer_id"],
-                          expected_source=["host-a","project-a"],destination_owner=owner)
+                          expected_source=["host-a","project-a"],destination_owner=owner,trusted_historical=trusted_historical)
     target=state/"image-build/generations"/a.generation
     raw=(target/"manifest.json").read_bytes()
     evidence=tmp_path/"installation.json"
@@ -162,6 +256,12 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     subject=inspect_adoption(importer,a.generation,**opts)
     approval=dict(schema=1,kind="portable-generation-adoption-approval-v1",subject=subject,authority="fixture owner")
     aid=identity(approval)
+    if trusted_historical:
+        assert subject["trusted_historical"] is True
+        assert subject["historical_omissions"]==descriptor["historical_omissions"]
+        altered=deepcopy(approval);altered["subject"]["historical_omissions"]=[]
+        with pytest.raises(ImageBuildError):
+            adopt(importer,a.generation,approval=altered,expected_approval_id=aid)
     old=adopt(importer,a.generation,approval=approval,expected_approval_id=aid)
     controls=[]
     class Control(FixtureController):
@@ -247,6 +347,28 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     assert (target/"manifest.json").read_bytes()==raw
     assert (b.root.parent/"manifest.json").read_bytes()==old_b
     assert current._select(c.root.parent).generation==c.generation
+    if trusted_historical:
+        bundle_c=p.store.bundle([c.manifest["build_record"]["record"]])
+        # The new record is local and independently reachable; the recipe
+        # descriptor deliberately aliases an approved absent historical one.
+        alpha=b.manifest["packages"]["alpha"]["provenance"]
+        start=deepcopy(bundle_c["records"][bundle_c["records"][alpha["result"]]["data"]["attempt"]])
+        local_inputs=deepcopy(bundle_c["records"][start["data"]["inputs"]])
+        local_inputs["data"]["recipe"]=inputs["recipe"]
+        start["data"]["inputs"]=p.store.put(local_inputs)
+        start["data"]["attempt_id"]=json.dumps(["host-b","project-b","digest-collision","alpha"],separators=(",",":"))
+        local_start=p.store.put(start)
+        from zog.image_build.portable_adoption import verify_lineage
+        with pytest.raises(ImageBuildError,match="required or locally referenced lineage artifact unavailable"):
+            verify_lineage(current,[local_start],adopted_generation=a.generation,expected_approval_id=fresh_id)
+        local_recipe=bundle_c["records"][c.manifest["build_record"]["inputs"]]["data"]["recipe"]
+        path=p.root/"artifacts"/local_recipe["digest"][7:]
+        original=path.read_bytes();path.unlink()
+        try:
+            with pytest.raises((ImageBuildError,FileNotFoundError)):
+                current._select(c.root.parent)
+        finally:
+            path.write_bytes(original)
     assert {a.generation,c.generation}<=protected_generations(state)
     with pytest.raises(ImageBuildError,match="disjoint new runtime membership"):
         current.plan_shared_open(["alpha"],toolchain=current._select(c.root.parent))
@@ -365,3 +487,46 @@ def check_inherited_edge_guard(p,a,b):
                          for row in inputs["materials"]]
     with pytest.raises(ImageBuildError,match="canonical inherited package set differs"):
         assembly_parts(inputs,directory,allowed,graph)
+
+
+@pytest.mark.parametrize("integrity_policy",[DEVELOPMENT,"full"])
+def test_approved_absent_inventory_descriptor_matches_original_canonical_json(tmp_path,integrity_policy):
+    """The missing artifact never licenses inconsistent assembly output rows."""
+    from zog.image_build.generation_provenance import FORMAT
+    from zog.image_build.integrity import FULL, describe
+    from zog.image_build.portable_generation import _evidence
+    manifest=dict(inputs=dict(integrity_policy=integrity_policy),packages={},
+                  outputs=[dict(path="usr",kind="directory",mode=0o755)])
+    if integrity_policy==FULL:
+        expected=dict(schema=1,format=FORMAT,
+                      entries=[dict(row,uid=0,gid=0) for row in manifest["outputs"]])
+    else:
+        expected=dict(schema=1,integrity=describe(integrity_policy),
+                      entries=manifest["outputs"])
+    # Mirror Provenance._bytes exactly, including ASCII escaping and compact JSON.
+    raw=json.dumps(expected,sort_keys=True,separators=(",",":"),
+                   ensure_ascii=True,allow_nan=False).encode()
+    descriptor=dict(name="rootfs-content.json" if integrity_policy==FULL
+                    else "development-rootfs-inventory.json",
+                    digest="sha256:"+hashlib.sha256(raw).hexdigest(),size=len(raw))
+    recipe=dict(name="assembly-recipe.json",digest="sha256:"+"f"*64,size=123)
+    root={"content_manifest" if integrity_policy==FULL else "inventory":descriptor}
+    omissions=[dict(digest=recipe["digest"]),dict(digest=descriptor["digest"])]
+    # The valid historical missing-inventory case remains accepted. Nothing is
+    # written to or recovered into the artifact store.
+    _evidence(manifest,{},root,dict(recipe=recipe),tmp_path,
+              historical_omissions=omissions)
+    assert list(tmp_path.iterdir())==[]
+    contradictory=deepcopy(manifest)
+    contradictory["outputs"][0]["mode"]=0o700
+    with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+        _evidence(contradictory,{},root,dict(recipe=recipe),tmp_path,
+                  historical_omissions=omissions)
+    wrong_size=deepcopy(root)
+    wrong_size["content_manifest" if integrity_policy==FULL else "inventory"]=dict(descriptor,size=len(raw)+1)
+    with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+        _evidence(manifest,{},wrong_size,dict(recipe=recipe),tmp_path,
+                  historical_omissions=omissions)
+    # Omission remains opt-in: strict mode does not treat missing bytes as valid.
+    with pytest.raises(FileNotFoundError):
+        _evidence(manifest,{},root,dict(recipe=recipe),tmp_path)
