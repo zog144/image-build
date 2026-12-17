@@ -35,10 +35,12 @@ def add_commands(sub):
     ex.add_argument("root_stream", help="new binary file or - for stdout")
     ex.add_argument("--source-owner", type=numeric_owner, required=True)
     ex.add_argument("--include-archives", action="store_true")
+    ex.add_argument("--trusted-historical", action="store_true")
     for name in ("generation-inspect", "generation-import"):
         p = sub.add_parser(name)
         p.add_argument("metadata", type=Path)
         p.add_argument("--expected-transfer-id", required=True)
+        p.add_argument("--trusted-historical", action="store_true")
         p.add_argument("--source-host", required=True)
         p.add_argument("--source-project", required=True)
         if name == "generation-import":
@@ -88,7 +90,8 @@ def dispatch(builder, args):
             stream = path.open("xb")
         with stream as out:
             result = export(builder, args.generation, args.metadata, out,
-                            source_owner=args.source_owner, include_archives=args.include_archives)
+                            source_owner=args.source_owner, include_archives=args.include_archives,
+                            trusted_historical=args.trusted_historical)
             out.flush()
             if args.root_stream != "-":
                 import os
@@ -99,7 +102,7 @@ def dispatch(builder, args):
     if op == "generation-inspect":
         result = inspect(args.metadata, expected_id=args.expected_transfer_id,
                          expected_source=[args.source_host,args.source_project],
-                         architecture=args.architecture)
+                         architecture=args.architecture, trusted_historical=args.trusted_historical)
         result.pop("original_manifest")
         _report(result)
         return
@@ -109,7 +112,7 @@ def dispatch(builder, args):
             result = import_generation(builder,args.metadata,source,
                         expected_id=args.expected_transfer_id,
                         expected_source=[args.source_host,args.source_project],
-                        destination_owner=args.destination_owner)
+                        destination_owner=args.destination_owner, trusted_historical=args.trusted_historical)
     elif op in ("generation-recover","generation-retire"):
         fn = recover_import if op == "generation-recover" else retire_import
         result = fn(builder,args.generation,expected_id=args.expected_transfer_id,

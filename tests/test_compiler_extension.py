@@ -123,7 +123,8 @@ def chroot(root,*argv):
                "--groups=",root,*argv)
 
 
-def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch):
+@pytest.mark.parametrize("trusted_historical",[False,True])
+def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch,trusted_historical):
     if os.environ.get("ZOG_REAL_COMPILER_FIXTURE")!="1":
         pytest.skip("explicit disposable hosted chroot fixture only")
     assert run("sudo","-n","true")==""
@@ -147,11 +148,38 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     package,p=write_recipes(tmp_path,state)
     owner=(os.geteuid(),os.getegid())
     importer=ImageBuild(package_dir=package,state_dir=state,provenance=p,integrity_policy=DEVELOPMENT)
+    if trusted_historical:
+        bundle=s.provenance.store.bundle([a.manifest["build_record"]["record"]])
+        from zog.image_build.artifact_roles import verification_requirements
+        required,_,_=verification_requirements(bundle,development=True)
+        # Omit actual assembly recipe and inventory plus other historical evidence.
+        inputs=bundle["records"][a.manifest["build_record"]["inputs"]]["data"]
+        root=bundle["records"][a.manifest["build_record"]["record"]]["data"]
+        absent={inputs["recipe"]["digest"],root["inventory"]["digest"]}
+        for digest in absent:
+            (s.provenance.root/"artifacts"/digest[7:]).unlink()
+        with tempfile.TemporaryFile() as stream,pytest.raises((ImageBuildError,FileNotFoundError)):
+            export(s.builder,a.generation,tmp_path/"strict-incomplete",stream,source_owner=owner)
+        present=next(d for d in sorted(required-absent))
+        path=s.provenance.root/"artifacts"/present[7:]
+        original=path.read_bytes();path.write_bytes(b"corrupt")
+        try:
+            with tempfile.TemporaryFile() as stream,pytest.raises(ImageBuildError,match="artifact missing or changed"):
+                export(s.builder,a.generation,tmp_path/"corrupt",stream,source_owner=owner,trusted_historical=True)
+        finally:
+            path.write_bytes(original)
     with tempfile.TemporaryFile() as stream:
-        descriptor=export(s.builder,a.generation,envelope,stream,source_owner=owner)
+        descriptor=export(s.builder,a.generation,envelope,stream,source_owner=owner,trusted_historical=trusted_historical)
+        if trusted_historical:
+            assert {row["digest"] for row in descriptor["historical_omissions"]}>=absent
+            from zog.image_build.portable_generation import inspect
+            opts0=dict(expected_id=descriptor["transfer_id"],expected_source=["host-a","project-a"],architecture=a.manifest["inputs"]["architecture"])
+            with pytest.raises(ImageBuildError,match="explicit trusted"):
+                inspect(envelope,**opts0)
+            assert inspect(envelope,**opts0,trusted_historical=True)["bundle"]==bundle
         stream.seek(0)
         import_generation(importer,envelope,stream,expected_id=descriptor["transfer_id"],
-                          expected_source=["host-a","project-a"],destination_owner=owner)
+                          expected_source=["host-a","project-a"],destination_owner=owner,trusted_historical=trusted_historical)
     target=state/"image-build/generations"/a.generation
     raw=(target/"manifest.json").read_bytes()
     evidence=tmp_path/"installation.json"
@@ -162,6 +190,12 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     subject=inspect_adoption(importer,a.generation,**opts)
     approval=dict(schema=1,kind="portable-generation-adoption-approval-v1",subject=subject,authority="fixture owner")
     aid=identity(approval)
+    if trusted_historical:
+        assert subject["trusted_historical"] is True
+        assert subject["historical_omissions"]==descriptor["historical_omissions"]
+        altered=deepcopy(approval);altered["subject"]["historical_omissions"]=[]
+        with pytest.raises(ImageBuildError):
+            adopt(importer,a.generation,approval=altered,expected_approval_id=aid)
     old=adopt(importer,a.generation,approval=approval,expected_approval_id=aid)
     controls=[]
     class Control(FixtureController):
@@ -247,6 +281,16 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     assert (target/"manifest.json").read_bytes()==raw
     assert (b.root.parent/"manifest.json").read_bytes()==old_b
     assert current._select(c.root.parent).generation==c.generation
+    if trusted_historical:
+        bundle_c=p.store.bundle([c.manifest["build_record"]["record"]])
+        local_recipe=bundle_c["records"][c.manifest["build_record"]["inputs"]]["data"]["recipe"]
+        path=p.root/"artifacts"/local_recipe["digest"][7:]
+        original=path.read_bytes();path.unlink()
+        try:
+            with pytest.raises((ImageBuildError,FileNotFoundError)):
+                current._select(c.root.parent)
+        finally:
+            path.write_bytes(original)
     assert {a.generation,c.generation}<=protected_generations(state)
     with pytest.raises(ImageBuildError,match="disjoint new runtime membership"):
         current.plan_shared_open(["alpha"],toolchain=current._select(c.root.parent))
