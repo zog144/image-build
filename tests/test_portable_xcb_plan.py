@@ -133,3 +133,59 @@ def test_xcb_recursive_make_guard(tmp_path,jobs):
         refused=subprocess.run(command,cwd=tmp_path,env=env,text=True,capture_output=True)
         assert refused.returncode!=0
         assert "recursive make parallelism override refused" in refused.stderr
+
+def test_recipe_custody_substitution_and_resume(tmp_path):
+    import runpy
+    import shutil
+    from zog.image_build.errors import ImageBuildError
+    from zog.image_build.filesystem import inventory
+    from zog.image_build.metadata import identity
+    if not os.environ.get("ZOG_XCB_MONTHLY_PIN"):
+        pytest.skip("independent pin missing")
+    pin=Path(os.environ["ZOG_XCB_MONTHLY_PIN"])
+    helper=runpy.run_path(str(ROOT/"bootstrap/prepare-xcb-recipes.py"))
+    c=runpy.run_path(str(ROOT/"bootstrap/verify-recipe-custody.py"))
+    two,one,selected,original=[tmp_path/n for n in ("two","one","selected","original")]
+    helper["prepare"](ROOT,pin,two,2,2)
+    helper["prepare"](ROOT,pin,one,2,1)
+    shutil.copytree(two,selected)
+    report=c["make_report"](two,selected,pin,"xcb",2,2)
+    core=ast.literal_eval((ROOT/"bootstrap/graphics-xcb.py").read_text())
+    support=ast.literal_eval((ROOT/"bootstrap/graphics-xcb-i3-support.py").read_text())
+    materialize(ROOT/"package",core["stages"]+[support["stages"][0]],original,
+                pin_date="2026-10-01",monthly_pin_path=pin)
+    pid="a"*32
+    plan=dict(extend_compiler=True,opening=dict(pipeline_id=pid,package_order=list(XCB)))
+    rs,ps=identity(report),identity(plan)
+    assoc=c["associate"](report,rs,plan,ps)
+    c["gate"](report,assoc,plan,rs,ps)
+    for replacement in (one,original):
+        shutil.rmtree(selected)
+        shutil.copytree(replacement,selected)
+        with pytest.raises(ImageBuildError,match="selected recipe facts differ"):
+            c["verify"](report,selected)
+        with pytest.raises(ImageBuildError,match="selected recipe facts differ"):
+            c["gate"](report,assoc,plan,rs,ps)
+    shutil.rmtree(selected)
+    shutil.copytree(one,selected)
+    one_report=c["make_report"](one,selected,pin,"xcb",2,1)
+    shutil.rmtree(selected)
+    shutil.copytree(two,selected)
+    with pytest.raises(ImageBuildError,match="selected recipe facts differ"):
+        c["verify"](one_report,selected)
+    state=tmp_path/"state"
+    directory=state/"image-build/pipelines"/pid
+    snapshot=directory/"package"
+    shutil.copytree(two,snapshot)
+    record=dict(pipeline_id=pid,adopted_open_plan=plan,shared_open_plan=plan["opening"],
+                arguments=dict(targets=list(XCB)),policy=dict(extend_compiler=True),
+                recipes=inventory(snapshot),source_pins=report["source_pins"])
+    (directory/"pipeline.json").write_text(json.dumps(record))
+    c["gate"](report,assoc,plan,rs,ps,state=state)
+    shutil.rmtree(snapshot)
+    shutil.copytree(one,snapshot)
+    record["recipes"]=inventory(snapshot)
+    (directory/"pipeline.json").write_text(json.dumps(record))
+    with pytest.raises(ImageBuildError,match="selected recipe facts differ"):
+        c["gate"](report,assoc,plan,rs,ps,state=state)
+    print("RECIPE_CUSTODY: exact accepted; one/two/original substitutions and internally consistent altered snapshot refused")
