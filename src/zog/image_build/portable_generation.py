@@ -420,7 +420,17 @@ def _evidence(manifest, bundle, root, inputs, directory, *, historical_omissions
     else:
         expected = dict(schema=1, integrity=describe(value), entries=manifest["outputs"])
         actual = asset(root["inventory"])
-    if actual is not absent and actual != expected:
+    if actual is absent:
+        # Approved historical omission permits missing bytes, not contradictory
+        # original canonical evidence. Bind the deterministic producer JSON to
+        # its retained descriptor without recreating the missing artifact.
+        descriptor = root["content_manifest"] if value == FULL else root["inventory"]
+        raw = json.dumps(expected, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=True, allow_nan=False).encode()
+        if (descriptor["digest"] != "sha256:" + _hash(raw)
+                or descriptor["size"] != len(raw)):
+            _fail("original canonical inventory descriptor differs")
+    elif actual != expected:
         _fail("original canonical inventory differs")
 
 

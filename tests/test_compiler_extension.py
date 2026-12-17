@@ -177,6 +177,34 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
             with pytest.raises(ImageBuildError,match="explicit trusted"):
                 inspect(envelope,**opts0)
             assert inspect(envelope,**opts0,trusted_historical=True)["bundle"]==bundle
+            # The historical inventory itself is approved absent, yet its
+            # canonical assembly descriptor must still agree with the original
+            # generation's manifest. Keep every other envelope binding
+            # internally consistent, including its recomputed transfer ID.
+            manifest_path=envelope/"manifest.json"
+            transfer_path=envelope/"transfer.json"
+            original_manifest=manifest_path.read_bytes()
+            original_transfer=transfer_path.read_bytes()
+            altered_manifest=deepcopy(json.loads(original_manifest))
+            directory_row=next(row for row in altered_manifest["outputs"] if row["kind"]=="directory")
+            directory_row["mode"]=0o700 if directory_row["mode"]!=0o700 else 0o755
+            altered_raw=json.dumps(altered_manifest,sort_keys=True,separators=(",",":"),
+                                   ensure_ascii=True,allow_nan=False).encode()
+            altered_transfer=deepcopy(descriptor)
+            altered_transfer["manifest_sha256"]=hashlib.sha256(altered_raw).hexdigest()
+            altered_transfer["manifest_identity"]=identity(altered_manifest)
+            altered_transfer["root"]["inventory"]=identity(altered_manifest["outputs"])
+            altered_transfer["transfer_id"]=identity({k:v for k,v in altered_transfer.items()
+                                                     if k!="transfer_id"})
+            manifest_path.write_bytes(altered_raw)
+            transfer_path.write_text(json.dumps(altered_transfer))
+            try:
+                with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+                    inspect(envelope,**dict(opts0,expected_id=altered_transfer["transfer_id"]),
+                            trusted_historical=True)
+            finally:
+                manifest_path.write_bytes(original_manifest)
+                transfer_path.write_bytes(original_transfer)
             included=next(row for row in descriptor["artifacts"] if row["transfer"]=="included")
             path=envelope/"artifacts"/included["digest"][7:]
             saved=path.read_bytes();path.unlink()
@@ -459,3 +487,46 @@ def check_inherited_edge_guard(p,a,b):
                          for row in inputs["materials"]]
     with pytest.raises(ImageBuildError,match="canonical inherited package set differs"):
         assembly_parts(inputs,directory,allowed,graph)
+
+
+@pytest.mark.parametrize("integrity_policy",[DEVELOPMENT,"full"])
+def test_approved_absent_inventory_descriptor_matches_original_canonical_json(tmp_path,integrity_policy):
+    """The missing artifact never licenses inconsistent assembly output rows."""
+    from zog.image_build.generation_provenance import FORMAT
+    from zog.image_build.integrity import FULL, describe
+    from zog.image_build.portable_generation import _evidence
+    manifest=dict(inputs=dict(integrity_policy=integrity_policy),packages={},
+                  outputs=[dict(path="usr",kind="directory",mode=0o755)])
+    if integrity_policy==FULL:
+        expected=dict(schema=1,format=FORMAT,
+                      entries=[dict(row,uid=0,gid=0) for row in manifest["outputs"]])
+    else:
+        expected=dict(schema=1,integrity=describe(integrity_policy),
+                      entries=manifest["outputs"])
+    # Mirror Provenance._bytes exactly, including ASCII escaping and compact JSON.
+    raw=json.dumps(expected,sort_keys=True,separators=(",",":"),
+                   ensure_ascii=True,allow_nan=False).encode()
+    descriptor=dict(name="rootfs-content.json" if integrity_policy==FULL
+                    else "development-rootfs-inventory.json",
+                    digest="sha256:"+hashlib.sha256(raw).hexdigest(),size=len(raw))
+    recipe=dict(name="assembly-recipe.json",digest="sha256:"+"f"*64,size=123)
+    root={"content_manifest" if integrity_policy==FULL else "inventory":descriptor}
+    omissions=[dict(digest=recipe["digest"]),dict(digest=descriptor["digest"])]
+    # The valid historical missing-inventory case remains accepted. Nothing is
+    # written to or recovered into the artifact store.
+    _evidence(manifest,{},root,dict(recipe=recipe),tmp_path,
+              historical_omissions=omissions)
+    assert list(tmp_path.iterdir())==[]
+    contradictory=deepcopy(manifest)
+    contradictory["outputs"][0]["mode"]=0o700
+    with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+        _evidence(contradictory,{},root,dict(recipe=recipe),tmp_path,
+                  historical_omissions=omissions)
+    wrong_size=deepcopy(root)
+    wrong_size["content_manifest" if integrity_policy==FULL else "inventory"]=dict(descriptor,size=len(raw)+1)
+    with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+        _evidence(manifest,{},wrong_size,dict(recipe=recipe),tmp_path,
+                  historical_omissions=omissions)
+    # Omission remains opt-in: strict mode does not treat missing bytes as valid.
+    with pytest.raises(FileNotFoundError):
+        _evidence(manifest,{},root,dict(recipe=recipe),tmp_path)
