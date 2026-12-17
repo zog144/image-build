@@ -177,6 +177,44 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
             with pytest.raises(ImageBuildError,match="explicit trusted"):
                 inspect(envelope,**opts0)
             assert inspect(envelope,**opts0,trusted_historical=True)["bundle"]==bundle
+            included=next(row for row in descriptor["artifacts"] if row["transfer"]=="included")
+            path=envelope/"artifacts"/included["digest"][7:]
+            saved=path.read_bytes();path.unlink()
+            try:
+                with pytest.raises(ImageBuildError,match="missing or unexpected"):
+                    inspect(envelope,**opts0,trusted_historical=True)
+            finally:
+                path.write_bytes(saved)
+            # An exact, independently supplied transfer ID is not replaceable
+            # by an envelope with a changed omission catalogue.
+            transfer_path=envelope/"transfer.json"
+            saved=transfer_path.read_bytes();changed=deepcopy(descriptor)
+            changed["historical_omissions"].pop()
+            transfer_path.write_text(json.dumps(changed))
+            try:
+                with pytest.raises(ImageBuildError,match="unauthorized"):
+                    inspect(envelope,**opts0,trusted_historical=True)
+                changed["transfer_id"]=identity({k:v for k,v in changed.items() if k!="transfer_id"})
+                transfer_path.write_text(json.dumps(changed))
+                with pytest.raises(ImageBuildError,match="occurrence set differs"):
+                    inspect(envelope,**dict(opts0,expected_id=changed["transfer_id"]),trusted_historical=True)
+            finally:
+                transfer_path.write_bytes(saved)
+            # Change a real file byte in the root stream (not its metadata).
+            import tarfile
+            from zog.image_build.portable_generation import receive
+            stream.seek(0)
+            with tarfile.open(fileobj=stream,mode="r:") as archive:
+                member=next(m for m in archive if m.isfile() and m.size>0)
+                offset=member.offset_data
+            stream.seek(offset);oldbyte=stream.read(1);stream.seek(offset)
+            stream.write(bytes([oldbyte[0]^1]));stream.seek(0)
+            try:
+                with pytest.raises(ImageBuildError,match="root.*digest|content.*differs|hash"):
+                    receive(envelope,stream,tmp_path/"changed-root",**opts0,
+                            destination_owner=owner,trusted_historical=True)
+            finally:
+                stream.seek(offset);stream.write(oldbyte)
         stream.seek(0)
         import_generation(importer,envelope,stream,expected_id=descriptor["transfer_id"],
                           expected_source=["host-a","project-a"],destination_owner=owner,trusted_historical=trusted_historical)
@@ -283,6 +321,18 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     assert current._select(c.root.parent).generation==c.generation
     if trusted_historical:
         bundle_c=p.store.bundle([c.manifest["build_record"]["record"]])
+        # The new record is local and independently reachable; the recipe
+        # descriptor deliberately aliases an approved absent historical one.
+        alpha=b.manifest["packages"]["alpha"]["provenance"]
+        start=deepcopy(bundle_c["records"][bundle_c["records"][alpha["result"]]["data"]["attempt"]])
+        local_inputs=deepcopy(bundle_c["records"][start["data"]["inputs"]])
+        local_inputs["data"]["recipe"]=inputs["recipe"]
+        start["data"]["inputs"]=p.store.put(local_inputs)
+        start["data"]["attempt_id"]=json.dumps(["host-b","project-b","digest-collision","alpha"],separators=(",",":"))
+        local_start=p.store.put(start)
+        from zog.image_build.portable_adoption import verify_lineage
+        with pytest.raises(ImageBuildError,match="required or locally referenced lineage artifact unavailable"):
+            verify_lineage(current,[local_start],adopted_generation=a.generation,expected_approval_id=fresh_id)
         local_recipe=bundle_c["records"][c.manifest["build_record"]["inputs"]]["data"]["recipe"]
         path=p.root/"artifacts"/local_recipe["digest"][7:]
         original=path.read_bytes();path.unlink()

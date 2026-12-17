@@ -496,6 +496,7 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
     required, archives, sizes = verification_requirements(combined, development=True)
     allowed = {(r["record"], r["occurrence"], r["digest"]) for r in subject["omissions"]}
     trusted = subject.get("trusted_historical") is True
+    historically_omitted = {r["digest"] for r in subject.get("historical_omissions",())}
     missing_allowed = set(required | archives) if trusted else set(archives)
     for key, index, asset, archive_only in artifact_occurrences(combined, development=True):
         if ((not archive_only and not trusted) or key in local_ids
@@ -518,7 +519,7 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
                 or st.st_uid != os.geteuid() or st.st_mode & 0o022
                 or (digest in sizes and st.st_size != sizes[digest])):
             _fail("lineage artifact custody differs: " + digest)
-        if digest in required or trusted:
+        if digest in required or digest in historically_omitted:
             paths[digest] = path
         else:
             availability.append(dict(digest=digest, status="available-not-content-verified"))

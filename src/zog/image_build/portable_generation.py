@@ -491,6 +491,14 @@ def export(builder, generation, directory, root_stream, *, source_owner, include
                 if a["transfer"] == "included":
                     name = a["digest"][7:]
                     _copy_asset(p.root / "artifacts" / name, artifacts / name, a)
+                elif a["transfer"] == "omitted-historical":
+                    # A file appearing during export is not an absent artifact.
+                    try:
+                        (p.root / "artifacts" / a["digest"][7:]).lstat()
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        _fail("historical artifact appeared during export")
             if mixed:
                 _lineage_graph(m,bundle,scope,artifacts)
             else:

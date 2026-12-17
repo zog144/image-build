@@ -269,6 +269,11 @@ def _check_retained_evidence(builder, op, intent):
     catalog = transfer_catalog(bundle,transfer)
     paths = {a["digest"]: p.root / "artifacts" / a["digest"][7:]
              for a in catalog if a["transfer"] == "included"}
+    for asset in catalog:
+        if asset["transfer"] == "omitted-historical":
+            path = p.root / "artifacts" / asset["digest"][7:]
+            if _present(path):
+                paths[asset["digest"]] = path
     for path in paths.values():
         st = path.lstat()
         if st.st_nlink != 1:
@@ -278,7 +283,7 @@ def _check_retained_evidence(builder, op, intent):
             _fail("retained import artifact custody differs")
     report = verify_artifacts(bundle, paths)
     if {a["digest"]: a["status"] for a in report["artifact_verification"]} != {
-            a["digest"]: ("verified" if a["transfer"] == "included" else "not-provided")
+            a["digest"]: ("verified" if a["digest"] in paths else "not-provided")
             for a in catalog}:
         _fail("retained import evidence missing or changed")
 
