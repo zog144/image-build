@@ -89,11 +89,16 @@ def _stamp(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
-def _entry(path, owner):
+def _entry(path, owner, *, destination=False):
     info = path.lstat()
     if (info.st_uid, info.st_gid) != owner:
         _fail("mixed physical ownership is unsupported: " + str(path))
-    if os.listxattr(path, follow_symlinks=False):
+    attributes = set(os.listxattr(path, follow_symlinks=False))
+    # Only locally assigned SELinux labels on newly created receiver objects.
+    # The archive header allowlist never permits transferred xattrs.
+    if destination:
+        attributes.discard("security.selinux")
+    if attributes:
         _fail("extended attributes are unsupported: " + str(path))
     if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
         _fail("hard links are unsupported: " + str(path))
@@ -229,7 +234,7 @@ def receive_root(stream, destination, rows, descriptor, *, expected_id, destinat
     destination = Path(destination)
     destination.mkdir(mode=0o700)
     destination.chmod(0o700)
-    _entry(destination, owner)
+    _entry(destination, owner, destination=True)
     incoming = _Stream(stream, descriptor["bytes"])
     directories = []
     try:
@@ -275,7 +280,7 @@ def receive_root(stream, destination, rows, descriptor, *, expected_id, destinat
                         os.fsync(target.fileno())
                 else:
                     _fail("unsupported or mismatched root archive member type")
-                _entry(path, owner)
+                _entry(path, owner, destination=True)
             if archive.next() is not None:
                 _fail("unexpected extra root archive member")
         while incoming.read(CHUNK):
