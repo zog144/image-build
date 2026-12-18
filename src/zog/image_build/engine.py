@@ -1093,7 +1093,11 @@ class ImageBuild(PipelineMixin):
                     assembly_materials = []
                     if lineage is not None:
                         from .portable_adoption import capture_material, receipt_for_binding
-                        assembly_materials.append(capture_material(self.provenance, receipt_for_binding(self,lineage), lineage))
+                        receipt=receipt_for_binding(self,lineage)
+                        assembly_materials.append(capture_material(self.provenance, receipt, lineage))
+                        if lineage["schema"]==2:
+                            from .compiler_baseline import capture
+                            assembly_materials.append(capture(self.provenance,receipt["approval"]["subject"]))
                     assembly = prepare(self.provenance, attempt, packages, targets, built, inputs,
                                        compiler_materials=assembly_materials, integrity_policy=self.integrity_policy,
                                        **({'compiler_predecessor':toolchain,'builder':self} if extension is not None else {}))

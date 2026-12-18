@@ -123,8 +123,10 @@ def chroot(root,*argv):
                "--groups=",root,*argv)
 
 
-@pytest.mark.parametrize("trusted_historical",[False,True])
-def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch,trusted_historical):
+@pytest.mark.parametrize("mode",["strict","trusted-historical","filesystem-only"])
+def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch,mode):
+    trusted_historical=mode=="trusted-historical"
+    filesystem_only=mode=="filesystem-only"
     if os.environ.get("ZOG_REAL_COMPILER_FIXTURE")!="1":
         pytest.skip("explicit disposable hosted chroot fixture only")
     assert run("sudo","-n","true")==""
@@ -168,84 +170,122 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                 export(s.builder,a.generation,tmp_path/"corrupt",stream,source_owner=owner,trusted_historical=True)
         finally:
             path.write_bytes(original)
-    with tempfile.TemporaryFile() as stream:
-        descriptor=export(s.builder,a.generation,envelope,stream,source_owner=owner,trusted_historical=trusted_historical)
-        if trusted_historical:
-            assert {row["digest"] for row in descriptor["historical_omissions"]}>=absent
-            from zog.image_build.portable_generation import inspect
-            opts0=dict(expected_id=descriptor["transfer_id"],expected_source=["host-a","project-a"],architecture=a.manifest["inputs"]["architecture"])
-            with pytest.raises(ImageBuildError,match="explicit trusted"):
-                inspect(envelope,**opts0)
-            assert inspect(envelope,**opts0,trusted_historical=True)["bundle"]==bundle
-            # The historical inventory itself is approved absent, yet its
-            # canonical assembly descriptor must still agree with the original
-            # generation's manifest. Keep every other envelope binding
-            # internally consistent, including its recomputed transfer ID.
-            manifest_path=envelope/"manifest.json"
-            transfer_path=envelope/"transfer.json"
-            original_manifest=manifest_path.read_bytes()
-            original_transfer=transfer_path.read_bytes()
-            altered_manifest=deepcopy(json.loads(original_manifest))
-            directory_row=next(row for row in altered_manifest["outputs"] if row["kind"]=="directory")
-            directory_row["mode"]=0o700 if directory_row["mode"]!=0o700 else 0o755
-            altered_raw=json.dumps(altered_manifest,sort_keys=True,separators=(",",":"),
-                                   ensure_ascii=True,allow_nan=False).encode()
-            altered_transfer=deepcopy(descriptor)
-            altered_transfer["manifest_sha256"]=hashlib.sha256(altered_raw).hexdigest()
-            altered_transfer["manifest_identity"]=identity(altered_manifest)
-            altered_transfer["root"]["inventory"]=identity(altered_manifest["outputs"])
-            altered_transfer["transfer_id"]=identity({k:v for k,v in altered_transfer.items()
-                                                     if k!="transfer_id"})
-            manifest_path.write_bytes(altered_raw)
-            transfer_path.write_text(json.dumps(altered_transfer))
-            try:
-                with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
-                    inspect(envelope,**dict(opts0,expected_id=altered_transfer["transfer_id"]),
-                            trusted_historical=True)
-            finally:
-                manifest_path.write_bytes(original_manifest)
-                transfer_path.write_bytes(original_transfer)
-            included=next(row for row in descriptor["artifacts"] if row["transfer"]=="included")
-            path=envelope/"artifacts"/included["digest"][7:]
-            saved=path.read_bytes();path.unlink()
-            try:
-                with pytest.raises(ImageBuildError,match="missing or unexpected"):
-                    inspect(envelope,**opts0,trusted_historical=True)
-            finally:
-                path.write_bytes(saved)
-            # An exact, independently supplied transfer ID is not replaceable
-            # by an envelope with a changed omission catalogue.
-            transfer_path=envelope/"transfer.json"
-            saved=transfer_path.read_bytes();changed=deepcopy(descriptor)
-            changed["historical_omissions"].pop()
-            transfer_path.write_text(json.dumps(changed))
-            try:
-                with pytest.raises(ImageBuildError,match="unauthorized"):
-                    inspect(envelope,**opts0,trusted_historical=True)
-                changed["transfer_id"]=identity({k:v for k,v in changed.items() if k!="transfer_id"})
-                transfer_path.write_text(json.dumps(changed))
-                with pytest.raises(ImageBuildError,match="occurrence set differs"):
-                    inspect(envelope,**dict(opts0,expected_id=changed["transfer_id"]),trusted_historical=True)
-            finally:
-                transfer_path.write_bytes(saved)
-            # Change a real file byte in the root stream (not its metadata).
-            import tarfile
-            from zog.image_build.portable_generation import receive
+    if filesystem_only:
+        from zog.image_build import filesystem_transfer
+        from zog.image_build.compiler_baseline import stage
+        shutil.rmtree(s.provenance.root)
+        assert not s.provenance.root.exists()
+        with tempfile.TemporaryFile() as stream,pytest.raises((ImageBuildError,FileNotFoundError)):
+            export(s.builder,a.generation,tmp_path/"strict-incomplete",stream,source_owner=owner)
+        with tempfile.TemporaryFile() as stream:
+            descriptor=filesystem_transfer.export(s.builder.state,a.generation,envelope,stream,source_owner=owner)
             stream.seek(0)
-            with tarfile.open(fileobj=stream,mode="r:") as archive:
-                member=next(m for m in archive if m.isfile() and m.size>0)
-                offset=member.offset_data
-            stream.seek(offset);oldbyte=stream.read(1);stream.seek(offset)
-            stream.write(bytes([oldbyte[0]^1]));stream.seek(0)
-            try:
-                with pytest.raises(ImageBuildError,match="root.*digest|content.*differs|hash"):
-                    receive(envelope,stream,tmp_path/"changed-root",**opts0,
-                            destination_owner=owner,trusted_historical=True)
-            finally:
-                stream.seek(offset);stream.write(oldbyte)
-        stream.seek(0)
-        import_generation(importer,envelope,stream,expected_id=descriptor["transfer_id"],
-                          expected_source=["host-a","project-a"],destination_owner=owner,trusted_historical=trusted_historical)
+            staging=tmp_path/"received"
+            filesystem_transfer.receive(envelope,staging,stream,expected_id=descriptor["transfer_id"],destination_owner=owner)
+        stage_args=dict(expected_id=descriptor["transfer_id"],expected_source=["host-a","project-a"],destination_owner=owner)
+        # Alter actual filesystem bytes while preserving metadata and timestamp.
+        leaf=staging/"root/usr/bin/gcc"
+        oldbytes=leaf.read_bytes();st=leaf.stat()
+        leaf.write_bytes(bytes([oldbytes[0]^1])+oldbytes[1:]);os.utime(leaf,ns=(st.st_atime_ns,st.st_mtime_ns))
+        with pytest.raises(ImageBuildError,match="root content differs"):
+            stage(importer,staging,**stage_args)
+        leaf.write_bytes(oldbytes);os.utime(leaf,ns=(st.st_atime_ns,st.st_mtime_ns))
+        with pytest.raises(ImageBuildError,match="unauthorized"):
+            stage(importer,staging,**dict(stage_args,expected_id="0"*64))
+        # Simulate the destination filesystem assigning labels; no source
+        # archive metadata supplied, no policy change or label stripping.
+        old_listxattr=os.listxattr
+        def labels(path,*args,**kwargs):
+            attrs=old_listxattr(path,*args,**kwargs)
+            if "/root" in str(path):
+                return list(set(attrs)|{"security.selinux"})
+            return attrs
+        monkeypatch.setattr(os,"listxattr",labels)
+        stage(importer,staging,**stage_args)
+        assert not staging.exists()
+        assert not s.provenance.root.exists()
+        assert not (p.store.directory/a.manifest["build_record"]["record"][7:]).exists()
+        with pytest.raises(ImageBuildError,match="explicit destination adoption"):
+            importer._select(state/"image-build/generations"/a.generation)
+    else:
+        with tempfile.TemporaryFile() as stream:
+            descriptor=export(s.builder,a.generation,envelope,stream,source_owner=owner,trusted_historical=trusted_historical)
+            if trusted_historical:
+                assert {row["digest"] for row in descriptor["historical_omissions"]}>=absent
+                from zog.image_build.portable_generation import inspect
+                opts0=dict(expected_id=descriptor["transfer_id"],expected_source=["host-a","project-a"],architecture=a.manifest["inputs"]["architecture"])
+                with pytest.raises(ImageBuildError,match="explicit trusted"):
+                    inspect(envelope,**opts0)
+                assert inspect(envelope,**opts0,trusted_historical=True)["bundle"]==bundle
+                # The historical inventory itself is approved absent, yet its
+                # canonical assembly descriptor must still agree with the original
+                # generation's manifest. Keep every other envelope binding
+                # internally consistent, including its recomputed transfer ID.
+                manifest_path=envelope/"manifest.json"
+                transfer_path=envelope/"transfer.json"
+                original_manifest=manifest_path.read_bytes()
+                original_transfer=transfer_path.read_bytes()
+                altered_manifest=deepcopy(json.loads(original_manifest))
+                directory_row=next(row for row in altered_manifest["outputs"] if row["kind"]=="directory")
+                directory_row["mode"]=0o700 if directory_row["mode"]!=0o700 else 0o755
+                altered_raw=json.dumps(altered_manifest,sort_keys=True,separators=(",",":"),
+                                       ensure_ascii=True,allow_nan=False).encode()
+                altered_transfer=deepcopy(descriptor)
+                altered_transfer["manifest_sha256"]=hashlib.sha256(altered_raw).hexdigest()
+                altered_transfer["manifest_identity"]=identity(altered_manifest)
+                altered_transfer["root"]["inventory"]=identity(altered_manifest["outputs"])
+                altered_transfer["transfer_id"]=identity({k:v for k,v in altered_transfer.items()
+                                                         if k!="transfer_id"})
+                manifest_path.write_bytes(altered_raw)
+                transfer_path.write_text(json.dumps(altered_transfer))
+                try:
+                    with pytest.raises(ImageBuildError,match="original canonical inventory descriptor differs"):
+                        inspect(envelope,**dict(opts0,expected_id=altered_transfer["transfer_id"]),
+                                trusted_historical=True)
+                finally:
+                    manifest_path.write_bytes(original_manifest)
+                    transfer_path.write_bytes(original_transfer)
+                included=next(row for row in descriptor["artifacts"] if row["transfer"]=="included")
+                path=envelope/"artifacts"/included["digest"][7:]
+                saved=path.read_bytes();path.unlink()
+                try:
+                    with pytest.raises(ImageBuildError,match="missing or unexpected"):
+                        inspect(envelope,**opts0,trusted_historical=True)
+                finally:
+                    path.write_bytes(saved)
+                # An exact, independently supplied transfer ID is not replaceable
+                # by an envelope with a changed omission catalogue.
+                transfer_path=envelope/"transfer.json"
+                saved=transfer_path.read_bytes();changed=deepcopy(descriptor)
+                changed["historical_omissions"].pop()
+                transfer_path.write_text(json.dumps(changed))
+                try:
+                    with pytest.raises(ImageBuildError,match="unauthorized"):
+                        inspect(envelope,**opts0,trusted_historical=True)
+                    changed["transfer_id"]=identity({k:v for k,v in changed.items() if k!="transfer_id"})
+                    transfer_path.write_text(json.dumps(changed))
+                    with pytest.raises(ImageBuildError,match="occurrence set differs"):
+                        inspect(envelope,**dict(opts0,expected_id=changed["transfer_id"]),trusted_historical=True)
+                finally:
+                    transfer_path.write_bytes(saved)
+                # Change a real file byte in the root stream (not its metadata).
+                import tarfile
+                from zog.image_build.portable_generation import receive
+                stream.seek(0)
+                with tarfile.open(fileobj=stream,mode="r:") as archive:
+                    member=next(m for m in archive if m.isfile() and m.size>0)
+                    offset=member.offset_data
+                stream.seek(offset);oldbyte=stream.read(1);stream.seek(offset)
+                stream.write(bytes([oldbyte[0]^1]));stream.seek(0)
+                try:
+                    with pytest.raises(ImageBuildError,match="root.*digest|content.*differs|hash"):
+                        receive(envelope,stream,tmp_path/"changed-root",**opts0,
+                                destination_owner=owner,trusted_historical=True)
+                finally:
+                    stream.seek(offset);stream.write(oldbyte)
+            stream.seek(0)
+            import_generation(importer,envelope,stream,expected_id=descriptor["transfer_id"],
+                              expected_source=["host-a","project-a"],destination_owner=owner,trusted_historical=trusted_historical)
     target=state/"image-build/generations"/a.generation
     raw=(target/"manifest.json").read_bytes()
     evidence=tmp_path/"installation.json"
@@ -262,6 +302,14 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         altered=deepcopy(approval);altered["subject"]["historical_omissions"]=[]
         with pytest.raises(ImageBuildError):
             adopt(importer,a.generation,approval=altered,expected_approval_id=aid)
+    if filesystem_only:
+        assert subject["mode"]=="filesystem-only"
+        assert subject["baseline"]["historical_production"]=="unverified"
+        assert "provenance_root" not in subject
+        assert subject["baseline"]["inherited_packages"]==["fixture"]
+        changed=deepcopy(approval);changed["subject"]["baseline_id"]="0"*64
+        with pytest.raises(ImageBuildError):
+            adopt(importer,a.generation,approval=changed,expected_approval_id=aid)
     old=adopt(importer,a.generation,approval=approval,expected_approval_id=aid)
     controls=[]
     class Control(FixtureController):
@@ -309,18 +357,27 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         result=builder.ensure([name],toolchain=selected,shared_open_plan=plan)
         assert control.copies==1 and not control.root.exists()
         return result,builder
-    partial,_=build(target,aid,"alpha",False)
-    assert set(partial.manifest["packages"])=={"alpha"} and not (partial.root/"usr/bin/gcc").exists()
+    if not filesystem_only:
+        partial,_=build(target,aid,"alpha",False)
+        assert set(partial.manifest["packages"])=={"alpha"} and not (partial.root/"usr/bin/gcc").exists()
     b,builder=build(target,aid,"alpha",True)
-    with pytest.raises(ImageBuildError,match="lacks required GCC C compiler closure"):
-        builder.plan_shared_open(["beta"],toolchain=builder._select(partial.root.parent))
+    if not filesystem_only:
+        with pytest.raises(ImageBuildError,match="lacks required GCC C compiler closure"):
+            builder.plan_shared_open(["beta"],toolchain=builder._select(partial.root.parent))
     assert set(b.manifest["packages"])=={"fixture","alpha"}
     assert b.manifest["packages"]["fixture"]==a.manifest["packages"]["fixture"]
     for path in ("usr/bin/gcc","usr/bin/cc","usr/bin/as","usr/bin/ld","usr/include/stdio.h",cc1):
         assert (b.root/path).is_file()
         assert (b.root/path).read_bytes()==(target/"root"/path).read_bytes()
     assert (b.root/"usr/lib/libalpha.so").is_file()
-    check_inherited_edge_guard(p,a,b)
+    if filesystem_only:
+        from zog.image_build.compiler_baseline import descriptor_ref
+        root=p.store.get(b.manifest["build_record"]["record"])["data"]
+        assert root["packages"]==[b.manifest["packages"]["alpha"]["provenance"]]
+        captured=p.store.get(b.manifest["build_record"]["inputs"])["data"]
+        assert descriptor_ref(subject["baseline"]) in captured["materials"]
+    else:
+        check_inherited_edge_guard(p,a,b)
     old_b=(b.root.parent/"manifest.json").read_bytes()
     manifest_path=b.root.parent/"manifest.json"
     changed=json.loads(old_b);del changed["packages"]["fixture"]
@@ -347,6 +404,18 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     assert (target/"manifest.json").read_bytes()==raw
     assert (b.root.parent/"manifest.json").read_bytes()==old_b
     assert current._select(c.root.parent).generation==c.generation
+    if filesystem_only:
+        root=p.store.get(c.manifest["build_record"]["record"])["data"]
+        assert root["packages"]==[c.manifest["packages"][n]["provenance"] for n in ("alpha","beta")]
+        # Mandatory local material stays mandatory even without historical records.
+        ref=p.store.get(b.manifest["build_record"]["inputs"])["data"]["recipe"]
+        path=p.root/"artifacts"/ref["digest"][7:]
+        saved=path.read_bytes();path.unlink()
+        try:
+            with pytest.raises((ImageBuildError,FileNotFoundError)):
+                current._select(c.root.parent)
+        finally:
+            path.write_bytes(saved)
     if trusted_historical:
         bundle_c=p.store.bundle([c.manifest["build_record"]["record"]])
         # The new record is local and independently reachable; the recipe

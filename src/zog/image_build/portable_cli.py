@@ -13,7 +13,7 @@ OPERATIONS = {
     "generation-export", "generation-inspect", "generation-import",
     "generation-recover", "generation-retire", "generation-adoption-inspect",
     "generation-adopt", "generation-reapprove", "generation-select", "generation-lineage",
-    "generation-retention",
+    "generation-retention", "generation-stage-filesystem-baseline",
 }
 
 
@@ -53,6 +53,13 @@ def add_commands(sub):
         p.add_argument("generation")
         p.add_argument("--expected-transfer-id", required=True)
         p.add_argument("--destination-owner", type=numeric_owner, required=True)
+    p = sub.add_parser("generation-stage-filesystem-baseline",
+                       help="move verified filesystem receive staging into inactive baseline custody")
+    p.add_argument("staging", type=Path)
+    p.add_argument("--expected-transfer-id", required=True)
+    p.add_argument("--source-host", required=True)
+    p.add_argument("--source-project", required=True)
+    p.add_argument("--destination-owner", type=numeric_owner, required=True)
     p = sub.add_parser("generation-adoption-inspect")
     p.add_argument("generation")
     p.add_argument("--expected-transfer-id", required=True)
@@ -113,6 +120,11 @@ def dispatch(builder, args):
                         expected_id=args.expected_transfer_id,
                         expected_source=[args.source_host,args.source_project],
                         destination_owner=args.destination_owner, trusted_historical=args.trusted_historical)
+    elif op == "generation-stage-filesystem-baseline":
+        from .compiler_baseline import stage
+        result = stage(builder,args.staging,expected_id=args.expected_transfer_id,
+                       expected_source=[args.source_host,args.source_project],
+                       destination_owner=args.destination_owner)
     elif op in ("generation-recover","generation-retire"):
         fn = recover_import if op == "generation-recover" else retire_import
         result = fn(builder,args.generation,expected_id=args.expected_transfer_id,

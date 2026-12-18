@@ -55,8 +55,12 @@ def _verify_descendant(base, manifest, roots, scope, receipts):
     from .portable_generation import _lineage_graph
     try:
         bundle = _canonical_bundle(base, roots)
-        _lineage_graph(manifest,bundle,scope,_directory(base / "build-record" / "artifacts"),
-                       _local_receipts=receipts)
+        directory=_directory(base / "build-record" / "artifacts")
+        if manifest["inputs"]["compiler_lineage"].get("schema")==2:
+            from .compiler_baseline import verify_manifest_chain
+            verify_manifest_chain(manifest,bundle,directory,receipts)
+        else:
+            _lineage_graph(manifest,bundle,scope,directory,_local_receipts=receipts)
     except Exception as error:
         raise ImageBuildError("generation retention: descendant canonical lineage differs: " + str(error)) from error
 
@@ -127,13 +131,21 @@ def protected_generations(state):
                 raw = _read(custody / "manifest.json", MAX_MANIFEST)
                 if hashlib.sha256(raw).hexdigest() != intent.get("manifest_sha256"):
                     _fail("import original manifest differs")
-                from zog.build_record import canonical
-                roots = intent.get("lineage_roots",[intent["provenance_root"]])
-                if intent.get("lineage_roots") != transfer.get("lineage_roots"):
-                    _fail("import lineage root set differs")
-                bundle = _canonical_bundle(base, roots)
-                if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
-                    _fail("import canonical graph differs")
+                if intent.get("mode")=="filesystem-only":
+                    from .compiler_baseline import validate, descriptor_ref, NAME
+                    _,baseline=validate(transfer,raw,expected_id=intent["transfer_id"],
+                                        source_scope=intent["source_scope"],architecture=destination["architecture"])
+                    if (_read_record(op/NAME,MAX_ENVELOPE)!=baseline
+                            or descriptor_ref(baseline)["digest"][7:]!=intent["baseline_id"]):
+                        _fail("baseline descriptor differs")
+                else:
+                    from zog.build_record import canonical
+                    roots = intent.get("lineage_roots",[intent["provenance_root"]])
+                    if intent.get("lineage_roots") != transfer.get("lineage_roots"):
+                        _fail("import lineage root set differs")
+                    bundle = _canonical_bundle(base, roots)
+                    if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
+                        _fail("import canonical graph differs")
                 protected.add(gen)
                 verified_imports.add(gen)
                 adoption_path = op / "adoption.json"
@@ -153,6 +165,8 @@ def protected_generations(state):
                             or subject.get("import_receipt") != identity(receipt)
                             or subject.get("transfer_id") != intent["transfer_id"]
                             or subject.get("destination_scope") != destination.get("scope")
+                            or subject.get("mode") != intent.get("mode")
+                            or subject.get("baseline_id") != intent.get("baseline_id")
                             or subject.get("provenance_root") != intent.get("provenance_root")
                             or subject.get("manifest_sha256") != intent.get("manifest_sha256")
                             or subject.get("backing",{}).get("generation",{}).get("inode") != receipt["directory_inode"]
@@ -231,6 +245,9 @@ def protected_generations(state):
                 except ImageBuildError as error:
                     raise ImageBuildError("generation retention: descendant adoption lineage differs") from error
                 pointer = m["build_record"]
-                _verify_descendant(base,m,roots+[pointer["record"],lineage["provenance_root"]],
+                retained_roots=roots+[pointer["record"]]
+                if lineage["schema"]==1:
+                    retained_roots.append(lineage["provenance_root"])
+                _verify_descendant(base,m,retained_roots,
                                    [pointer["host_id"],pointer["project_id"]],chain)
     return protected

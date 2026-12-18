@@ -159,19 +159,35 @@ def _check_hash(stream, row):
 
 def write_root(root, stream, rows, *, source_owner):
     """Write one TAR stream; return a descriptor to authorize independently."""
+    return _write_root(root, stream, rows, source_owner=source_owner, destination=False)
+
+
+def verify_received_root(root, rows, descriptor, *, destination_owner):
+    """One-time readback of the existing PR54/55 stream identity, without a TAR file."""
+    class Sink:
+        def write(self, data):
+            return len(data)
+    validate_descriptor(rows, descriptor, expected_id=identity(descriptor))
+    observed = _write_root(root, Sink(), rows, source_owner=destination_owner, destination=True)
+    observed["source_owner"] = descriptor["source_owner"]
+    if observed != descriptor:
+        _fail("received root content differs from authorized transfer")
+
+
+def _write_root(root, stream, rows, *, source_owner, destination):
     owner = _owner(source_owner)
     root = Path(root)
     metadata = _rows(rows)
     if inventory(root, content_hashes=False) != metadata:
         _fail("source root differs from generation inventory")
-    info = _entry(root, owner)
+    info = _entry(root, owner, destination=destination)
     root_stamp = _stamp(info)
     stamps = {}
     output = _Stream(stream)
     with tarfile.open(fileobj=output, mode="w|", format=tarfile.PAX_FORMAT) as archive:
         for row in rows:
             path = root / row["path"]
-            st = _entry(path, owner)
+            st = _entry(path, owner, destination=destination)
             stamps[row["path"]] = _stamp(st)
             member = tarfile.TarInfo(row["path"])
             member.mode = row["mode"]
@@ -195,8 +211,8 @@ def write_root(root, stream, rows, *, source_owner):
                     _check_hash(hashed, row)
                     if _stamp(os.fstat(source.fileno())) != stamps[row["path"]]:
                         _fail("source changed during streaming")
-    if (inventory(root, content_hashes=False) != metadata or _stamp(_entry(root, owner)) != root_stamp
-            or any(_stamp(_entry(root / name, owner)) != value for name, value in stamps.items())):
+    if (inventory(root, content_hashes=False) != metadata or _stamp(_entry(root, owner, destination=destination)) != root_stamp
+            or any(_stamp(_entry(root / name, owner, destination=destination)) != value for name, value in stamps.items())):
         _fail("source root changed during transfer")
     descriptor = dict(format=FORMAT, bytes=output.count, sha256=output.hash.hexdigest(),
                       inventory=identity(rows), source_owner=list(owner),

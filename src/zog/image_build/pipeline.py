@@ -93,6 +93,8 @@ class PipelineMixin:
         if lineage is not None:
             if operation!='image':
                 raise ImageBuildError('adopted compiler requires ordinary image pipeline')
+            if lineage.get('schema')==2 and not self.extend_compiler:
+                raise ImageBuildError('filesystem baseline construction requires explicit additive compiler extension')
             if self.compilation_environment=='shared':
                 from .shared_compilation import validate_adopted_open_plan
                 adopted_plan=validate_adopted_open_plan(self,selection,load_packages(self.package_dir),
@@ -253,7 +255,7 @@ class PipelineMixin:
             if Path(record['selection'])!=prior.resolve():
                 raise ImageBuildError('compiler extension pipeline predecessor path differs')
             previous=_json(_read(prior/'manifest.json',MAX_MANIFEST))
-            if inputs['compiler_extension']!=binding(previous,order(packages,record['arguments']['targets'],runtime_only=True)):
+            if inputs['compiler_extension']!=binding(previous,order(packages,record['arguments']['targets'],runtime_only=True),baseline_packages=inputs['compiler_extension'].get('baseline_packages')):
                 raise ImageBuildError('compiler extension pipeline membership differs')
         folder = self.state/'image-build/attempts'/attempt
         try:

@@ -255,6 +255,9 @@ class Provenance:
                 from .portable_adoption import receipt_for_binding, _material
                 lineage=inputs['compiler_lineage']
                 self.verify_scope(bundle)
+                if lineage["schema"]==2:
+                    from .compiler_baseline import check_material
+                    check_material(captured,receipt_for_binding(builder,lineage)["approval"]["subject"])
                 start=bundle['records'][binding['prepared']]
                 if (start['kind']!='attempt-start' or start['data']['attempt_id']!=owner_id
                         or start['data']['inputs']!=binding['inputs']
@@ -328,7 +331,11 @@ class Provenance:
         lineage = inputs.get('compiler_lineage')
         if lineage is not None:
             from .portable_adoption import capture_material, receipt_for_binding
-            materials.append(capture_material(self, receipt_for_binding(builder,lineage), lineage))
+            receipt=receipt_for_binding(builder,lineage)
+            materials.append(capture_material(self,receipt,lineage))
+            if lineage["schema"]==2:
+                from .compiler_baseline import capture
+                materials.append(capture(self,receipt["approval"]["subject"]))
         bindings = []
         for name in dependencies:
             dep = built[name].get('provenance')
@@ -403,6 +410,9 @@ class Provenance:
             asset=matches[0]
             evidence=_json(_read(self.root/"artifacts"/asset["digest"][7:],MAX_ENVELOPE))
             receipt=evidence["receipt"]
+            if lineage["schema"]==2:
+                from .compiler_baseline import check_material
+                check_material(captured["data"],receipt["approval"]["subject"])
             if (record_id(prepared)!=binding["prepared"]
                     or self.store.get(binding["prepared"])!=prepared
                     or prepared["kind"]!="attempt-start"

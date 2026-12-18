@@ -182,6 +182,14 @@ def _no_build_candidate(base, generation):
 
 
 def _receipt(intent, candidate):
+    if intent.get("mode") == "filesystem-only":
+        return dict(schema=1, kind="portable-generation-import-receipt-v1",
+                    mode=intent["mode"], intent=identity(intent), generation=intent["generation"],
+                    transfer_id=intent["transfer_id"], source_scope=intent["source_scope"],
+                    destination=intent["destination"], original_policy=intent["original_policy"],
+                    manifest_sha256=intent["manifest_sha256"], baseline_id=intent["baseline_id"],
+                    directory_inode=_inode(candidate), root_inode=_inode(candidate/"root"),
+                    root_verification="transfer-verified", adoption="not-adopted")
     return dict(**({"lineage_roots":intent["lineage_roots"]} if "lineage_roots" in intent else {}), schema=1, kind="portable-generation-import-receipt-v1",
                 intent=identity(intent), generation=intent["generation"],
                 transfer_id=intent["transfer_id"], source_scope=intent["source_scope"],
@@ -253,6 +261,13 @@ def _intent(transfer, destination):
 
 def _check_retained_evidence(builder, op, intent):
     """Reopen retained canonical closure and included evidence on explicit recovery."""
+    if intent.get("mode") == "filesystem-only":
+        from .compiler_baseline import check_retained
+        candidate = op/intent["generation"]
+        if not _present(candidate):
+            candidate = builder.state/"image-build/generations"/intent["generation"]
+        check_retained(builder,op,intent,candidate=candidate)
+        return
     from zog.build_record import canonical, verify_artifacts
     from .portable_generation import transfer_catalog
     transfer = _read_json(op / "transfer.json")
@@ -385,6 +400,9 @@ def recover_import(builder, generation, *, expected_id, destination_owner):
     owner = _owner(destination_owner)
     with builder.locked():
         base, store, op, intent = _existing(builder, generation, expected_id, owner)
+        if intent.get("mode")=="filesystem-only" and not _present(op/"verified.json"):
+            from .compiler_baseline import complete_candidate
+            return complete_candidate(builder,base,store,op,intent,owner)
         return _publish(builder, base, store, op, intent, owner, recovery=True)
 
 
@@ -397,6 +415,8 @@ def retire_import(builder, generation, *, expected_id, destination_owner):
     owner = _owner(destination_owner)
     with builder.locked():
         base, store, op, intent = _existing(builder, generation, expected_id, owner)
+        if intent.get("mode")=="filesystem-only":
+            _fail("filesystem baseline custody must be recovered, not retired")
         if _present(store / generation) or _present(op / "verified.json"):
             _fail("published or verified import cannot be retired as incomplete")
         candidate = op / generation
