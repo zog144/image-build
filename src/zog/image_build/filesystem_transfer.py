@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from .engine import read_selection
-from .filesystem import discard_staging, sync_directory, write_json
+from .filesystem import discard_staging, require_staging_path, sync_directory, write_json
 from .integrity import DEVELOPMENT
 from .metadata import identity
 from .portable_generation import (_directory, _read, _json, _write, _hash, _hex,
@@ -46,6 +46,14 @@ def export(state, generation, destination, stream, *, source_owner):
             body = dict(schema=1, kind=KIND, generation=generation,
                         manifest_sha256=_hash(raw), root=root)
             transfer = dict(body, transfer_id=identity(body))
+            if hasattr(stream, "fileno"):
+                stream.flush()
+                try:
+                    fd = stream.fileno()
+                except OSError:
+                    fd = None
+                if fd is not None:
+                    os.fsync(fd)
             _write(pending / "manifest.json", raw)
             write_json(pending / "transfer.json", transfer)
             sync_directory(pending)
@@ -61,6 +69,7 @@ def export(state, generation, destination, stream, *, source_owner):
 def receive(metadata, destination, stream, *, expected_id, destination_owner):
     metadata = _directory(metadata)
     destination = fresh(destination)
+    require_staging_path(destination)
     if destination.is_relative_to(metadata) or metadata.is_relative_to(destination):
         _fail("separate staging directory required")
     if set(p.name for p in metadata.iterdir()) != {"manifest.json", "transfer.json"}:
