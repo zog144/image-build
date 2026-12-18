@@ -338,6 +338,15 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         assert subject["baseline"]["historical_production"]=="unverified"
         assert "provenance_root" not in subject
         assert subject["baseline"]["inherited_packages"]==["fixture"]
+        path=state/"image-build/imports"/a.generation/"compiler-baseline.json"
+        exact=path.read_bytes()
+        assert hashlib.sha256(exact).hexdigest()==subject["baseline_id"]
+        path.write_bytes(exact+b"\n")
+        try:
+            with pytest.raises(ImageBuildError,match="baseline identity differs"):
+                inspect_adoption(importer,a.generation,**opts)
+        finally:
+            path.write_bytes(exact)
         changed=deepcopy(approval);changed["subject"]["baseline_id"]="0"*64
         with pytest.raises(ImageBuildError):
             adopt(importer,a.generation,approval=changed,expected_approval_id=aid)

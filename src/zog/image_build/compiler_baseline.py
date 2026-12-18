@@ -2,13 +2,14 @@
 import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
 
 from .errors import ImageBuildError
 from .filesystem import require_staging_path, sync_directory, write_json
 from .integrity import DEVELOPMENT, from_inputs
 from .metadata import identity
-from .portable_generation import _directory, _hex, _json, _read, _scope, _manifest, MAX_MANIFEST
+from .portable_generation import _directory, _hex, _json, _read, _scope, _manifest, MAX_MANIFEST, MAX_ENVELOPE
 from .portable_import import (_layout, _owned, _present, _read_json, _receipt,
                               _operation, _reconcile_preparation, _capacity,
                               _no_build_candidate, _publish, RECEIPT)
@@ -30,6 +31,28 @@ def raw_descriptor(value):
 def descriptor_ref(value):
     raw = raw_descriptor(value)
     return dict(name=NAME, digest="sha256:" + hashlib.sha256(raw).hexdigest(), size=len(raw))
+
+
+def retain_descriptor(op,value):
+    """Keep the exact immutable bytes whose hash is independently approved."""
+    path=op/NAME
+    raw=raw_descriptor(value)
+    if _present(path):
+        if _read(path,MAX_ENVELOPE)!=raw:
+            fail("retained baseline descriptor bytes differ")
+        sync_directory(op)
+        return
+    fd,temp=tempfile.mkstemp(prefix=".baseline-prepared-",dir=op)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temp,path)
+        sync_directory(op)
+    finally:
+        os.unlink(temp)
+        sync_directory(op)
 
 
 def descriptor(transfer, manifest, source_scope):
@@ -70,7 +93,7 @@ def check_retained(builder, op, intent, *, candidate=None, content=False):
                                   architecture=intent["destination"]["architecture"])
     if (intent["mode"] != MODE or intent["baseline_id"] != descriptor_ref(baseline)["digest"][7:]
             or intent["manifest_sha256"] != baseline["manifest_sha256"]
-            or _read_json(op/NAME) != baseline):
+            or _read(op/NAME,MAX_ENVELOPE) != raw_descriptor(baseline)):
         fail("retained baseline identity differs")
     if content:
         verify_received_root(candidate/"root", manifest["outputs"], transfer["root"],
@@ -133,11 +156,7 @@ def stage(builder, staging, *, expected_id, expected_source, destination_owner):
         verify_received_root(staging/"root",manifest["outputs"],transfer["root"],destination_owner=owner)
         _reconcile_preparation(op,intent,transfer,owner)
         _operation(op,intent,transfer,owner)
-        if _present(op/NAME):
-            if _read_json(op/NAME) != baseline:
-                fail("baseline descriptor changed")
-        else:
-            write_json(op/NAME,baseline)
+        retain_descriptor(op,baseline)
         os.rename(staging,candidate)
         sync_directory(staging.parent)
         sync_directory(op)

@@ -132,10 +132,10 @@ def protected_generations(state):
                 if hashlib.sha256(raw).hexdigest() != intent.get("manifest_sha256"):
                     _fail("import original manifest differs")
                 if intent.get("mode")=="filesystem-only":
-                    from .compiler_baseline import validate, descriptor_ref, NAME
+                    from .compiler_baseline import validate, descriptor_ref, raw_descriptor, NAME
                     _,baseline=validate(transfer,raw,expected_id=intent["transfer_id"],
                                         source_scope=intent["source_scope"],architecture=destination["architecture"])
-                    if (_read_record(op/NAME,MAX_ENVELOPE)!=baseline
+                    if (_read(op/NAME,MAX_ENVELOPE)!=raw_descriptor(baseline)
                             or descriptor_ref(baseline)["digest"][7:]!=intent["baseline_id"]):
                         _fail("baseline descriptor differs")
                 else:
