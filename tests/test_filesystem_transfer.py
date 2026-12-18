@@ -8,8 +8,7 @@ from zog.image_build.errors import ImageBuildError
 from zog.image_build.integrity import DEVELOPMENT
 from zog.image_build import ImageBuild
 from test_provenance import Scenario
-from test_generation_provenance import OWNER
-from test_generation_provenance import make_transfer
+from test_portable_generation import OWNER, make_transfer
 
 def test_filesystem_only_without_store(tmp_path):
     # Real producer and real selection, then remove ALL historical store bytes.
