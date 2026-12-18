@@ -103,7 +103,7 @@ def _omissions(bundle, transfer):
 
 
 def _subject(builder, generation, *, expected_transfer_id, destination_owner,
-             controller_peer, installation, recheck_evidence):
+             controller_peer, installation, recheck_evidence, verify_baseline_content=True):
     owner, peer = _owner(destination_owner), _owner(controller_peer)
     base, store, op, intent = _existing(builder, _hex(generation), expected_transfer_id, owner)
     target = store / generation
@@ -111,16 +111,21 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
         _fail("adoption requires completed publication")
     receipt = _read_json(op / "verified.json")
     _check_candidate(target, intent, receipt, owner)
-    if recheck_evidence:
+    if recheck_evidence and intent.get("mode")!="filesystem-only":
         _check_retained_evidence(builder, op, intent)
     transfer = _read_json(op / "transfer.json")
+    baseline_mode = intent.get("mode") == "filesystem-only"
     if "lineage_roots" in transfer:
         _fail("mixed-lineage import is custody-only pending independent multi-origin adoption review")
     body = {k: v for k, v in transfer.items() if k != "transfer_id"}
     if transfer["transfer_id"] != expected_transfer_id or identity(body) != expected_transfer_id:
         _fail("adoption transfer identity differs")
     raw = _read(target / "manifest.json", MAX_MANIFEST)
-    manifest = _manifest(raw, intent["source_scope"], intent["destination"]["architecture"])
+    if baseline_mode:
+        from .compiler_baseline import check_retained
+        baseline, manifest = check_retained(builder,op,intent,content=recheck_evidence and verify_baseline_content)
+    else:
+        manifest = _manifest(raw, intent["source_scope"], intent["destination"]["architecture"])
     if (manifest["kind"] not in {"image", "toolchain"}
             or (manifest["kind"] == "toolchain"
                 and (manifest.get("stage") != 2 or manifest.get("self_hosted") is not True))):
@@ -128,11 +133,12 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     if builder.integrity_policy != DEVELOPMENT:
         _fail("initial adoption requires explicit development consumption policy")
     p = builder.provenance
-    bundle = p.store.bundle([intent["provenance_root"]])
-    from zog.build_record import canonical
-    if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
-        _fail("adoption canonical graph differs")
-    _graph(manifest, bundle, intent["source_scope"])
+    if not baseline_mode:
+        bundle = p.store.bundle([intent["provenance_root"]])
+        from zog.build_record import canonical
+        if hashlib.sha256(canonical(bundle)).hexdigest() != intent["graph_sha256"]:
+            _fail("adoption canonical graph differs")
+        _graph(manifest, bundle, intent["source_scope"])
     project, state = p.state.parent, p.state
     if state.name != "state":
         _fail("adoption requires canonical Project/state layout")
@@ -153,15 +159,18 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     for row in manifest["outputs"]:
         if row["kind"] != "symlink":
             _mode_access(target / "root" / row["path"], peer, 5 if row["kind"] == "directory" else 4)
-    return dict(schema=1, kind="portable-generation-adoption-subject-v1", purpose=PURPOSE,
-                consumption_policy=DEVELOPMENT, generation=generation,
-                import_receipt=identity(receipt), transfer_id=expected_transfer_id,
-                manifest_sha256=intent["manifest_sha256"], graph_sha256=intent["graph_sha256"],
-                provenance_root=intent["provenance_root"], source_scope=intent["source_scope"],
-                record_ids=sorted(bundle["records"]), omissions=_omissions(bundle, transfer),
-                destination_scope=intent["destination"]["scope"], destination_owner=list(owner),
-                controller_peer=list(peer), installation=_installation(installation, intent["destination"]["scope"]),
-                backing=backing, **({"trusted_historical":True,
+    common = dict(schema=1, kind="portable-generation-adoption-subject-v1", purpose=PURPOSE,
+                  consumption_policy=DEVELOPMENT, generation=generation,
+                  import_receipt=identity(receipt), transfer_id=expected_transfer_id,
+                  manifest_sha256=intent["manifest_sha256"], source_scope=intent["source_scope"],
+                  destination_scope=intent["destination"]["scope"], destination_owner=list(owner),
+                  controller_peer=list(peer), installation=_installation(installation, intent["destination"]["scope"]),
+                  backing=backing)
+    if baseline_mode:
+        return dict(common, mode="filesystem-only", baseline_id=intent["baseline_id"], baseline=baseline)
+    return dict(common, graph_sha256=intent["graph_sha256"],
+                provenance_root=intent["provenance_root"], record_ids=sorted(bundle["records"]),
+                omissions=_omissions(bundle, transfer), **({"trusted_historical":True,
                     "historical_omissions":transfer["historical_omissions"]}
                     if "historical_omissions" in transfer else {}))
 
@@ -172,7 +181,7 @@ def inspect_adoption(builder, generation, *, expected_transfer_id, destination_o
     with builder.locked():
         return _subject(builder, generation, expected_transfer_id=expected_transfer_id,
                         destination_owner=destination_owner, controller_peer=controller_peer,
-                        installation=installation, recheck_evidence=True)
+                        installation=installation, recheck_evidence=True, verify_baseline_content=False)
 
 
 REAPPROVAL = "portable-generation-adoption-reapproval-v1"
@@ -460,6 +469,31 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
     receipt, subject = (_accepted(builder, adopted_generation, expected_approval_id)
                         if _observation is None else _observation)
     p = builder.provenance
+    if subject.get("mode") == "filesystem-only":
+        from .compiler_baseline import material_from_subject
+        material_from_subject(subject)
+        if not isinstance(local_roots,list) or len(set(local_roots)) != len(local_roots):
+            _fail("explicit local lineage roots required")
+        if local_roots:
+            bundle = p._verify(local_roots,integrity_policy=DEVELOPMENT)
+            p.verify_scope(bundle)
+            for key in local_roots:
+                row = bundle["records"][key]
+                if row["kind"] == "attempt-start":
+                    owner = _json(row["data"]["attempt_id"])
+                    length = 4
+                elif row["kind"] == "development-generation":
+                    owner = _json(row["data"]["generation_id"])
+                    length = 3
+                else:
+                    _fail("local lineage root must be local attempt or development generation")
+                if len(owner) != length or owner[:2] != [p.host_id,p.project_id]:
+                    _fail("local lineage root scope differs")
+        else:
+            bundle = {"schema_version":1,"roots":[],"records":{}}
+        return dict(bundle=bundle, report=None, archive_availability=[],
+                    baseline=subject["baseline"],local_verification="verified" if local_roots else "not-applicable",
+                    adoption_receipt=identity(receipt),lineage_roots=local_roots)
     original_root = subject["provenance_root"]
     original = p.store.bundle([original_root])
     if sorted(original["records"]) != subject["record_ids"]:
@@ -538,9 +572,11 @@ def configured(value):
 
 
 def _base_lineage(receipt, subject):
-    return dict(schema=1, adopted_generation=subject["generation"],
-                approval_id=receipt["approval_id"], adoption_receipt=identity(receipt),
-                provenance_root=subject["provenance_root"], manifest_sha256=subject["manifest_sha256"])
+    common = dict(adopted_generation=subject["generation"], approval_id=receipt["approval_id"],
+                  adoption_receipt=identity(receipt), manifest_sha256=subject["manifest_sha256"])
+    if subject.get("mode") == "filesystem-only":
+        return dict(common,schema=2,baseline_id=subject["baseline_id"])
+    return dict(common,schema=1,provenance_root=subject["provenance_root"])
 
 
 def _material(p, receipt, binding):
@@ -589,10 +625,16 @@ def _check_local_root(p, key, chain, prefix):
         _fail("descendant assembly adoption material or lineage differs")
     # Each installed output belongs to a local producing input frozen to
     # this very same compiler lineage (legacy/replayed foreign outputs refuse).
+    subject=receipt["approval"]["subject"]
+    if binding["schema"] == 2:
+        from .compiler_baseline import check_material
+        check_material(inputs,subject)
     installed_rows=data["packages"]
     if owner_inputs.get("compiler_extension") is not None:
         from .compiler_extension import assembly_parts
-        parts=assembly_parts(inputs,p.root/"artifacts",set(prefix)|{binding["provenance_root"]})
+        allowed=set(prefix)|({binding["provenance_root"]} if binding["schema"]==1 else set())
+        records=p.store.bundle(prefix+[key])["records"] if binding["schema"]==2 else None
+        parts=assembly_parts(inputs,p.root/"artifacts",allowed,records)
         if parts is None or installed_rows!=inputs["dependencies"]:
             _fail("compiler extension canonical package membership differs")
         installed_rows=parts[2]
@@ -602,6 +644,8 @@ def _check_local_root(p, key, chain, prefix):
             _fail("adopted descendant package lacks local producing attempt")
         prepared = p.store.get(output["attempt"])["data"]
         captured = p.store.get(prepared["inputs"])["data"]
+        if binding["schema"] == 2:
+            check_material(captured,subject)
         if _material(p, receipt, binding) not in captured["materials"]:
             _fail("descendant package adoption material differs")
     return owner_inputs, epoch
@@ -681,7 +725,10 @@ def selection_lineage(builder, selection, *, publication_candidate=False):
         previous_epoch = epoch
     if previous != selection.generation:
         _fail("descendant compiler root identity differs")
-    if has_extension:
+    if base["schema"] == 2:
+        from .compiler_baseline import verify_manifest_chain
+        verify_manifest_chain(selection.manifest,combined["bundle"],builder.provenance.root/"artifacts",chain)
+    elif has_extension:
         from .portable_generation import _lineage_graph
         p=builder.provenance
         _lineage_graph(selection.manifest,combined["bundle"],[p.host_id,p.project_id],p.root/"artifacts",_local_receipts=chain)

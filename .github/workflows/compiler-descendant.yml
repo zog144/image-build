@@ -1,9 +1,9 @@
 name: Useful compiler descendant
 on:
   push:
-    branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218]
+    branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218]
   pull_request:
-    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218]
+    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218]
 permissions:
   contents: read
 jobs:
@@ -68,4 +68,4 @@ jobs:
           export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
           export ZOG_REAL_COMPILER_FIXTURE=1
-          python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py
+          python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py tests/test_portable_authority.py

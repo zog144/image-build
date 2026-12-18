@@ -20,8 +20,8 @@ from test_portable_adoption import prepared
 from test_portable_import import paths
 
 
-def material(tmp_path,protected_dir=None):
-    b,source,transfer,opts=prepared(tmp_path)
+def material(tmp_path,protected_dir=None,*,prepared_fixture=None):
+    b,source,transfer,opts=prepared(tmp_path) if prepared_fixture is None else prepared_fixture
     op,target=paths(b,source.generation)
     subject=inspect_adoption(b,source.generation,**opts)
     p=protected_dir if protected_dir is not None else tmp_path/"authority"

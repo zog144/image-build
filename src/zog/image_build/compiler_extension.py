@@ -17,22 +17,32 @@ def fail(message):
     raise ImageBuildError("compiler extension: " + message)
 
 
-def binding(predecessor, added):
+def binding(predecessor, added, *, baseline_packages=None):
     """Freeze exact predecessor membership and ordered new runtime outputs."""
     inherited=predecessor["packages"]
     if (not isinstance(inherited,dict) or not inherited or not added
             or len(set(added))!=len(added)
             or set(added)&set(inherited)):
         fail("requires nonempty predecessor and disjoint new runtime membership")
-    if any(not isinstance(row.get("provenance"),dict) for row in inherited.values()):
+    baseline = set(baseline_packages or ())
+    if baseline_packages is not None and (not baseline or len(baseline)!=len(baseline_packages)
+                                          or not baseline <= set(inherited)):
+        fail("baseline descriptive membership differs")
+    if any(not isinstance(row.get("provenance"),dict) for name,row in inherited.items()
+           if name not in baseline):
         fail("predecessor package provenance missing")
-    return dict(schema=1, predecessor=predecessor["generation"],
+    return dict(schema=2 if baseline_packages is not None else 1, predecessor=predecessor["generation"],
                 predecessor_manifest=identity(predecessor),
-                inherited_packages=sorted(inherited), added_packages=list(added))
+                inherited_packages=sorted(inherited), added_packages=list(added),
+                **({"baseline_packages": sorted(baseline)} if baseline_packages is not None else {}))
 
 
-def selected_binding(builder, selection, packages, targets):
+def selected_binding(builder, selection, packages, targets, *, lineage=None):
+    if lineage is None and builder.compiler_adoption is not None:
+        lineage=builder._selection_lineage(selection)
     if not builder.extend_compiler:
+        if lineage and lineage.get("schema")==2:
+            fail("filesystem baseline compiler construction requires explicit additive extension")
         return None
     if (builder.compiler_adoption is None or builder.integrity_policy!=DEVELOPMENT
             or builder.provenance is None
@@ -43,7 +53,11 @@ def selected_binding(builder, selection, packages, targets):
     # toolchain. Metadata presence is only a preflight; actual package
     # compilation remains the execution proof.
     compiler_layout(selection.manifest)
-    return binding(selection.manifest,order(packages,targets,runtime_only=True))
+    baseline=None
+    if lineage and lineage["schema"]==2:
+        from .portable_adoption import receipt_for_binding
+        baseline=receipt_for_binding(builder,lineage)["approval"]["subject"]["baseline"]["inherited_packages"]
+    return binding(selection.manifest,order(packages,targets,runtime_only=True),baseline_packages=baseline)
 
 
 def compiler_layout(manifest):
@@ -58,7 +72,7 @@ def compiler_layout(manifest):
 
 def memberships(predecessor, added_records, extension):
     added=extension["added_packages"]
-    if extension!=binding(predecessor,added) or set(added_records)!=set(added):
+    if extension!=binding(predecessor,added,baseline_packages=extension.get("baseline_packages")) or set(added_records)!=set(added):
         fail("frozen package composition differs")
     return {**predecessor["packages"], **added_records}
 
@@ -115,6 +129,8 @@ def assembly_parts(inputs, directory, allowed_roots, canonical_records=None):
     if len(refs)!=1:
         fail("exact predecessor manifest material required")
     predecessor=_asset(directory,refs[0])
+    if lineage.get("schema")==2:
+        return _baseline_parts(inputs,directory,allowed_roots,canonical_records,recipe,owner,ext,lineage,predecessor)
     prior_key=(lineage["local_roots"][-1] if lineage["local_roots"] else lineage["provenance_root"])
     if (predecessor["build_record"]["record"]!=prior_key or prior_key not in allowed_roots
             or identity(predecessor["inputs"])!=predecessor["generation"]
@@ -146,6 +162,64 @@ def assembly_parts(inputs, directory, allowed_roots, canonical_records=None):
     if old_edges & {v for row in new for v in row.values() if v is not None}:
         fail("new output aliases inherited provenance")
     return predecessor, inherited, new, old_edges
+
+
+def _baseline_parts(inputs,directory,allowed_roots,records,recipe,owner,ext,lineage,predecessor):
+    from .compiler_baseline import NAME, descriptor_ref
+    refs=[r for r in inputs["materials"] if r["name"]==NAME]
+    if len(refs)!=1:
+        fail("exact baseline material required")
+    baseline=_asset(directory,refs[0])
+    if (descriptor_ref(baseline)!=refs[0] or refs[0]["digest"][7:]!=lineage["baseline_id"]
+            or baseline["kind"]!="owner-trusted-compiler-baseline"
+            or baseline["historical_production"]!="unverified"
+            or baseline["source_generation"]!=lineage["adopted_generation"]
+            or baseline["manifest_sha256"]!=lineage["manifest_sha256"]
+            or identity(predecessor["inputs"])!=predecessor["generation"]
+            or owner["toolchain"]!=predecessor["generation"]
+            or ext!=binding(predecessor,ext["added_packages"],baseline_packages=baseline["inherited_packages"])
+            or inputs["options"]["owner_generation"]!=identity(owner)):
+        fail("baseline predecessor or approved identity differs")
+    historical=set(baseline["inherited_packages"])
+    local_names=[name for name in ext["inherited_packages"] if name not in historical]
+    inherited=[predecessor["packages"][n]["provenance"] for n in local_names]
+    if not lineage["local_roots"]:
+        if (local_names or predecessor["generation"]!=baseline["source_generation"]
+                or identity(predecessor)!=baseline["manifest_identity"]):
+            fail("initial compiler differs from the approved baseline")
+    else:
+        prior_key=lineage["local_roots"][-1]
+        pointer=predecessor["build_record"]
+        if pointer["record"]!=prior_key or prior_key not in allowed_roots:
+            fail("local predecessor is not selected lineage root")
+        if records is not None:
+            prior=records[prior_key]
+            data=prior["data"]
+            result=records[data["assembly_result"]]["data"]
+            start=records[result["attempt"]]["data"]
+            prior_inputs=records[start["inputs"]]["data"]
+            prior_recipe=_asset(directory,prior_inputs["recipe"])
+            inventory=_asset(directory,data["inventory"])
+            old={records[row["output"]]["data"]["package"]:row for row in data["packages"]}
+            if (prior["kind"]!="development-generation"
+                    or json.loads(data["generation_id"])!=[pointer["host_id"],pointer["project_id"],predecessor["generation"]]
+                    or data["assembly_result"]!=pointer["result"]
+                    or pointer["inputs"]!=start["inputs"] or pointer["prepared"]!=result["attempt"]
+                    or result["outputs"]!=[pointer["output"]]
+                    or prior_recipe["owner_inputs"]!=predecessor["inputs"]
+                    or inventory!={"schema":1,"integrity":predecessor["filesystem_integrity"],"entries":predecessor["outputs"]}
+                    or old!={n:predecessor["packages"][n]["provenance"] for n in local_names}):
+                fail("local predecessor canonical membership or inventory differs")
+    names=local_names+ext["added_packages"]
+    if (recipe["package_order"]!=names or recipe["packages"]!=inputs["dependencies"]
+            or inputs["dependencies"][:len(inherited)]!=inherited
+            or len(inputs["dependencies"])!=len(names)):
+        fail("baseline local assembly package bindings differ")
+    new=inputs["dependencies"][len(inherited):]
+    if {v for row in inherited for v in row.values() if v is not None} & {v for row in new for v in row.values() if v is not None}:
+        fail("new output aliases prior local provenance")
+    # All canonical local records remain ordinary required edges.
+    return predecessor,inherited,new,set()
 
 
 def local_records(records, roots, directory, allowed_roots, *, current_assembly=None):
@@ -225,8 +299,8 @@ def local_records(records, roots, directory, allowed_roots, *, current_assembly=
     return visited
 
 
-def check_manifest(manifest, inputs, directory, allowed_roots):
-    parts=assembly_parts(inputs,directory,allowed_roots)
+def check_manifest(manifest, inputs, directory, allowed_roots, canonical_records=None):
+    parts=assembly_parts(inputs,directory,allowed_roots,canonical_records)
     if parts is None:
         fail("extension assembly marker absent")
     predecessor,inherited,new,_=parts

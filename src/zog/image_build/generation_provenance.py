@@ -56,9 +56,9 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
     if extension is not None:
         from .compiler_extension import binding
         if (builder is None or compiler_predecessor is None or integrity_policy!=DEVELOPMENT
-                or extension!=binding(compiler_predecessor.manifest,list(selected))):
+                or extension!=binding(compiler_predecessor.manifest,list(selected),baseline_packages=extension.get('baseline_packages'))):
             raise ImageBuildError('compiler extension assembly predecessor differs')
-        inherited=extension['inherited_packages']
+        inherited=[n for n in extension['inherited_packages'] if n not in extension.get('baseline_packages',())]
         bindings.extend(compiler_predecessor.manifest['packages'][n]['provenance'] for n in inherited)
         compiler_materials=(*compiler_materials,p._bytes('toolchain-manifest.json',compiler_predecessor.manifest))
         composition_actions=(*composition_actions,'retain exact selected compiler root and package bindings; add only new runtime package outputs')
@@ -74,7 +74,7 @@ def prepare(p, attempt, packages, targets, built, owner_inputs, *, composition_m
         p.verify_output(reference, name, result)
         bindings.append(reference)
     if extension is not None:
-        selected=extension['inherited_packages']+list(selected)
+        selected=inherited+list(selected)
     directory = attempt/'assembly'
     if ((attempt/'composed').exists() or (attempt/'composed.composition.json').exists()) and not (directory/'preparing.json').exists():
         raise ImageBuildError('existing assembly has no frozen provenance; legacy assembly cannot be retrofitted')
@@ -302,13 +302,25 @@ def verify_development(p, selection, *, builder=None):
         raise ImageBuildError('development assembly owner differs')
     recipe=_read(p.root/'artifacts'/inputs['data']['recipe']['digest'][7:])
     packages=selection.manifest['packages']
+    descriptive=set(extension.get('baseline_packages',())) if extension is not None else set()
+    recorded=set(packages)-descriptive
     if (recipe['owner_inputs']!=selection.manifest['inputs'] or recipe['format']!='development-rootfs-inventory-v1'
-            or set(recipe['package_order'])!=set(packages) or len(recipe['package_order'])!=len(packages)):
+            or set(recipe['package_order'])!=recorded or len(recipe['package_order'])!=len(recorded)):
         raise ImageBuildError('development generation recipe differs')
     bindings=[packages[name]['provenance'] for name in recipe['package_order']]
     if root['data']['packages']!=bindings or recipe['packages']!=bindings:
         raise ImageBuildError('development generation package bindings differ')
-    if extension is not None:
+    if extension is not None and extension.get('schema')==2:
+        from .compiler_extension import check_manifest
+        lineage=selection.manifest['inputs']['compiler_lineage']
+        if lineage.get('schema')!=2:
+            raise ImageBuildError('baseline extension requires baseline lineage')
+        chain_bundle=p.store.bundle(lineage['local_roots']+[pointer['record']])
+        check_manifest(selection.manifest,inputs['data'],p.root/'artifacts',
+                       set(lineage['local_roots']),chain_bundle['records'])
+        for name in recipe['package_order']:
+            p.verify_output_data(bundle,packages[name]['provenance'],name,packages[name])
+    elif extension is not None:
         from .compiler_extension import check_manifest
         from .portable_generation import _graph, _evidence
         from .portable_adoption import _receipt_chain
