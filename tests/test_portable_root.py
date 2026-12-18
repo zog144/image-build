@@ -112,3 +112,55 @@ def test_unsupported_source(tmp_path, kind):
         (root / "etc/shadow").write_text("not transferable")
     with pytest.raises(ImageBuildError):
         transfer(root, inventory(root, content_hashes=False))
+
+
+@pytest.mark.parametrize("extra", [None, "user.unsupported", "security.capability"])
+def test_destination_assigned_selinux(tmp_path, monkeypatch, extra):
+    root, rows = make_root(tmp_path, True)
+    data, descriptor = transfer(root, rows)
+    dest = tmp_path / "destination"
+    real = os.listxattr
+    checked = []
+    def labels(path, *, follow_symlinks=True):
+        attrs = real(path, follow_symlinks=follow_symlinks)
+        if path == dest or dest in path.parents:
+            assert not follow_symlinks
+            checked.append(path)
+            return attrs + ["security.selinux"] + ([extra] if extra else [])
+        return attrs
+    monkeypatch.setattr(os, "listxattr", labels)
+    def forbidden(*args, **kwargs):
+        pytest.fail("receiver must never change destination security labels")
+    monkeypatch.setattr(os, "setxattr", forbidden)
+    monkeypatch.setattr(os, "removexattr", forbidden)
+    if extra:
+        with pytest.raises(ImageBuildError, match="extended attributes"):
+            receive(tmp_path, data, rows, descriptor)
+    else:
+        receive(tmp_path, data, rows, descriptor)
+        assert set(checked) == {dest, *(dest / row["path"] for row in rows)}
+        assert inventory(dest) == rows
+
+
+@pytest.mark.parametrize("attribute", ["security.selinux", "user.unsupported", "security.capability"])
+def test_source_attributes_still_refused(tmp_path, monkeypatch, attribute):
+    root, rows = make_root(tmp_path, False)
+    monkeypatch.setattr(os, "listxattr", lambda *a, **k: [attribute])
+    with pytest.raises(ImageBuildError, match="extended attributes"):
+        transfer(root, rows)
+
+
+@pytest.mark.parametrize("attribute", ["SCHILY.xattr.security.selinux", "SCHILY.xattr.security.capability", "SCHILY.xattr.user.unsupported"])
+def test_transferred_attributes_still_refused(tmp_path, attribute):
+    root, rows = make_root(tmp_path, False)
+    data, descriptor = transfer(root, rows)
+    output = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as original:
+        with tarfile.open(fileobj=output, mode="w", format=tarfile.PAX_FORMAT) as archive:
+            for member in original:
+                member.pax_headers[attribute] = "untrusted"
+                archive.addfile(member, original.extractfile(member) if member.isfile() else None)
+    data = output.getvalue()
+    descriptor.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+    with pytest.raises(ImageBuildError, match="unexpected root archive member"):
+        receive(tmp_path, data, rows, descriptor)
