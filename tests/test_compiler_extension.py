@@ -173,9 +173,10 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     if filesystem_only:
         from zog.image_build import filesystem_transfer
         from zog.image_build.compiler_baseline import stage
+        from zog.build_record.model import RecordError
         shutil.rmtree(s.provenance.root)
         assert not s.provenance.root.exists()
-        with tempfile.TemporaryFile() as stream,pytest.raises((ImageBuildError,FileNotFoundError)):
+        with tempfile.TemporaryFile() as stream,pytest.raises(RecordError):
             export(s.builder,a.generation,tmp_path/"strict-incomplete",stream,source_owner=owner)
         with tempfile.TemporaryFile() as stream:
             descriptor=filesystem_transfer.export(s.builder.state,a.generation,envelope,stream,source_owner=owner)
@@ -201,10 +202,23 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                 return list(set(attrs)|{"security.selinux"})
             return attrs
         monkeypatch.setattr(os,"listxattr",labels)
-        stage(importer,staging,**stage_args)
+        # Lost reply after the atomic custody move: recover the exact inode,
+        # never re-extract or remove the only compiler filesystem.
+        from zog.image_build import compiler_baseline
+        from zog.image_build.portable_import import recover_import
+        original_complete=compiler_baseline.complete_candidate
+        with monkeypatch.context() as patch:
+            def interrupted(*args,**kwargs):
+                raise OSError("fixture interruption after custody move")
+            patch.setattr(compiler_baseline,"complete_candidate",interrupted)
+            with pytest.raises(OSError,match="custody move"):
+                stage(importer,staging,**stage_args)
+        assert compiler_baseline.complete_candidate is original_complete
+        recovered=recover_import(importer,a.generation,expected_id=descriptor["transfer_id"],destination_owner=owner)
+        assert recovered["mode"]=="filesystem-only"
         assert not staging.exists()
         assert not s.provenance.root.exists()
-        assert not (p.store.directory/a.manifest["build_record"]["record"][7:]).exists()
+        assert not any(p.store.directory.iterdir())
         with pytest.raises(ImageBuildError,match="explicit destination adoption"):
             importer._select(state/"image-build/generations"/a.generation)
     else:
@@ -293,8 +307,25 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     opts=dict(expected_transfer_id=descriptor["transfer_id"],destination_owner=owner,controller_peer=owner,
               installation=dict(identity="fixture",evidence_path=str(evidence),
                                 evidence_sha256=hashlib.sha256(evidence.read_bytes()).hexdigest()))
-    subject=inspect_adoption(importer,a.generation,**opts)
-    approval=dict(schema=1,kind="portable-generation-adoption-approval-v1",subject=subject,authority="fixture owner")
+    protected=None
+    if filesystem_only:
+        from test_portable_authority import material
+        from zog.image_build import portable_authority
+        _,_,_,approval,selector,current_path=material(tmp_path,prepared_fixture=(importer,a,descriptor,opts))
+        opts=dict(opts,installation=selector["installation"])
+        # Actual selector consumer and phase/byte validation; only protected
+        # file custody is injected for this disposable fixture.
+        monkeypatch.setattr(portable_authority,"protected_bytes",
+            lambda path,maximum=portable_authority.MAX_ENVELOPE:Path(path).read_bytes())
+        def selected_authority():
+            return portable_authority.CurrentSelection(current_path,state=state,package_dir=package,
+                       provenance_path=selector["provenance_config"]["path"],
+                       controller_path=selector["controller_config"]["path"])
+        protected=selected_authority()
+        subject=approval["subject"]
+    else:
+        subject=inspect_adoption(importer,a.generation,**opts)
+        approval=dict(schema=1,kind="portable-generation-adoption-approval-v1",subject=subject,authority="fixture owner")
     aid=identity(approval)
     if trusted_historical:
         assert subject["trusted_historical"] is True
@@ -310,7 +341,23 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         changed=deepcopy(approval);changed["subject"]["baseline_id"]="0"*64
         with pytest.raises(ImageBuildError):
             adopt(importer,a.generation,approval=changed,expected_approval_id=aid)
-    old=adopt(importer,a.generation,approval=approval,expected_approval_id=aid)
+    adopter=importer
+    if filesystem_only:
+        adopter=ImageBuild(package_dir=package,state_dir=state,provenance=p,integrity_policy=DEVELOPMENT,
+                           compiler_adoption=dict(generation=a.generation,approval_id=aid),adoption_authority=protected)
+        leaf=target/"root/usr/bin/gcc"
+        saved=leaf.read_bytes();st=leaf.stat()
+        leaf.write_bytes(bytes([saved[0]^1])+saved[1:]);os.utime(leaf,ns=(st.st_atime_ns,st.st_mtime_ns))
+        with pytest.raises(ImageBuildError,match="root content differs"):
+            adopt(adopter,a.generation,approval=approval,expected_approval_id=aid)
+        leaf.write_bytes(saved);os.utime(leaf,ns=(st.st_atime_ns,st.st_mtime_ns))
+    old=adopt(adopter,a.generation,approval=approval,expected_approval_id=aid)
+    if filesystem_only:
+        with pytest.raises(ImageBuildError,match="wrong phase"):
+            adopter._select(target)
+        selector["phase"]="current"
+        current_path.write_text(json.dumps(selector))
+        protected=selected_authority()
     controls=[]
     class Control(FixtureController):
         def execute_for_attempt(self,req,checkpoint):
@@ -345,6 +392,8 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
         kwargs=dict(package_dir=package,state_dir=state,provenance=p,integrity_policy=DEVELOPMENT,
                     compilation_environment="shared",compiler_adoption=dict(generation=a.generation,approval_id=approval_id),
                     extend_compiler=extend)
+        if filesystem_only and approval_id==aid:
+            kwargs["adoption_authority"]=protected
         builder=ImageBuild(**kwargs)
         selected=builder._select(selection_path)
         control=Control(tmp_path/("shared-"+str(len(controls))),selected,DEVELOPMENT,"shared")
@@ -356,6 +405,10 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                 builder.ensure([name],toolchain=selected,shared_open_plan={k:v for k,v in plan.items() if k!="extend_compiler"})
         result=builder.ensure([name],toolchain=selected,shared_open_plan=plan)
         assert control.copies==1 and not control.root.exists()
+        if filesystem_only:
+            pipeline=plan["opening"]["pipeline_id"]
+            assert builder.resume(pipeline).generation==result.generation
+            assert control.copies==1
         return result,builder
     if not filesystem_only:
         partial,_=build(target,aid,"alpha",False)

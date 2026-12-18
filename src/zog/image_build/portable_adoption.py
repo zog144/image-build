@@ -103,7 +103,7 @@ def _omissions(bundle, transfer):
 
 
 def _subject(builder, generation, *, expected_transfer_id, destination_owner,
-             controller_peer, installation, recheck_evidence):
+             controller_peer, installation, recheck_evidence, verify_baseline_content=True):
     owner, peer = _owner(destination_owner), _owner(controller_peer)
     base, store, op, intent = _existing(builder, _hex(generation), expected_transfer_id, owner)
     target = store / generation
@@ -111,7 +111,7 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
         _fail("adoption requires completed publication")
     receipt = _read_json(op / "verified.json")
     _check_candidate(target, intent, receipt, owner)
-    if recheck_evidence:
+    if recheck_evidence and intent.get("mode")!="filesystem-only":
         _check_retained_evidence(builder, op, intent)
     transfer = _read_json(op / "transfer.json")
     baseline_mode = intent.get("mode") == "filesystem-only"
@@ -123,7 +123,7 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     raw = _read(target / "manifest.json", MAX_MANIFEST)
     if baseline_mode:
         from .compiler_baseline import check_retained
-        baseline, manifest = check_retained(builder,op,intent,content=recheck_evidence)
+        baseline, manifest = check_retained(builder,op,intent,content=recheck_evidence and verify_baseline_content)
     else:
         manifest = _manifest(raw, intent["source_scope"], intent["destination"]["architecture"])
     if (manifest["kind"] not in {"image", "toolchain"}
@@ -181,7 +181,7 @@ def inspect_adoption(builder, generation, *, expected_transfer_id, destination_o
     with builder.locked():
         return _subject(builder, generation, expected_transfer_id=expected_transfer_id,
                         destination_owner=destination_owner, controller_peer=controller_peer,
-                        installation=installation, recheck_evidence=True)
+                        installation=installation, recheck_evidence=True, verify_baseline_content=False)
 
 
 REAPPROVAL = "portable-generation-adoption-reapproval-v1"
@@ -490,8 +490,9 @@ def _verify_lineage_locked(builder, local_roots, *, adopted_generation, expected
                 if len(owner) != length or owner[:2] != [p.host_id,p.project_id]:
                     _fail("local lineage root scope differs")
         else:
-            bundle = {"roots":[],"records":{}}
+            bundle = {"schema_version":1,"roots":[],"records":{}}
         return dict(bundle=bundle, report=None, archive_availability=[],
+                    baseline=subject["baseline"],local_verification="verified" if local_roots else "not-applicable",
                     adoption_receipt=identity(receipt),lineage_roots=local_roots)
     original_root = subject["provenance_root"]
     original = p.store.bundle([original_root])

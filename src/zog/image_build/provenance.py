@@ -176,6 +176,13 @@ class Provenance:
             raise ImageBuildError('invalid package provenance reference')
         roots = [binding['output']] + ([binding['result']] if binding['result'] else [])
         bundle = self._verify(roots,integrity_policy=integrity_policy)
+        self.verify_scope(bundle)
+        return self.verify_output_data(bundle,binding,package,result)
+
+    def verify_output_data(self,bundle,binding,package,result):
+        """Compare package facts inside an already verified local closure."""
+        if not isinstance(binding,dict) or set(binding)!={'output','result'}:
+            raise ImageBuildError('invalid package provenance reference')
         output = bundle['records'][binding['output']]
         if output['kind'] != 'package-output' or output['data']['package'] != package:
             raise ImageBuildError('package provenance output differs')
@@ -200,7 +207,6 @@ class Provenance:
         expected = dict(name=name, digest='sha256:'+hashlib.sha256(raw).hexdigest(), size=len(raw))
         if data['artifacts'] != [expected]:
             raise ImageBuildError('package provenance inventory differs')
-        self.verify_scope(bundle)
         return binding
 
     def verify_scope(self, bundle):

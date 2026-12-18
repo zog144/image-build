@@ -37,9 +37,10 @@ def binding(predecessor, added, *, baseline_packages=None):
                 **({"baseline_packages": sorted(baseline)} if baseline_packages is not None else {}))
 
 
-def selected_binding(builder, selection, packages, targets):
+def selected_binding(builder, selection, packages, targets, *, lineage=None):
+    if lineage is None and builder.compiler_adoption is not None:
+        lineage=builder._selection_lineage(selection)
     if not builder.extend_compiler:
-        lineage=builder._selection_lineage(selection) if builder.compiler_adoption is not None else None
         if lineage and lineage.get("schema")==2:
             fail("filesystem baseline compiler construction requires explicit additive extension")
         return None
@@ -52,7 +53,6 @@ def selected_binding(builder, selection, packages, targets):
     # toolchain. Metadata presence is only a preflight; actual package
     # compilation remains the execution proof.
     compiler_layout(selection.manifest)
-    lineage=builder._selection_lineage(selection)
     baseline=None
     if lineage and lineage["schema"]==2:
         from .portable_adoption import receipt_for_binding

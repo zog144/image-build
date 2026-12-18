@@ -319,7 +319,7 @@ def verify_development(p, selection, *, builder=None):
         check_manifest(selection.manifest,inputs['data'],p.root/'artifacts',
                        set(lineage['local_roots']),chain_bundle['records'])
         for name in recipe['package_order']:
-            p.verify_output(packages[name]['provenance'],name,packages[name],integrity_policy=value)
+            p.verify_output_data(bundle,packages[name]['provenance'],name,packages[name])
     elif extension is not None:
         from .compiler_extension import check_manifest
         from .portable_generation import _graph, _evidence

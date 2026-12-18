@@ -34,7 +34,7 @@ class PipelineMixin:
             validate(self.package_dir,packages)
             lineage=self._selection_lineage(selected)
             from .compiler_extension import selected_binding
-            selected_binding(self,selected,packages,targets)
+            selected_binding(self,selected,packages,targets,lineage=lineage)
             if lineage is not None:
                 return adopted_open_plan(selected,self.integrity_policy,order(packages,targets),
                                          lineage,uuid.uuid4().hex,extend_compiler=self.extend_compiler)
@@ -106,7 +106,7 @@ class PipelineMixin:
             from .compiler_extension import selected_binding
             if operation!='image':
                 raise ImageBuildError('compiler extension requires ordinary image pipeline')
-            selected_binding(self,selection,load_packages(self.package_dir),arguments['targets'])
+            selected_binding(self,selection,load_packages(self.package_dir),arguments['targets'],lineage=lineage)
         if operation not in {'bootstrap', 'image', 'seed-check', 'native-check'}:
             raise ImageBuildError('unknown pipeline operation')
         if owner is not None:

@@ -589,3 +589,107 @@ weakening those checks. Independently selected owner and peer are not derived or
 substituted. No enabled installed tuple has yet been demonstrated by the
 component fixture; retain HOLD until that narrow route and real composition are
 accepted.
+
+## Owner-trusted filesystem-only compiler baseline (PR56)
+
+This is a distinct, explicitly selected local admission route for a completed
+PR54/55 receive. Do **not** run another export, transfer, receive, or historical
+record import. Preserve the retained original manifest and transfer descriptor.
+Historical production is unverified; package membership is descriptive, not
+a statement that those package results were reproduced or verified.
+
+Use the destination Project owner (not a different worker), exclusive local
+writer custody, and the independently selected exact source scope, generation,
+transfer ID and installed/runtime evidence. Paths below are operator variables.
+The already received private staging must be on the same filesystem as STATE.
+Do not manually rename the root, edit its manifest, or activate it.
+
+```sh
+# Run as the explicitly selected Project owner; ordinary development config.
+python -m zog.image_build --package-dir "$RECIPES" --state-dir "$STATE" \
+  --provenance-config "$PROVENANCE" --integrity-policy development \
+  generation-stage-filesystem-baseline "$RECEIVED_STAGING" \
+  --expected-transfer-id "$TRANSFER_ID" --source-host "$SOURCE_HOST" \
+  --source-project "$SOURCE_PROJECT" --destination-owner "$OWNER_UID_GID"
+
+# After a lost response to a custody move, use the exact retained generation.
+python -m zog.image_build --package-dir "$RECIPES" --state-dir "$STATE" \
+  --provenance-config "$PROVENANCE" --integrity-policy development \
+  generation-recover "$SOURCE_GENERATION" --expected-transfer-id "$TRANSFER_ID" \
+  --destination-owner "$OWNER_UID_GID"
+
+python -m zog.image_build --package-dir "$RECIPES" --state-dir "$STATE" \
+  --provenance-config "$PROVENANCE" --integrity-policy development \
+  generation-adoption-inspect "$SOURCE_GENERATION" \
+  --expected-transfer-id "$TRANSFER_ID" --destination-owner "$OWNER_UID_GID" \
+  --controller-peer "$PEER_UID_GID" --installation-evidence "$INSTALLATION_DESCRIPTOR"
+```
+
+The stage operation verifies the original manifest, root inventory and the
+exact existing PAX stream digest against the actual received filesystem in
+one readback without writing another archive. Destination-assigned SELinux
+labels are permitted only in this readback; arbitrary xattrs still refuse.
+The root directory moves atomically to the existing import journal and then
+to inactive generation custody. Do not retire an incomplete baseline move;
+recover its exact inode instead. If the move never occurred, rerun the stage
+command with the original private directory. No active pointer is changed.
+
+The subject has mode `filesystem-only`, exact baseline_id and descriptor
+instead of any historical canonical root. Independent Host-deploy authority
+must confirm the owner-selected ID, verify fresh installation, backing, peer
+and writer exclusion, and publish pending with the matching approval using the
+existing protected authority route. Pending adoption uses:
+
+```sh
+python -m zog.image_build --package-dir "$RECIPES" --state-dir "$STATE" \
+  --provenance-config "$PROVENANCE" --controller-config "$CONTROLLER" \
+  --protected-adoption-selection "$CURRENT" --integrity-policy development \
+  generation-adopt "$SOURCE_GENERATION" --approval "$APPROVAL" \
+  --expected-approval-id "$APPROVAL_ID"
+```
+
+Adoption rechecks the exact transfer content identity before accepting the
+receipt. Independently promote the verified pending selection to current
+using Host-deploy. The original manifest and baseline identity remain
+immutable; same-custody reapproval follows the existing procedure, binding
+the same baseline rather than a historical graph. Routine selection and
+compilation do not content-hash the compiler filesystem.
+
+Prepare and independently verify the exact pinned November Fonts recipe
+inventory, fingerprints, literal commands and two-job limit using the PR52
+recipe custody procedure. Under the same protected selection and writer
+fence, use the existing protected launcher with the following producer
+arguments (the launcher supplies independently selected configuration and
+separately authorizes the exact shared opening plan):
+
+```sh
+# All command invocations use development, shared, --extend-compiler.
+python -m zog.image_build --package-dir "$RECIPES" --state-dir "$STATE" \
+  --provenance-config "$PROVENANCE" --controller-config "$CONTROLLER" \
+  --protected-adoption-selection "$CURRENT" --integrity-policy development \
+  --compilation-environment shared --extend-compiler \
+  plan-shared "$STATE/image-build/generations/$SOURCE_GENERATION" \
+  libpng-final freetype-final fontconfig-final
+# After independent plan authorization; same exact config and recipe snapshot:
+python -m zog.image_build --package-dir "$RECIPES" --state-dir "$STATE" \
+  --provenance-config "$PROVENANCE" --controller-config "$CONTROLLER" \
+  --protected-adoption-selection "$CURRENT" --integrity-policy development \
+  --compilation-environment shared --extend-compiler \
+  build "$STATE/image-build/generations/$SOURCE_GENERATION" \
+  libpng-final freetype-final fontconfig-final --shared-open-plan "$APPROVED_PLAN"
+```
+
+For continuation, verify the exact retained recipe snapshot and protected
+plan association and use the same options with `resume "$PIPELINE_ID"`.
+Do not substitute a different valid recipe configuration. Verify the completed
+generation retains the original 54 descriptive package rows plus the three
+Fonts package rows; only the actual new package results are canonical.
+Use the resulting complete generation as the next compiler input. Repeat
+plan/build/resume with the exact October XCB pin, independently verified
+two-job recipes and selected XCB package targets; never use the original
+pre-Fonts generation as the XCB compiler. For each additive successor, all
+locally produced installed package records accumulate, and ordinary mandatory
+local provenance remains required. No historical artifact exception exists.
+This implementation does not add a new controller wire, approval service,
+historical reconstruction or another transfer format. Protected companion and
+installed aggregate acceptance are separate prerequisites for native use.

@@ -1043,7 +1043,7 @@ class ImageBuild(PipelineMixin):
             "architecture": platform.machine(),
         }
         from .compiler_extension import selected_binding
-        extension = selected_binding(self,toolchain,packages,targets)
+        extension = selected_binding(self,toolchain,packages,targets,lineage=lineage)
         if extension is not None:
             inputs['compiler_extension']=extension
         if lineage is not None:
