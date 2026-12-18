@@ -3,7 +3,7 @@ on:
   push:
     branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218]
   pull_request:
-    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217]
+    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218]
 permissions:
   contents: read
 jobs:
