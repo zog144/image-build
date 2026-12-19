@@ -34,13 +34,17 @@ TARGETS = {"xvnc": ("turbovnc-final", "mesa-demos-final"),
 # the inherited XCB/X11 compiler. Add edges only in the new selected snapshot.
 EDGES = {
     "libXext-final": ("libX11-final", "xorgproto-final"),
+    "llvm-final": ("cmake-final", "ninja-final"),
+    "mesa-final": ("meson-final", "ninja-final", "pkgconf-final"),
+    "turbovnc-final": ("cmake-final", "ninja-final", "pkgconf-final"),
+    "i3-final": ("meson-final", "ninja-final", "pkgconf-final"),
     "xcb-util-image-final": ("libxcb-final",),
     "xcb-util-keysyms-final": ("libxcb-final",),
     "xcb-util-wm-final": ("libxcb-final",),
     "xcb-util-xrm-final": ("libxcb-final",),
     "xcb-util-cursor-final": ("libxcb-final",),
 }
-STAGES = frozenset("""xtrans libX11 libXext libxkbfile libfontenc libXfont2 libICE
+STAGES = frozenset("""xtrans libX11 libXext libXfixes libxkbfile libfontenc libXfont2 libICE
 libSM libXt xcb-util-image xcb-util-keysyms xcb-util-wm xcb-util-xrm
 llvm mesa mesa-demos libdrm libxshmfence libXxf86vm mako pyyaml
 basic-font bdftopcf cairo fribidi glib harfbuzz libXaw libXft libXmu
@@ -49,8 +53,8 @@ pango pixman startup-notification xcb-util-cursor xcb-util-renderutil
 xkbcomp xkeyboard-config xterm yajl i3 turbovnc terminus pcre2""".split())
 
 XCB_EXTENSIONS = ("glx", "randr", "shm", "xkb", "xinerama", "shape",
-                  "render", "dri3", "present", "sync", "xfixes")
-XCB_GROUP_EXTENSIONS = {"xvnc": {"glx", "randr", "shm", "dri3", "present", "sync", "xfixes"},
+                  "render", "dri2", "dri3", "present", "sync", "xfixes")
+XCB_GROUP_EXTENSIONS = {"xvnc": {"glx", "randr", "shm", "dri2", "dri3", "present", "sync", "xfixes"},
                         "i3": {"xkb", "xinerama", "randr", "shape", "render"},
                         "xterm": set()}
 XCB_CORE_PATHS = ("usr/include/xcb/xcb.h", "usr/lib/libxcb.so", "usr/lib/pkgconfig/xcb.pc")
@@ -64,6 +68,17 @@ INHERITED_PATHS = {
     "libpng-final": ("usr/include/png.h", "usr/lib/libpng16.so"),
     "libX11-final": ("usr/lib/libX11.so", "usr/lib/libX11-xcb.so",
                      "usr/lib/pkgconfig/x11-xcb.pc"),
+    "libXfixes-final": ("usr/include/X11/extensions/Xfixes.h", "usr/lib/libXfixes.so",
+                       "usr/lib/pkgconfig/xfixes.pc"),
+    "xorgproto-final": ("usr/include/X11/X.h", "usr/share/pkgconfig/xproto.pc"),
+    "bison-native-environment": ("usr/bin/bison",),
+    "flex-final": ("usr/bin/flex",),
+    "cmake-final": ("usr/bin/cmake",),
+    "ninja-final": ("usr/bin/ninja",),
+    "meson-final": ("usr/bin/meson",),
+    "pkgconf-final": ("usr/bin/pkgconf", "usr/bin/pkg-config"),
+    "expat-final": ("usr/include/expat.h", "usr/lib/libexpat.so"),
+    "openssl-final": ("usr/include/openssl/ssl.h", "usr/lib/libssl.so", "usr/lib/libcrypto.so"),
     "ncurses-temporary": ("usr/bin/infocmp",),
     "util-linux-native-environment": ("usr/lib/libuuid.so", "usr/lib/pkgconfig/uuid.pc"),
 }
@@ -79,7 +94,10 @@ def dependencies(catalogue, name):
     path = catalogue / name[:-6] / "stages/final"
     deps = literal(path / "dependencies.py")
     for key in ("build", "runtime"):
-        deps[key] = list(dict.fromkeys(deps[key] + list(EDGES.get(name, ()))))
+        added = EDGES.get(name, ())
+        if key == "runtime":
+            added = tuple(n for n in added if n not in {"cmake-final", "ninja-final", "meson-final", "pkgconf-final"})
+        deps[key] = list(dict.fromkeys(deps[key] + list(added)))
     return deps
 
 
@@ -117,6 +135,8 @@ def check_inherited(manifest, used, groups):
     checks["libxcb-final"] = XCB_CORE_PATHS + tuple(
         p for x in sorted(relevant) for p in
         (f"usr/include/xcb/{x}.h", f"usr/lib/libxcb-{x}.so", f"usr/lib/pkgconfig/xcb-{x}.pc"))
+    if "xvnc" in groups:
+        checks["xorgproto-final"] += ("usr/share/pkgconfig/glproto.pc",)
     missing = {n: sorted(set(checks[n]) - paths) for n in sorted(used)
                if n in checks and set(checks[n]) - paths}
     if missing:
@@ -125,7 +145,24 @@ def check_inherited(manifest, used, groups):
     # link checks occur in recipe configure/install under the selected root.
 
 
-def resolve_build(build, jobs):
+def workspace_mount_modes(manifest):
+    """Preserve inherited directory modes; never hide existing X11 content."""
+    records = {r["path"]: r for r in manifest["outputs"]}
+    if len(records) != len(manifest["outputs"]):
+        fail("duplicate predecessor inventory path")
+    result = {}
+    for name in ("tmp", "tmp/.X11-unix"):
+        r = records.get(name)
+        mode = 0o1777 if r is None else r.get("mode")
+        if (r is not None and r.get("kind") != "directory") or type(mode) is not int or not 0 <= mode <= 0o7777:
+            fail("workspace mount target or parent is redirected or invalid: " + name)
+        result[name] = mode
+    if any(path.startswith("tmp/.X11-unix/") for path in records):
+        fail("inherited workspace X11 mount target is not empty")
+    return result
+
+
+def resolve_build(build, jobs, mount_modes=None):
     """Bound all supported entrypoints; refuse unexpected command forms."""
     if type(jobs) is not int or jobs < 1:
         fail("positive compilation job count required")
@@ -137,6 +174,12 @@ def resolve_build(build, jobs):
             if argv[:5] != ["/bin/bash", "-eu", "-o", "pipefail", "-c"] or len(argv) != 6:
                 fail("unexpected graphical recipe command shape")
             script = argv[-1]
+            if mount_modes is not None and phase == "install":
+                for path, mode in mount_modes.items():
+                    old = f'install -d -m 1777 "$DESTDIR/{path}"'
+                    if script.count(old) != 1:
+                        fail("workspace mount output template differs: " + path)
+                    script = script.replace(old, f'install -d -m {mode:o} "$DESTDIR/{path}"')
             # Match the audited shell entrypoints (including the existing
             # libxshmfence's '; make -C ...'). Do not rewrite heredoc contents.
             script, count = re.subn(r"(?m)(^|(?<=; )|(?<=\|\| ))make(?= |$)([^\n;]*)",
@@ -192,6 +235,7 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
     catalogue = project / "package"
     selected, used = plan(catalogue, inherited, groups)
     check_inherited(manifest, used, groups)
+    mount_modes = workspace_mount_modes(manifest) if "turbovnc-final" in selected else None
     entries = [{"id": n, "project": n[:-6], "recipe": n[:-6]+"/stages/final"}
                for n in selected]
     candidate = Path(tempfile.mkdtemp(prefix=".graphics-recipes-", dir=destination.parent))
@@ -202,7 +246,8 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
             deps = dependencies(catalogue, name)
             deps = {k: [n for n in v if n not in inherited] for k, v in deps.items()}
             for file, data in [("dependencies.py", deps),
-                               ("build.py", resolve_build(literal(candidate/name/"build.py"), jobs))]:
+                               ("build.py", resolve_build(literal(candidate/name/"build.py"), jobs,
+                                   mount_modes if name == "turbovnc-final" else None))]:
                 (candidate/name/file).write_text("# Resolved graphical recipe; literal metadata.\n"
                     + pprint.pformat(data, sort_dicts=False) + "\n")
         packages = load_packages(candidate)
@@ -217,7 +262,7 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
         report = {"status": "source-preparation-only", "predecessor": generation,
                   "predecessor_manifest": identity(manifest), "groups": list(groups),
                   "effective_processors": effective_processors, "configured_limit": limit,
-                  "jobs": jobs, "pin_sha256": pin_sha256, "monthly_identity": pin["monthly_identity"],
+                  "jobs": jobs, "workspace_mount_modes": mount_modes, "pin_sha256": pin_sha256, "monthly_identity": pin["monthly_identity"],
                   "inherited_dependencies": sorted(used), "targets": list(actual),
                   "original_recipes": {n: before[n].fingerprint for n in actual},
                   "recipes": {n: packages[n].fingerprint for n in actual},

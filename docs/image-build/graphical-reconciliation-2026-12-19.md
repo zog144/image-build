@@ -1,5 +1,7 @@
 # First graphical Workspace — source reconciliation, 2026-12-19
 
+**Historical first source pass.** See [follow-up review and native handoff](graphical-native-handoff-2026-12-19.md) for updated corrections, ordered fixture and test results.
+
 **Source preparation only.** No native build, admission, installation, release or
 rights acceptance is claimed. Base: Image-build PR56
 `3d30d77b9a66c8efbbda546dd686edec6a7975f0`, selected for Host-install PR83.

@@ -21,7 +21,8 @@ libXau-final libXdmcp-final xcb-proto-final libxcb-final xcb-util-final
 libpng-final freetype-final fontconfig-final zlib-native-environment
 python-final python-setuptools-final python-wheel-final python-installer-final
 python-packaging-final python-markupsafe-final expat-final openssl-final
-ncurses-temporary util-linux-native-environment libffi-final pcre2-final""".split()
+ncurses-temporary util-linux-native-environment libffi-final pcre2-final
+cmake-final ninja-final meson-final pkgconf-final bison-native-environment flex-final""".split()
 
 
 def fixture_manifest(tmp_path, inherited=INHERITED, omit=None):
@@ -30,6 +31,8 @@ def fixture_manifest(tmp_path, inherited=INHERITED, omit=None):
     generation = identity(inputs)
     paths = sorted({p for n, ps in PREP["INHERITED_PATHS"].items()
                     if n in inherited for p in ps} - {omit})
+    if "xorgproto-final" in inherited and omit != "usr/share/pkgconfig/glproto.pc":
+        paths.append("usr/share/pkgconfig/glproto.pc")
     data = {"generation": generation, "inputs": inputs,
             "packages": {n: {} for n in inherited},
             "outputs": [{"path": p, "kind": "file"} for p in paths]}
@@ -68,6 +71,7 @@ def _check_snapshot(tmp_path, processors, limit, expected):
                     if "meson compile " in line: assert f"-j {expected}" in line
                     if "meson test " in line: assert f"--num-processes {expected}" in line
                     if "cmake --build " in line: assert f"--parallel {expected}" in line
+                    if "ctest " in line: assert f"-j {expected}" in line
                     if "/usr/bin/make -j" in line: assert f"-j{expected} " in line
     assert order(packages,report["targets"]).index("harfbuzz-final") < order(packages,report["targets"]).index("pango-final")
 
@@ -113,6 +117,18 @@ def _source_corrections():
     assert "['llvmpipe']" in mesa["test"][0][-1]
     assert "usr/lib/dri/swrast_dri.so" in stage("mesa","produce-manifest.py")["required"]
     assert len(stage("llvm","sources.py")) == 3
+    llvm = stage("llvm","build.py")
+    cfg = llvm["configure"][0][-1]
+    assert "-DLLVM_INCLUDE_TOOLS=ON" in cfg and "-DLLVM_BUILD_TOOLS=OFF" in cfg
+    assert "-DLLVM_INCLUDE_UTILS=OFF" in cfg and "LLVM_ENABLE_TERMINFO" not in cfg
+    assert "llvm-tblgen llvm-config" in llvm["build"][0][-1]
+    assert 'install -Dm755 build-llvm/bin/llvm-config' in llvm["install"][0][-1]
+    assert "libXfixes-final" in stage("mesa","dependencies.py")["runtime"]
+    assert "xcb-dri2" in mesa["configure"][0][-1]
+    assert "etc/turbovncserver-security.conf" in stage("turbovnc","produce-manifest.py")["required"]
+    assert "etc/i3/config" in stage("i3","produce-manifest.py")["required"]
+    assert "tmp" in stage("turbovnc","produce-manifest.py")["trees"]
+    assert "build-tools-COPYING" in " ".join(stage("terminus","produce-manifest.py")["required"])
     assert "-Dfreetype=enabled" in stage("harfbuzz","build.py")["configure"][0][-1]
     assert "freetype-final" in stage("harfbuzz","dependencies.py")["build"]
     assert "usr/include/harfbuzz/hb-ft.h" in stage("harfbuzz","produce-manifest.py")["required"]
@@ -176,6 +192,52 @@ class GraphicalReconciliationTests(unittest.TestCase):
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("parallelism override refused", result.stderr)
+
+    def test_selected_snapshot_is_reproducible_and_preserves_originals(self):
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            first, d1 = prepare(Path(a))
+            second, d2 = prepare(Path(b))
+            self.assertEqual(first, second)
+            self.assertEqual(inventory(d1), inventory(d2))
+            self.assertEqual(first["jobs"], 2)
+            # Another capacity selection must produce distinct fingerprints.
+        with tempfile.TemporaryDirectory() as a:
+            changed, _ = prepare(Path(a), jobs=1)
+            self.assertNotEqual(first["recipes"], changed["recipes"])
+            self.assertEqual(first["original_recipes"], changed["original_recipes"])
+
+    def test_workspace_mount_target_modes_and_conflicts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, gen = fixture_manifest(root)
+            data = json.loads(manifest.read_text())
+            data["outputs"].extend([dict(path="tmp", kind="directory", mode=0o755),
+                                    dict(path="tmp/.X11-unix", kind="directory", mode=0o700)])
+            manifest.write_text(json.dumps(data))
+            dest = root/"recipes"
+            report = PREP["prepare"](PROJECT, manifest, gen, PIN, digest(PIN), dest, ["xvnc"], 2)
+            self.assertEqual(report["workspace_mount_modes"], {"tmp":0o755,"tmp/.X11-unix":0o700})
+            script = load_packages(dest)["turbovnc-final"].steps["install"][0][-1]
+            commands = "\n".join(line for line in script.splitlines() if line.startswith("install -d -m "))
+            output = root/"output"
+            output.mkdir()
+            subprocess.run(["/bin/bash","-eu","-c",commands], env={"PATH":"/usr/bin:/bin","DESTDIR":str(output)},check=True)
+            self.assertEqual((output/"tmp").stat().st_mode & 0o7777, 0o755)
+            self.assertEqual((output/"tmp/.X11-unix").stat().st_mode & 0o7777, 0o700)
+            data["outputs"].append(dict(path="tmp/.X11-unix/X7",kind="file"))
+            with self.assertRaisesRegex(ImageBuildError, "not empty"):
+                PREP["workspace_mount_modes"](data)
+            data["outputs"].pop()
+            data["outputs"][-1]["kind"]="symlink"
+            with self.assertRaisesRegex(ImageBuildError, "redirected"):
+                PREP["workspace_mount_modes"](data)
+
+    def test_mesa_dri2_and_flex_preflight(self):
+        for omit in ("usr/lib/pkgconfig/xcb-dri2.pc", "usr/bin/flex", "usr/share/pkgconfig/glproto.pc"):
+            with self.subTest(omit=omit), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ImageBuildError, "inherited output"):
+                    prepare(Path(directory),groups=["xvnc"],omit=omit)
+                self.assertFalse((Path(directory)/"recipes").exists())
 
     def test_source_corrections(self):
         _source_corrections()

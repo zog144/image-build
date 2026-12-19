@@ -5,11 +5,12 @@
                 'pipefail',
                 '-c',
                 'test -n "${PKG_CONFIG_LIBDIR:-}"\n'
-                'pkgconf --exists libstartup-notification-1.0 xcb xcb-xkb xcb-xinerama xcb-randr '
-                'xcb-shape xcb-util xcb-cursor xcb-keysyms xcb-icccm xcb-xrm xkbcommon xkbcommon-x11 '
-                'yajl libpcre2-8 cairo pangocairo glib-2.0 gobject-2.0\n'
-                'meson setup build-i3 upstream/i3-4.25.1 --prefix=/usr --libdir=lib --buildtype=release '
-                '--wrap-mode=nofallback -Dauto_features=disabled -Ddocs=false -Dmans=false']],
+                'pkgconf --exists libstartup-notification-1.0 xcb xcb-xkb xcb-xinerama xcb-randr xcb-shape '
+                'xcb-util xcb-cursor xcb-keysyms xcb-icccm xcb-xrm xkbcommon xkbcommon-x11 yajl libpcre2-8 '
+                'cairo pangocairo glib-2.0 gobject-2.0\n'
+                'meson setup build-i3 upstream/i3-4.25.1 --prefix=/usr --libdir=lib --sysconfdir=/etc '
+                '--buildtype=release --wrap-mode=nofallback -Dauto_features=disabled -Ddocs=false '
+                '-Dmans=false']],
  'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'meson compile -C build-i3 -j 4']],
  'test': [['/bin/bash',
            '-eu',

@@ -11,7 +11,11 @@
            'libxshmfence-final',
            'libXxf86vm-final',
            'python-final',
-           'python-packaging-final'],
+           'python-packaging-final',
+           'libXfixes-final',
+           'xorgproto-final',
+           'flex-final',
+           'bison-native-environment'],
  'runtime': ['llvm-final',
              'libX11-final',
              'libXext-final',
@@ -20,4 +24,5 @@
              'libXxf86vm-final',
              'libdrm-final',
              'expat-final',
-             'zlib-native-environment']}
+             'zlib-native-environment',
+             'libXfixes-final']}

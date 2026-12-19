@@ -29,7 +29,8 @@
               '"$fontdir/fonts.dir"\n'
               'grep -Fi -- "-xos4-terminus-bold-r-normal--16-160-72-72-c-80-iso10646-1" '
               '"$fontdir/fonts.dir"\n'
-              'install -Dm644 OFL.TXT "$DESTDIR/usr/share/licenses/terminus/OFL.TXT"']],
+              'install -Dm644 OFL.TXT "$DESTDIR/usr/share/licenses/terminus/OFL.TXT"\n'
+              'install -Dm644 COPYING "$DESTDIR/usr/share/licenses/terminus/build-tools-COPYING"']],
  'environment': {'PKG_CONFIG_LIBDIR': '/usr/lib/pkgconfig:/usr/share/pkgconfig',
                  'PKG_CONFIG_PATH': '',
                  'CMAKE_PREFIX_PATH': '/usr'}}
