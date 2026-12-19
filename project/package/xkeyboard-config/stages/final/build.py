@@ -5,8 +5,9 @@
                 'pipefail',
                 '-c',
                 'cd upstream/xkeyboard-config-2.48\n'
-                'meson setup --wrap-mode=nofallback build-zog --prefix=/usr --libdir=lib '
-                '--buildtype=release -Dnon-latin-layouts-list=false']],
+                'command -v perl; python3 -c "import sys; assert sys.version_info >= (3,11)"\n'
+                'meson setup --wrap-mode=nofallback build-zog --prefix=/usr --libdir=lib --buildtype=release '
+                '-Dnon-latin-layouts-list=false -Dnls=false']],
  'build': [['/bin/bash',
             '-eu',
             '-o',

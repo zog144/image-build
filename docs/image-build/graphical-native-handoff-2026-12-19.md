@@ -1,5 +1,7 @@
 # Graphical source review and native handoff — 2026-12-19
 
+**Superseded in part by the [hosted validation follow-up](graphical-hosted-validation-2026-12-19.md).** The native custody and acceptance instructions below remain applicable; use the follow-up for archive verification, corrected recipes and the current 46-stage fixture.
+
 **Source-only preparation.** Follow-up to PR57's initial candidate
 `cec507dd6d8cc48d2bd0542e18c9fb4971d355b3` on PR56. No native Host request,
 deployment, admission, new authority, or merge. Do not substitute this draft

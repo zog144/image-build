@@ -10,6 +10,7 @@ import unittest
 from zog.image_build.errors import ImageBuildError
 from zog.image_build.filesystem import digest, inventory
 from zog.image_build.metadata import identity, load_packages, order
+from zog.image_build.licensing import validate as validate_license
 from zog.image_build.pins import validate
 
 PROJECT = Path(__file__).resolve().parents[1] / "project"
@@ -22,7 +23,7 @@ libpng-final freetype-final fontconfig-final zlib-native-environment
 python-final python-setuptools-final python-wheel-final python-installer-final
 python-packaging-final python-markupsafe-final expat-final openssl-final
 ncurses-temporary util-linux-native-environment libffi-final pcre2-final
-cmake-final ninja-final meson-final pkgconf-final bison-native-environment flex-final""".split()
+cmake-final ninja-final meson-final pkgconf-final bison-native-environment flex-final perl-native-environment""".split()
 
 
 def fixture_manifest(tmp_path, inherited=INHERITED, omit=None):
@@ -31,8 +32,8 @@ def fixture_manifest(tmp_path, inherited=INHERITED, omit=None):
     generation = identity(inputs)
     paths = sorted({p for n, ps in PREP["INHERITED_PATHS"].items()
                     if n in inherited for p in ps} - {omit})
-    if "xorgproto-final" in inherited and omit != "usr/share/pkgconfig/glproto.pc":
-        paths.append("usr/share/pkgconfig/glproto.pc")
+    if "xorgproto-final" in inherited:
+        paths.extend(p for p in ("usr/share/pkgconfig/glproto.pc", "usr/share/pkgconfig/kbproto.pc") if p != omit)
     data = {"generation": generation, "inputs": inputs,
             "packages": {n: {} for n in inherited},
             "outputs": [{"path": p, "kind": "file"} for p in paths]}
@@ -114,6 +115,7 @@ def _source_corrections():
     def stage(n, f): return ast.literal_eval((CATALOGUE/n/"stages/final"/f).read_text())
     mesa = stage("mesa","build.py")
     assert "-Dgallium-drivers=llvmpipe" in mesa["configure"][0][-1]
+    assert "-Dexpat=enabled -Dxmlconfig=enabled" in mesa["configure"][0][-1]
     assert "['llvmpipe']" in mesa["test"][0][-1]
     assert "usr/lib/dri/swrast_dri.so" in stage("mesa","produce-manifest.py")["required"]
     assert len(stage("llvm","sources.py")) == 3
@@ -135,6 +137,17 @@ def _source_corrections():
     turbovnc = stage("turbovnc","build.py")["configure"][0][-1]
     assert "-DTVNC_DRI3=OFF" in turbovnc and "/usr/share/fonts/X11/misc,/usr/share/fonts/X11/terminus" in turbovnc
     assert "terminus-final" in stage("xterm","dependencies.py")["runtime"]
+    xterm = stage("xterm","build.py")["configure"][0][-1]
+    assert "--disable-freetype" in xterm and "--disable-luit" in xterm
+    assert "meson setup" in stage("libxkbfile","build.py")["configure"][0][-1]
+    assert "--disable-static" not in stage("xtrans","build.py")["configure"][0][-1]
+    assert "yajl_tree_parse" in stage("yajl","build.py")["test"][0][-1]
+    assert "xkbcommon xkbcommon-x11" in stage("libxkbcommon","build.py")["build"][0][-1]
+    assert "-Dnls=false" in stage("xkeyboard-config","build.py")["configure"][0][-1]
+    assert "tj3Compress8" in stage("libjpeg-turbo","build.py")["test"][0][-1]
+    assert "tj3Decompress8" in stage("libjpeg-turbo","build.py")["test"][0][-1]
+    assert 'GIT_CEILING_DIRECTORIES="$PWD"' in stage("i3","build.py")["build"][0][-1]
+    assert '4.25.1 (2026-02-06)' in stage("i3","build.py")["test"][0][-1]
     assert "install-ti" not in stage("xterm","build.py")["install"][0][-1]
     assert "fonts.alias" in " ".join(stage("basic-font","produce-manifest.py")["required"])
 
@@ -233,11 +246,43 @@ class GraphicalReconciliationTests(unittest.TestCase):
                 PREP["workspace_mount_modes"](data)
 
     def test_mesa_dri2_and_flex_preflight(self):
-        for omit in ("usr/lib/pkgconfig/xcb-dri2.pc", "usr/bin/flex", "usr/share/pkgconfig/glproto.pc"):
+        for omit in ("usr/lib/pkgconfig/xcb-dri2.pc", "usr/bin/flex", "usr/share/pkgconfig/glproto.pc", "usr/share/pkgconfig/kbproto.pc", "usr/bin/perl", "usr/bin/python3"):
             with self.subTest(omit=omit), tempfile.TemporaryDirectory() as directory:
                 with self.assertRaisesRegex(ImageBuildError, "inherited output"):
                     prepare(Path(directory),groups=["xvnc"],omit=omit)
                 self.assertFalse((Path(directory)/"recipes").exists())
+
+    def test_additive_boundaries_without_optional_terminal_stages(self):
+        inherited = set(INHERITED + ["xcb-util-image-final", "xcb-util-renderutil-final"])
+        combined, _ = PREP["plan"](CATALOGUE, inherited, ["xvnc", "xterm", "i3"])
+        predecessor = inherited.copy()
+        all_stages = []
+        for group, count in (("xvnc", 25), ("xterm", 7), ("i3", 14)):
+            selected, used = PREP["plan"](CATALOGUE, predecessor, [group])
+            self.assertEqual(len(selected), count)
+            self.assertFalse(set(selected) & predecessor)
+            self.assertLessEqual(used, predecessor)
+            for name in selected:
+                deps = PREP["dependencies"](CATALOGUE, name)
+                self.assertLessEqual(set(sum((deps.get(k, []) for k in ("build", "runtime", "test")), [])),
+                                     predecessor)
+                predecessor.add(name)
+            all_stages.extend(selected)
+        self.assertEqual(combined, all_stages)
+        self.assertFalse({"luit-final", "libXft-final"} & set(combined))
+
+    def test_verified_notice_bindings_no_rights_promotion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, dest = prepare(Path(directory))
+            packages = load_packages(dest)
+            for name, count in (("llvm-final", 11), ("terminus-final", 3)):
+                p = packages[name]
+                r = validate_license(p.licensing, p.sources)
+                self.assertEqual(r["status"], "unresolved")
+                self.assertEqual(len(r["evidence"]), count)
+                self.assertEqual({e["source_sha256"] for e in r["evidence"]},
+                                 {s["sha256"] for s in p.sources})
+                self.assertTrue(all(e["sha256"] != "0"*64 for e in r["evidence"]))
 
     def test_source_corrections(self):
         _source_corrections()

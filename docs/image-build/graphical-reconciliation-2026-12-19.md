@@ -1,5 +1,7 @@
 # First graphical Workspace — source reconciliation, 2026-12-19
 
+**Superseded in part by the [hosted validation follow-up](graphical-hosted-validation-2026-12-19.md).** The native custody and acceptance instructions below remain applicable; use the follow-up for archive verification, corrected recipes and the current 46-stage fixture.
+
 **Historical first source pass.** See [follow-up review and native handoff](graphical-native-handoff-2026-12-19.md) for updated corrections, ordered fixture and test results.
 
 **Source preparation only.** No native build, admission, installation, release or

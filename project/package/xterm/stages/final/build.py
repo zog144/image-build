@@ -7,10 +7,9 @@
                 'infocmp xterm >/dev/null\n'
                 'infocmp xterm-256color >/dev/null\n'
                 'cd upstream/xterm-412\n'
-                './configure --prefix=/usr --libdir=/usr/lib '
-                '--with-app-defaults=/usr/share/X11/app-defaults --disable-setuid --disable-setgid '
-                '--enable-256-color']],
- 'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cd upstream/xterm-412\nmake -j8']],
+                './configure --prefix=/usr --libdir=/usr/lib --with-app-defaults=/usr/share/X11/app-defaults '
+                '--disable-setuid --disable-setgid --enable-256-color --disable-freetype --disable-luit']],
+ 'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cd upstream/xterm-412\nmake -j2']],
  'test': [],
  'install': [['/bin/bash',
               '-eu',

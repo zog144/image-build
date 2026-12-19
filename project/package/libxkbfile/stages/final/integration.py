@@ -1,2 +1,16 @@
 # Data only; parsed with ast.literal_eval.
-{"project": "libxkbfile", "stage_id": "final", "version": "1.2.0", "base_contract": "Accepted graphics-XCB generation supplies GCC, make, pkgconf, generated Autotools release machinery, xorgproto 2026.1, libXau 1.0.12, libXdmcp 1.1.5, libxcb 1.17.0, FreeType 2.14.3, zlib and bzip2. Exact inherited outputs are bound by base-components; same-batch dependencies are declared separately.", "dependency_review": {"date": "2026-10-10", "fedora_rawhide": "81b3b98d4e63e84c1c190cd7b4c1416aca4206f6", "upstream_build_metadata": "inspected by graphics-recipe-research workflow"}, "patches": [], "patches_complete": True, "test_scope": "Run the upstream make-check target without added device, root or network privilege. Package-specific runtime acceptance remains separate from source-recipe validation."}
+{'project': 'libxkbfile',
+ 'stage_id': 'final',
+ 'version': '1.2.0',
+ 'base_contract': 'Exact selected Zog compiler, Meson, Ninja, pkgconf, Xorg protocol and Xlib. Upstream 1.2.0 '
+                  'release uses Meson only, not Autotools.',
+ 'dependency_review': {'date': '2026-10-10',
+                       'fedora_rawhide': '81b3b98d4e63e84c1c190cd7b4c1416aca4206f6',
+                       'upstream_build_metadata': 'Original 1.2.0 archive verified: meson.build, '
+                                                  'src/meson.build and xkbfile.pc.in; uses kbproto, x11 and '
+                                                  'xproto.'},
+ 'patches': [],
+ 'patches_complete': True,
+ 'test_scope': 'Exact-source diagnostic Meson configure generates config.h and xkbfile.pc, then stops at '
+               'missing hosted kbproto. Native shared-library/metadata and runtime checks remain unverified.',
+ 'customization_tag': 'CC'}

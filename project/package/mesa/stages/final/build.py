@@ -15,12 +15,12 @@
                 'test "$(llvm-config --shared-mode)" = shared\n'
                 'pkg-config --exists x11 xext x11-xcb xcb xcb-randr xcb-glx xcb-shm xcb-dri2 xcb-dri3 '
                 'xcb-present xcb-sync xcb-xfixes xshmfence xxf86vm xfixes glproto libdrm expat zlib\n'
-                'meson setup --wrap-mode=nofallback build-mesa upstream/mesa-25.3.0 --prefix=/usr '
-                '--libdir=lib --buildtype=release -Dplatforms=x11 -Dgallium-drivers=llvmpipe '
-                '-Dvulkan-drivers= -Dglx=dri -Degl=disabled -Dgbm=disabled -Dglvnd=disabled -Dllvm=enabled '
-                '-Dshared-llvm=enabled -Dopengl=true -Dbuild-tests=false -Ddraw-use-llvm=true '
-                '-Dgallium-rusticl=false -Dvideo-codecs= -Dtools= -Dvulkan-layers= -Dallow-fallback-for= '
-                '-Dauto_features=disabled']],
+                'meson setup --wrap-mode=nofallback build-mesa upstream/mesa-25.3.0 --prefix=/usr --libdir=lib '
+                '--buildtype=release -Dplatforms=x11 -Dgallium-drivers=llvmpipe -Dvulkan-drivers= -Dglx=dri '
+                '-Degl=disabled -Dgbm=disabled -Dglvnd=disabled -Dllvm=enabled -Dshared-llvm=enabled '
+                '-Dopengl=true -Dbuild-tests=false -Ddraw-use-llvm=true -Dgallium-rusticl=false '
+                '-Dvideo-codecs= -Dtools= -Dvulkan-layers= -Dallow-fallback-for= -Dexpat=enabled '
+                '-Dxmlconfig=enabled -Dauto_features=disabled']],
  'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'meson compile -C build-mesa -j 2']],
  'test': [['/bin/bash',
            '-eu',
@@ -41,6 +41,8 @@
            "assert options['video-codecs']==[]\n"
            "assert options['draw-use-llvm'] is True\n"
            "assert options['gallium-rusticl'] is False\n"
+           "assert options['expat']=='enabled'\n"
+           "assert options['xmlconfig']=='enabled'\n"
            "assert options['llvm'] in ('enabled','True',True)\n"
            'PY\n'
            '# Renderer and GLX functional verification is native-only, never source CI.']],
@@ -52,10 +54,9 @@
               'test -n "${DESTDIR:-}"; meson install -C build-mesa --destdir "$DESTDIR"\n'
               'test -e "$DESTDIR/usr/lib/libGL.so"\n'
               'test -e "$DESTDIR/usr/lib/dri/swrast_dri.so"\n'
-              '# Test both dynamic and static pkg-config dependency metadata without loading host '
-              'libraries.\n'
-              'PKG_CONFIG_LIBDIR="$DESTDIR/usr/lib/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig" '
-              'pkgconf --exists --static gl\n'
+              '# Test both dynamic and static pkg-config dependency metadata without loading host libraries.\n'
+              'PKG_CONFIG_LIBDIR="$DESTDIR/usr/lib/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig" pkgconf '
+              '--exists --static gl\n'
               'install -Dm644 "upstream/mesa-25.3.0/docs/license.rst" '
               '"$DESTDIR/usr/share/licenses/mesa/license.rst"\n'
               'install -Dm644 "upstream/mesa-25.3.0/src/mesa/glapi/glapi/gen/license.py" '

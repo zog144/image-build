@@ -72,6 +72,8 @@ INHERITED_PATHS = {
                        "usr/lib/pkgconfig/xfixes.pc"),
     "xorgproto-final": ("usr/include/X11/X.h", "usr/share/pkgconfig/xproto.pc"),
     "bison-native-environment": ("usr/bin/bison",),
+    "perl-native-environment": ("usr/bin/perl",),
+    "python-final": ("usr/bin/python3",),
     "flex-final": ("usr/bin/flex",),
     "cmake-final": ("usr/bin/cmake",),
     "ninja-final": ("usr/bin/ninja",),
@@ -136,7 +138,7 @@ def check_inherited(manifest, used, groups):
         p for x in sorted(relevant) for p in
         (f"usr/include/xcb/{x}.h", f"usr/lib/libxcb-{x}.so", f"usr/lib/pkgconfig/xcb-{x}.pc"))
     if "xvnc" in groups:
-        checks["xorgproto-final"] += ("usr/share/pkgconfig/glproto.pc",)
+        checks["xorgproto-final"] += ("usr/share/pkgconfig/glproto.pc", "usr/share/pkgconfig/kbproto.pc")
     missing = {n: sorted(set(checks[n]) - paths) for n in sorted(used)
                if n in checks and set(checks[n]) - paths}
     if missing:
