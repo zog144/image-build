@@ -12,14 +12,14 @@
                 'command -v cmake; command -v ninja; command -v g++\n'
                 'cmake -S upstream/llvm-21.1.6.src -B build-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release '
                 '-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DLLVM_TARGETS_TO_BUILD=X86 '
-                '-DLLVM_TARGET_ARCH=X86 -DLLVM_ENABLE_PROJECTS= -DLLVM_ENABLE_RTTI=ON '
-                '-DLLVM_BUILD_LLVM_DYLIB=ON -DLLVM_LINK_LLVM_DYLIB=ON -DLLVM_ENABLE_ZLIB=FORCE_ON '
-                '-DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBXML2=OFF '
-                '-DLLVM_ENABLE_LIBPFM=OFF -DLLVM_ENABLE_Z3_SOLVER=OFF -DLLVM_INCLUDE_TESTS=OFF '
-                '-DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_BINDINGS=OFF '
-                '-DLLVM_INCLUDE_UTILS=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_INCLUDE_RUNTIMES=OFF '
-                '-DLLVM_INCLUDE_TOOLS=ON -DLLVM_BUILD_TOOLS=OFF -DLLVM_TOOL_LLVM_DRIVER_BUILD=OFF '
-                '-DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_GOLD_BUILD=OFF']],
+                '-DLLVM_TARGET_ARCH=X86 -DLLVM_ENABLE_PROJECTS= -DLLVM_ENABLE_RTTI=ON -DLLVM_BUILD_LLVM_DYLIB=ON '
+                '-DLLVM_LINK_LLVM_DYLIB=ON -DLLVM_ENABLE_ZLIB=FORCE_ON -DLLVM_ENABLE_ZSTD=OFF '
+                '-DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBPFM=OFF '
+                '-DLLVM_ENABLE_Z3_SOLVER=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF '
+                '-DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_BINDINGS=OFF -DLLVM_INCLUDE_UTILS=OFF '
+                '-DLLVM_INCLUDE_DOCS=OFF -DLLVM_INCLUDE_RUNTIMES=OFF -DLLVM_INCLUDE_TOOLS=ON '
+                '-DLLVM_BUILD_TOOLS=OFF -DLLVM_TOOL_LLVM_DRIVER_BUILD=OFF -DLLVM_TOOL_LTO_BUILD=OFF '
+                '-DLLVM_TOOL_GOLD_BUILD=OFF']],
  'build': [['/bin/bash',
             '-eu',
             '-o',
@@ -57,7 +57,9 @@
               'install -Dm644 "upstream/llvm-21.1.6.src/LICENSE.TXT" '
               '"$DESTDIR/usr/share/licenses/llvm/LICENSE.TXT"\n'
               'install -Dm644 "upstream/llvm-21.1.6.src/lib/Support/BLAKE3/LICENSE" '
-              '"$DESTDIR/usr/share/licenses/llvm/BLAKE3-LICENSE"']],
+              '"$DESTDIR/usr/share/licenses/llvm/BLAKE3-LICENSE"\n'
+              'install -Dm644 upstream/llvm-21.1.6.src/lib/Support/COPYRIGHT.regex '
+              '"$DESTDIR/usr/share/licenses/llvm/COPYRIGHT.regex"']],
  'environment': {'PKG_CONFIG_LIBDIR': '/usr/lib/pkgconfig:/usr/share/pkgconfig',
                  'PKG_CONFIG_PATH': '',
                  'CMAKE_PREFIX_PATH': '/usr'}}

@@ -7,6 +7,7 @@
                 'test -f /usr/include/turbojpeg.h\n'
                 'test -e /usr/lib/libturbojpeg.so\n'
                 'test -e /usr/lib/dri/swrast_dri.so\n'
+                'test -f /usr/include/GL/internal/dri_interface.h\n'
                 'test -x /usr/bin/xkbcomp\n'
                 'test -f /usr/share/xkeyboard-config-2/rules/evdev\n'
                 'test -n "$PKG_CONFIG_LIBDIR"\n'
@@ -21,8 +22,16 @@
                 '-DXKB_BIN_DIRECTORY=/usr/bin -DXORG_DRI_DRIVER_PATH=/usr/lib/dri '
                 '-DXORG_FONT_PATH=/usr/share/fonts/X11/misc,/usr/share/fonts/X11/terminus '
                 '-DXORG_REGISTRY_PATH=/usr/share/X11/xserver']],
- 'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cmake --build build-xvnc --parallel 4']],
- 'test': [],
+ 'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cmake --build build-xvnc --parallel 2']],
+ 'test': [['/bin/bash',
+           '-eu',
+           '-o',
+           'pipefail',
+           '-c',
+           'build-xvnc/bin/Xvnc -help > build-xvnc/zog-xvnc-help.txt 2>&1\n'
+           'grep -F -- -rfbunixpath build-xvnc/zog-xvnc-help.txt\n'
+           'grep -F -- -rfbunixmode build-xvnc/zog-xvnc-help.txt\n'
+           'grep -F -- -noreverse build-xvnc/zog-xvnc-help.txt']],
  'install': [['/bin/bash',
               '-eu',
               '-o',

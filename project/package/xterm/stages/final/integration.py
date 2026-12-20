@@ -11,16 +11,14 @@
                           '--enable-256-color',
                           '--disable-freetype',
                           '--disable-luit'],
- 'dependency_review': {'source_inspection': 'Original xterm 412 release SHA-256, COPYING/selected notices and '
-                                            'configure options verified; diagnostic hosted configure stopped '
-                                            'at unavailable Athena dev library.',
+ 'dependency_review': {'source_inspection': 'Exact hosted configure, two-job build, version and install passed '
+                                            'against diagnostic Athena/X11 libs; native closure unverified.',
                        'runtime_resources': ['XTerm',
                                              'xterm terminfo entry',
                                              'X11 font path',
                                              'Terminus normal/bold ISO10646-1 PCFs'],
                        'excluded_optional': ['Xft/FreeType rendering (bitmap font selected)',
-                                             'external luit legacy encoding translation (native UTF-8 '
-                                             'retained)']},
+                                             'external luit legacy encoding translation (native UTF-8 retained)']},
  'test_scope': 'No native compilation, terminfo ownership, environment isolation, rights/redistribution or '
                'Workspace launch verified.',
  'customization_tag': 'CC'}

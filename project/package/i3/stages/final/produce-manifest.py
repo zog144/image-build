@@ -7,4 +7,6 @@
               'usr/share/licenses/i3/LICENSE',
               'etc/i3/config',
               'etc/i3/config.keycodes',
-              'usr/bin/i3-sensible-terminal']}
+              'usr/bin/i3-sensible-terminal',
+              'etc/i3/zog-workspace.conf',
+              'usr/share/licenses/i3/i3bar-LICENSE']}

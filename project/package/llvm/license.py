@@ -38,7 +38,10 @@
                'source_sha256': '8d09dc219cdb3da7dafd2161836aacdd6e02c1a113498ab5f37688599406dc8a'},
               {'path': 'third-party-21.1.6.src/unittest/googletest/LICENSE.TXT',
                'sha256': '9702de7e4117a8e2b20dafab11ffda58c198aede066406496bef670d40a22138',
-               'source_sha256': '8d09dc219cdb3da7dafd2161836aacdd6e02c1a113498ab5f37688599406dc8a'}],
+               'source_sha256': '8d09dc219cdb3da7dafd2161836aacdd6e02c1a113498ab5f37688599406dc8a'},
+              {'path': 'llvm-21.1.6.src/lib/Support/COPYRIGHT.regex',
+               'sha256': '0424e57d4303164dc59a8509c20dae0518b853692e5c2b0e98b11816fdbc97c7',
+               'source_sha256': '908bce97be0275943414b45af2e2b20e8f6d5d9266fdc120bd59f096ebc547ad'}],
  'components': [{'scope': 'Source/bundled components',
                  'expression': None,
                  'status': 'unresolved',
@@ -48,8 +51,8 @@
                  'expression': None,
                  'status': 'unresolved',
                  'notes': 'Selected original CMake companion archive verified; preserve SPDX-bearing '
-                          'FindLibcCommonUtils.cmake. Archive has no standalone LICENSE; complete companion '
-                          'scope remains unresolved.'},
+                          'FindLibcCommonUtils.cmake. Archive has no standalone LICENSE; complete companion scope '
+                          'remains unresolved.'},
                 {'scope': 'Matching third-party release archive: siphash/include/siphash/SipHash.h is compiled '
                           'through LLVMSupport',
                  'expression': 'Apache-2.0 WITH LLVM-exception',
@@ -62,7 +65,13 @@
                  'status': 'unresolved',
                  'notes': 'Original benchmark LICENSE/AUTHORS and both GoogleTest/GoogleMock LICENSE members '
                           'verified and retained. Configuration excludes benchmark and unittest builds; source '
-                          'redistribution review remains unresolved.'}],
+                          'redistribution review remains unresolved.'},
+                {'scope': 'LLVMSupport regcomp.c, regerror.c, regexec.c, regfree.c',
+                 'expression': None,
+                 'status': 'declared',
+                 'notes': 'Selected CMake Support source list includes these files; preserve the original Spencer '
+                          'and Regents notices and source-origin credit. Full LLVM component rights remain '
+                          'unresolved.'}],
  'patches': [],
  'notes': ['Do not publish or redistribute until extracted source notices and complete file-level rights are '
            'reviewed.',
@@ -75,5 +84,5 @@
            'archive rights remain unresolved.',
            '2026-12-19 hosted pass retrieved all three exact official release archives, verified their source '
            'digests and all declared original-member hashes. This does not change independent rights status.'],
- 'scope': 'Exact llvm source/member SHA-256 evidence only; complete component rights/public redistribution '
-          'review not approved'}
+ 'scope': 'Exact llvm source/member SHA-256 evidence only; complete component rights/public redistribution review '
+          'not approved'}

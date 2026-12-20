@@ -4,7 +4,8 @@
  'version': '4.25.1',
  'native_admission': 'HOLD: actual selected Meson pkgconf/headers/generated code/ELF and independent rights',
  'base_contract': 'Original i3 4.25.1 Meson source, Zog-only immutable predecessor generation and pinned build '
-                  'tools; no Host headers, Python modules, X11 socket or font fallback.',
+                  'tools; no Host headers, Python modules, X11 socket or font fallback. Launch with -c '
+                  '/etc/i3/zog-workspace.conf; external autostart and status commands are not selected.',
  'required_pkgconfig': ['libstartup-notification-1.0',
                         'xcb',
                         'xcb-xkb',
@@ -28,7 +29,7 @@
  'native_evidence': 'Not captured; all output paths are expected-not-observed.',
  'patches': [],
  'patches_complete': True,
- 'test_scope': 'Exact source options inspected; diagnostic hosted Meson configure reached missing '
-               'libstartup-notification-1.0. Generated version guard prevents enclosing Git checkout from '
-               'masquerading as upstream release; actual selected native build unverified.',
+ 'test_scope': 'Exact-source hosted Meson configure, two-job build, 4.25.1 release guard, staged install and i3 '
+               '-C of the first-party Workspace profile passed with diagnostic libraries. All required outputs '
+               'present. Native closure and runtime remain unverified.',
  'customization_tag': 'CC'}

@@ -6,4 +6,6 @@
               'usr/share/licenses/mesa/glapi-generator-license.py',
               'usr/include/GL/gl.h',
               'usr/include/GL/glx.h',
-              'usr/lib/pkgconfig/gl.pc']}
+              'usr/lib/pkgconfig/gl.pc',
+              'usr/include/GL/internal/dri_interface.h',
+              'usr/lib/pkgconfig/dri.pc']}

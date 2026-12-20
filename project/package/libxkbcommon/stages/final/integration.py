@@ -7,11 +7,11 @@
                   'native environment.',
  'dependency_review': {'date': '2026-11-02',
                        'archive_inspection_run': '41498150323',
-                       'remaining_native_holds': 'Genuine configured native output and link/header provenance, '
-                                                 'no Host library fallback, and output notice delivery.'},
+                       'remaining_native_holds': 'Genuine configured native output and link/header provenance, no '
+                                                 'Host library fallback, and output notice delivery.'},
  'patches': [],
  'patches_complete': True,
- 'test_scope': 'Original 1.13.2 Meson explicitly builds both shared libraries only, avoiding redundant '
-               'internal test library and full suite; bounded keymap smoke uses selected installed '
-               'xkeyboard-config data without X server. Native build and smoke not yet executed.',
+ 'test_scope': 'Exact source two selected shared libraries built and staged; selected xkeyboard-config '
+               'evdev/pc105/us data keymap smoke passed (hosted scratch path only). Bison invokes inherited m4. '
+               'Native build and smoke remain unverified.',
  'customization_tag': 'CC'}

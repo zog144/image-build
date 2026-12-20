@@ -129,6 +129,15 @@ def _source_corrections():
     assert "xcb-dri2" in mesa["configure"][0][-1]
     assert "etc/turbovncserver-security.conf" in stage("turbovnc","produce-manifest.py")["required"]
     assert "etc/i3/config" in stage("i3","produce-manifest.py")["required"]
+    assert "etc/i3/zog-workspace.conf" in stage("i3","produce-manifest.py")["required"]
+    assert "usr/share/licenses/i3/i3bar-LICENSE" in stage("i3","produce-manifest.py")["required"]
+    profile = stage("i3","build.py")["install"][0][-1].split("<<'ZOG_I3'\n", 1)[1].split("\nZOG_I3", 1)[0]
+    assert "iso10646-1" in profile and "Mod1" in profile
+    assert not any(line.startswith(("exec ", "exec_always ", "bar {")) or " exec " in line for line in profile.splitlines())
+    assert "i3 -C -c" in stage("i3","build.py")["install"][0][-1]
+    assert "usr/include/GL/internal/dri_interface.h" in stage("mesa","produce-manifest.py")["required"]
+    assert "usr/include/GL/internal/dri_interface.h" in stage("turbovnc","build.py")["configure"][0][-1]
+    assert "usr/share/doc/TurboVNC/LICENSE.txt" in stage("turbovnc","produce-manifest.py")["required"]
     assert "tmp" in stage("turbovnc","produce-manifest.py")["trees"]
     assert "build-tools-COPYING" in " ".join(stage("terminus","produce-manifest.py")["required"])
     assert "-Dfreetype=enabled" in stage("harfbuzz","build.py")["configure"][0][-1]
@@ -149,6 +158,10 @@ def _source_corrections():
     assert 'GIT_CEILING_DIRECTORIES="$PWD"' in stage("i3","build.py")["build"][0][-1]
     assert '4.25.1 (2026-02-06)' in stage("i3","build.py")["test"][0][-1]
     assert "install-ti" not in stage("xterm","build.py")["install"][0][-1]
+    assert "XTerm*VT100.utf8Fonts.font: -xos4-terminus" in stage("xterm","build.py")["install"][0][-1]
+    assert "XTerm*VT100.utf8Fonts.boldFont: -xos4-terminus-bold" in stage("xterm","build.py")["install"][0][-1]
+    assert "perl-native-environment" in stage("i3","dependencies.py")["build"]
+    assert "command -v m4" in stage("libxkbcommon","build.py")["configure"][0][-1]
     assert "fonts.alias" in " ".join(stage("basic-font","produce-manifest.py")["required"])
 
 
@@ -275,7 +288,7 @@ class GraphicalReconciliationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             _, dest = prepare(Path(directory))
             packages = load_packages(dest)
-            for name, count in (("llvm-final", 11), ("terminus-final", 3)):
+            for name, count in (("llvm-final", 12), ("terminus-final", 3)):
                 p = packages[name]
                 r = validate_license(p.licensing, p.sources)
                 self.assertEqual(r["status"], "unresolved")

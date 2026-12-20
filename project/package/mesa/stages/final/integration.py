@@ -1,14 +1,14 @@
 # Data only; parsed with ast.literal_eval.
 {'project': 'mesa',
  'stage_id': 'final',
- 'base_contract': 'Source-built accepted Zog toolchain and exact immutable graphical predecessor software '
-                  'view; zero unpinned host libraries.',
+ 'base_contract': 'Source-built accepted Zog toolchain and exact immutable graphical predecessor software view; '
+                  'zero unpinned host libraries.',
  'native_admission': 'HOLD until native dependency closure, build-config/install tests and rights review.',
  'unresolved': ['Exact core libdrm hosted build/install passed and Mesa diagnostic found it; selected native '
                 'Python Mako/PyYAML and LLVM build/ABI remain held.',
-                'Original Mesa 25.3.0 archive/options and selected notices verified; diagnostic hosted '
-                'configure with relocated built libdrm and explicitly enabled expat reached missing '
-                'llvm-config. Native configuration and GLX loader/output paths untested.',
+                'Exact-source hosted full Meson configure and all 68 llvmpipe target commands passed using '
+                'diagnostic LLVM 19.1.7; actual pinned LLVM 21.1.6 shared linkage, GLX driver and native '
+                'installed output remain unverified.',
                 'Independent component rights review'],
  'device_policy': 'No /dev/dri, kernel graphics devices, GPU/Vulkan drivers or Wayland requirement.',
  'runtime_smoke': 'ELF/GLX dependency closure; no native acceptance claimed.',
@@ -31,7 +31,7 @@
                              'xcb-dri2',
                              'xfixes',
                              'glproto'],
- 'immutable_elf_check': 'Native-only: verify DT_NEEDED/SONAME/RPATH/RUNPATH, swrast LLVM shared linkage and '
-                        'zero Host graphic library leakage; do not infer runtime libdrm requirement from '
-                        'build-only pkg-config.',
+ 'immutable_elf_check': 'Native-only: verify DT_NEEDED/SONAME/RPATH/RUNPATH, swrast LLVM shared linkage and zero '
+                        'Host graphic library leakage; do not infer runtime libdrm requirement from build-only '
+                        'pkg-config.',
  'customization_tag': 'CC'}

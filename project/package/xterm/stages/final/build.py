@@ -10,7 +10,12 @@
                 './configure --prefix=/usr --libdir=/usr/lib --with-app-defaults=/usr/share/X11/app-defaults '
                 '--disable-setuid --disable-setgid --enable-256-color --disable-freetype --disable-luit']],
  'build': [['/bin/bash', '-eu', '-o', 'pipefail', '-c', 'cd upstream/xterm-412\nmake -j2']],
- 'test': [],
+ 'test': [['/bin/bash',
+           '-eu',
+           '-o',
+           'pipefail',
+           '-c',
+           'cd upstream/xterm-412\n"$PWD/xterm" -version | grep -Fx \'XTerm(412)\'']],
  'install': [['/bin/bash',
               '-eu',
               '-o',
@@ -23,6 +28,8 @@
               'cat >> "$DESTDIR/usr/share/X11/app-defaults/XTerm" <<\'ZOG_FONT\'\n'
               'XTerm*VT100.font: -xos4-terminus-medium-r-normal--16-160-72-72-c-80-iso10646-1\n'
               'XTerm*VT100.boldFont: -xos4-terminus-bold-r-normal--16-160-72-72-c-80-iso10646-1\n'
+              'XTerm*VT100.utf8Fonts.font: -xos4-terminus-medium-r-normal--16-160-72-72-c-80-iso10646-1\n'
+              'XTerm*VT100.utf8Fonts.boldFont: -xos4-terminus-bold-r-normal--16-160-72-72-c-80-iso10646-1\n'
               'XTerm*VT100.renderFont: false\n'
               'ZOG_FONT']],
  'environment': {'PKG_CONFIG_LIBDIR': '/usr/lib/pkgconfig:/usr/share/pkgconfig',

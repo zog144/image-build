@@ -5,7 +5,7 @@
                 'pipefail',
                 '-c',
                 'cd upstream/libxkbcommon-1.13.2\n'
-                'command -v bison; pkgconf --exists xcb xcb-xkb\n'
+                'command -v bison; command -v m4; pkgconf --exists xcb xcb-xkb\n'
                 'meson setup --wrap-mode=nofallback build-zog --prefix=/usr --libdir=lib --buildtype=release '
                 '--default-library=shared -Denable-x11=true -Dauto_features=disabled -Denable-wayland=false '
                 '-Denable-tools=false -Denable-docs=false -Denable-xkbregistry=false '
@@ -34,8 +34,7 @@
            '        xkb_context_unref(ctx);\n'
            '        return 1;\n'
            '    }\n'
-           '    struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, &names, '
-           'XKB_KEYMAP_COMPILE_NO_FLAGS);\n'
+           '    struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);\n'
            '    int ok = keymap && xkb_keymap_key_by_name(keymap, "AD01") != XKB_KEYCODE_INVALID;\n'
            '    if (keymap) xkb_keymap_unref(keymap);\n'
            '    xkb_context_unref(ctx);\n'

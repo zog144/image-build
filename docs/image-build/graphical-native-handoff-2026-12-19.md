@@ -1,6 +1,6 @@
 # Graphical source review and native handoff — 2026-12-19
 
-**Superseded in part by the [hosted validation follow-up](graphical-hosted-validation-2026-12-19.md).** The native custody and acceptance instructions below remain applicable; use the follow-up for archive verification, corrected recipes and the current 46-stage fixture.
+**Updated 2026-12-20.** The [December 19 hosted validation follow-up](graphical-hosted-validation-2026-12-19.md) records historical source-acquisition and configuration results. The current selection and launch contract below reflect the subsequent source changes; no native admission is implied.
 
 **Source-only preparation.** Follow-up to PR57's initial candidate
 `cec507dd6d8cc48d2bd0542e18c9fb4971d355b3` on PR56. No native Host request,
@@ -140,8 +140,11 @@ These are inspection snapshots, not installed-runtime assertions.
    credential policy are still to be verified by Work.
 5. Launch xterm and then i3 as existing Workspace clients with controller
    supplied DISPLAY/XAUTHORITY and same desktop identity. Avoid adding a
-   session manager. i3 Pango/i3bar font rendering is empirical; choose a
-   separate scalable font only if evidence shows one needed.
+   session manager. Invoke xterm as /usr/bin/xterm -u8, then /usr/bin/i3 -c
+   /etc/i3/zog-workspace.conf. The first-party i3 config selects a core Terminus
+   font, preserves Mod1 navigation, and does not run an external launcher/status
+   command or session helper; upstream configs remain available. Actual rendering
+   is empirical; choose a scalable font only if evidence shows one needed.
 
 ## Native handoff — not an instruction to execute now
 
@@ -180,19 +183,26 @@ direct publication. No new root hashes or rootfs TAR. Existing native Work
 submits/publishes through its authorized API, not this source script.
 
 Synthetic fixture with accepted XCB image/renderutil and common compiler tools
-inherited resolves 48 new stages (25 Xvnc + renderer, 9 terminal, 14 i3).
+inherited resolves **46** new stages (25 Xvnc + renderer, 7 terminal, 14 i3).
 Exact ordered fixture:
 - xvnc: bdftopcf, libfontenc, mkfontscale, basic-font, xtrans, libX11, libXext,
   libXfont2, libXrender, libjpeg-turbo, libxkbfile, libXfixes, libXxf86vm,
   libdrm, libxshmfence, llvm, mako, pyyaml, mesa, pixman, terminus, xkbcomp,
   xkeyboard-config, turbovnc, mesa-demos.
-- xterm: libICE, libSM, libXt, libXmu, libXpm, libXaw, libXft, luit, xterm.
+- xterm: libICE, libSM, libXt, libXmu, libXpm, libXaw, xterm.
 - i3: cairo, glib, libev, libxkbcommon, fribidi, harfbuzz, pango,
   startup-notification, xcb-util-cursor, xcb-util-keysyms, xcb-util-wm,
   xcb-util-xrm, yajl, i3.
 
+The unchanged candidate monthly-style ledger binds all 54 verified inputs;
+52 are in the 46-stage closure when the fixture includes the existing PCRE2
+and both initial XCB utilities. The actual monthly pin remains owner-selected.
 If the graph selected for Work differs, use actual dependency-sort output.
-The synthetic PCRE2 fallback remains bounded. Validate configuration probes
+The synthetic PCRE2 fallback remains bounded. Verify inherited /usr/bin/m4
+(Bison invokes it), Perl (i3 parser generation), and the other declared tools
+without adding stages. Mesa must publish /usr/include/GL/internal/dri_interface.h
+and /usr/lib/pkgconfig/dri.pc as well as swrast_dri.so and libGL; TurboVNC
+consumes the DRI header from the selected predecessor. Validate configuration probes
 before investing in large LLVM/Mesa builds; do not rerun full upstream
 test suites simply as another admission mechanism. Preserve the ordinary
 selected command and acquisition evidence.
@@ -204,6 +214,38 @@ run glxgears -info, establish llvmpipe and in-root GL/LLVM/DRI library origins
 (no performance threshold); (4) xterm Terminus normal/bold and box drawing,
 then i3 and normal resource release. Hold on concrete failures; no hardware
 GPU, separate X server, GLU, new proxy, or larger Host prerequisite.
+
+## Workspace consumer contract
+
+Use existing Box-control Workspace desktop and client declarations. Xvnc is
+the desktop executable; no vncserver wrapper, session manager, systemd service,
+GPU device, or additional graphical server. Station-access should use the
+existing authorized client-launch path, not spawn applications directly.
+
+| Item | Expected path or value |
+| --- | --- |
+| Desktop server | /usr/bin/Xvnc, discrete argv from step 4 |
+| Terminal | /usr/bin/xterm -u8, /usr/share/X11/app-defaults/XTerm (normal/bold and UTF-8 subresources) |
+| Window manager | /usr/bin/i3 -c /etc/i3/zog-workspace.conf |
+| Software OpenGL | /usr/lib/libGL.so.1, /usr/lib/dri/swrast_dri.so, /usr/lib/libLLVM.so; diagnostic /usr/bin/glxgears -info |
+| Core font directories | /usr/share/fonts/X11/misc and /usr/share/fonts/X11/terminus (indexed PCFs) |
+| Keyboard | /usr/bin/xkbcomp, /usr/share/xkeyboard-config-2/rules/evdev and symbols/us, /usr/share/X11/xkb in-root compatibility link |
+| X11 | /tmp/.X11-unix (real image directory, 1777), per-Workspace writable socket attachment |
+| Controller-owned | /run/zog-workspace/Xauthority (0600), /run/zog-workspace/vnc.sock (0600), DISPLAY, XAUTHORITY |
+| Server security | /etc/turbovncserver-security.conf and existing administrator-approved RFB authentication policy |
+
+Use the already existing private temporary directory facility for writable
+X11 lock and compiled XKB temporary output (Xvnc falls back to /tmp).
+Do not make the image writable or add a shared /tmp mount. Verify the actual
+systemd mount ordering and endpoint ownership at the ordinary runtime
+acceptance boundary. The image provides only real directory targets; /run is
+the controller's private runtime scaffold. The Desktop and clients must
+share the X11 endpoint with the supplied identity/cookie, not the Host X server.
+The Station-access RFB proxy consumes the controller-published private Unix
+endpoint and readiness/grant; the browser never needs a direct socket path.
+Use the selected UTF-8 locale where available; -u8 sets xterm encoding.
+For the first renderer check, use the selected image's GLX and software
+libraries; no GPU or runtime environment architecture change.
 
 ## Tests and limits
 

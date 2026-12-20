@@ -7,4 +7,5 @@
               'usr/share/licenses/turbovnc/Xserver-COPYING',
               'usr/share/licenses/turbovnc/libsha1-COPYING',
               'etc/turbovncserver.conf',
-              'etc/turbovncserver-security.conf']}
+              'etc/turbovncserver-security.conf',
+              'usr/share/doc/TurboVNC/LICENSE.txt']}
