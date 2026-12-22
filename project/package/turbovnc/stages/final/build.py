@@ -31,7 +31,9 @@
            'build-xvnc/bin/Xvnc -help > build-xvnc/zog-xvnc-help.txt 2>&1\n'
            'grep -F -- -rfbunixpath build-xvnc/zog-xvnc-help.txt\n'
            'grep -F -- -rfbunixmode build-xvnc/zog-xvnc-help.txt\n'
-           'grep -F -- -noreverse build-xvnc/zog-xvnc-help.txt']],
+           'grep -F -- -noreverse build-xvnc/zog-xvnc-help.txt\n'
+           'grep -F -- -securitytypes build-xvnc/zog-xvnc-help.txt\n'
+           'grep -F -- -geometry build-xvnc/zog-xvnc-help.txt']],
  'install': [['/bin/bash',
               '-eu',
               '-o',
@@ -39,6 +41,10 @@
               '-c',
               'test -n "$DESTDIR"\n'
               'DESTDIR="$DESTDIR" cmake --install build-xvnc --prefix /usr\n'
+              '# CC: fixed viewer geometry; retain upstream authentication defaults.\n'
+              'grep -Fx -- "#no-remote-resize" "$DESTDIR/etc/turbovncserver-security.conf"\n'
+              'sed -i "s/^#no-remote-resize$/no-remote-resize/" "$DESTDIR/etc/turbovncserver-security.conf"\n'
+              'grep -Fx -- no-remote-resize "$DESTDIR/etc/turbovncserver-security.conf"\n'
               'install -d -m 1777 "$DESTDIR/tmp"\n'
               'install -d -m 1777 "$DESTDIR/tmp/.X11-unix"\n'
               'test -d "$DESTDIR/tmp/.X11-unix" && test ! -L "$DESTDIR/tmp/.X11-unix"\n'

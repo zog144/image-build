@@ -128,6 +128,8 @@ def _source_corrections():
     assert "libXfixes-final" in stage("mesa","dependencies.py")["runtime"]
     assert "xcb-dri2" in mesa["configure"][0][-1]
     assert "etc/turbovncserver-security.conf" in stage("turbovnc","produce-manifest.py")["required"]
+    assert "#no-remote-resize$/no-remote-resize/" in stage("turbovnc","build.py")["install"][0][-1]
+    assert "-securitytypes" in stage("turbovnc","build.py")["test"][0][-1]
     assert "etc/i3/config" in stage("i3","produce-manifest.py")["required"]
     assert "etc/i3/zog-workspace.conf" in stage("i3","produce-manifest.py")["required"]
     assert "usr/share/licenses/i3/i3bar-LICENSE" in stage("i3","produce-manifest.py")["required"]
@@ -283,6 +285,29 @@ class GraphicalReconciliationTests(unittest.TestCase):
             all_stages.extend(selected)
         self.assertEqual(combined, all_stages)
         self.assertFalse({"luit-final", "libXft-final"} & set(combined))
+
+    def test_materialize_each_additive_generation(self):
+        inherited = set(INHERITED + ["xcb-util-image-final", "xcb-util-renderutil-final"])
+        combined, _ = PREP["plan"](CATALOGUE, inherited, ["xvnc", "xterm", "i3"])
+        actual, inputs = [], []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for group, count in (("xvnc", 25), ("xterm", 7), ("i3", 14)):
+                step = root / group
+                step.mkdir()
+                report, dest = prepare(step, jobs=8, limit=2, inherited=sorted(inherited), groups=[group])
+                packages = load_packages(dest)
+                validate(dest, packages)
+                self.assertEqual(report["jobs"], 2)
+                self.assertEqual(len(packages), count)
+                self.assertFalse(set(packages) & inherited)
+                self.assertEqual(report["recipes"], {n: p.fingerprint for n, p in packages.items()})
+                self.assertEqual(set(order(packages, report["targets"])), set(packages))
+                actual.extend(report["targets"])
+                inputs.extend(s["sha256"] for p in packages.values() for s in p.sources)
+                inherited.update(packages)
+            self.assertEqual(actual, combined)
+            self.assertEqual(len(inputs), 52)
 
     def test_verified_notice_bindings_no_rights_promotion(self):
         with tempfile.TemporaryDirectory() as directory:

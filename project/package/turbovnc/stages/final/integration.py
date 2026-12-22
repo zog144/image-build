@@ -27,8 +27,9 @@
                             '-DCMAKE_INSTALL_SYSCONFDIR=/etc'],
  'source_original_run': '41500603254',
  'test_scope': 'Exact source server-only CMake configure and two-job Xvnc compile/link passed using diagnostic '
-               'dependencies and exact Mesa 25.3.0 exported DRI header; Xvnc -help verified Unix-socket options. '
-               'Actual Mesa shared driver ABI, native dependencies and Workspace launch not accepted.',
+               'dependencies and exact Mesa 25.3.0 exported DRI header; Xvnc -help verified Unix-socket, geometry and securitytypes options. Exact upstream security config was '
+               'tested with CC no-remote-resize enabled and other security directives unchanged. Actual Mesa shared driver ABI, '
+               'native dependencies and Workspace launch not accepted.',
  'required_pkg_config': ['xfont2', 'pixman-1', 'x11', 'xau', 'xdmcp', 'xkbfile', 'gl', 'zlib'],
  'selected_bundled_originals': {'Xserver/COPYING': '4cc0447a22635c7b2f1a93fec4aa94f1970fadeb72a063de006b51cf4963a06f',
                                 'libsha1/COPYING': '4c387926596bfeacc5b72ebeb96ab36c299a07568e18592c727a6c11dd512c20',

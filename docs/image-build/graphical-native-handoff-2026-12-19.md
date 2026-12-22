@@ -1,6 +1,8 @@
 # Graphical source review and native handoff — 2026-12-19
 
-**Updated 2026-12-20.** The [December 19 hosted validation follow-up](graphical-hosted-validation-2026-12-19.md) records historical source-acquisition and configuration results. The current selection and launch contract below reflect the subsequent source changes; no native admission is implied.
+**Updated 2026-12-22.** Current launch selection and post-XCB compilation
+boundaries below. Historical [hosted validation follow-up](graphical-hosted-validation-2026-12-19.md)
+records prior acquisition and configuration tests. No native admission is implied.
 
 **Source-only preparation.** Follow-up to PR57's initial candidate
 `cec507dd6d8cc48d2bd0542e18c9fb4971d355b3` on PR56. No native Host request,
@@ -10,53 +12,26 @@ custody. Do not start another historical provenance reconstruction.
 
 ## Selected upstream evidence
 
-The existing package source pins are unchanged; the review-only catalogue now
-also lists the *existing* libXfixes 6.0.2 selected source identity, not a new
-version or replacement. Publisher metadata agrees with the LLVM 21.1.6
-(main, CMake and third-party archives), Mesa 25.3.0, TurboVNC 3.3.1 and
-Terminus 4.49.1 candidate digests. The source-only connection cannot retrieve
-the binary release archives. Preserve the normal digest checks during source
-acquisition, without a second independent full-root hash or TAR operation.
+The December 1 review candidate ledger remains byte-identical:
+`596b590e2e069dd5bc5d4684ec7d303788b6cb7ddf1ea89bdd91b163b85517e0`.
+The ledger contains 57 input declarations, of which three (PCRE2, XCB image
+and renderutil) belong to the inherited fixture. Rehashed all 54 downloaded
+original inputs in hosted scratch on December 22: 50 archives and four libX11
+patches. 52/54 are selected by the 46-stage closure; the two unused sources
+are luit and libXft. No archive, digest or source pin changed. Source cache is
+hosted only, not native prepositioning. All three LLVM 21.1.6 assets and
+Terminus 4.49.1 are among the verified inputs. Use ordinary source acquisition.
 
-- [LLVM release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-21.1.6);
-  [Mesa release checksums](https://docs.mesa3d.org/relnotes/25.3.0.html);
-  [TurboVNC release](https://github.com/TurboVNC/turbovnc/releases/tag/3.3.1);
-  [Terminus upstream](https://sourceforge.net/projects/terminus-font/files/terminus-font-4.49/);
-  [MacPorts Terminus source metadata](https://github.com/macports/macports-ports/blob/master/x11/terminus-font/Portfile).
-- Read back actual previously successful source verification job logs:
-  [LLVM/Mesa/Mesa demos 41310820294](https://github.com/zog144/image-build/actions/runs/41310820294/job/124860612232)
-  and [TurboVNC 41500603254](https://github.com/zog144/image-build/actions/runs/41500603254/job/125466770158).
-  Matched current original-source digests and all 16 previously recorded
-  member declarations across these four packages (5 LLVM, 5 Mesa, 2 Mesa
-  demos, 4 TurboVNC). Neither run retains downloadable artifacts.
-- Recomputed SHA-256 of six retrieved upstream build files and matched
-  historical archive-member evidence: LLVM CMakeLists.txt,
-  Mesa meson.options, TurboVNC CMakeLists.txt, unix/CMakeLists.txt,
-  unix/Xvnc/CMakeLists.txt, and unix/Xvnc/programs/Xserver/CMakeLists.txt
-  (last file bound by the historical recipe integration record). This
-  connects static review of those files to the existing selected original
-  artifacts. It is not a fresh archive download or complete source audit.
-- Exact additional LLVM source review:
-  [top-level CMake](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.6/llvm/CMakeLists.txt),
-  [tool macros](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.6/llvm/cmake/modules/AddLLVM.cmake),
-  [LLVMSupport](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.6/llvm/lib/Support/CMakeLists.txt),
-  [SipHash header](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.6/third-party/siphash/include/siphash/SipHash.h).
-  CMake companion supplies LLVMVersion.cmake; third-party companion
-  supplies SipHash used by LLVMSupport even with test/benchmark directories
-  disabled. Header identifies adapted SipHash authors and LLVM license.
-  Inspect actual two companion archives, CMake source notices and SipHash
-  applicable scope before rights acceptance; do not record Git file hashes
-  as original archive-member hashes.
-- Terminus corroboration from the
-  [initial secondary source import](https://github.com/mikebeaton/terminus-font-4.49.1/tree/2e5e2b865ca91c30d6b022b32a20fe6463cd1661)
-  (secondary source, not the release archive): Makefile defaults python3,
-  install-pcf installs compressed ISO10646-1 PCFs, configure supports
-  --x11dir, README distinguishes OFL font from GPL build tools. Preserve
-  both OFL.TXT and separately labeled COPYING from the original archive.
-  Actual font, configure/build members and notice hashes are outstanding.
-  Do not substitute the fork or an OpenType conversion.
-- All existing rights HOLD declarations remain. No publication or
-  redistribution approval inferred from technical archive verification.
+The October 1 pin in image-build unstable at `1f07e83dbd80dacb9bed0d6494c697375f0e26cd`
+contains some exact matching recipe entries, but not the complete executable
+recipe mapping for this new graphical selection. Do not substitute it blindly.
+Owner selects the approved monthly input that binds the exact selected recipe
+source lists; the December ledger is still a review candidate, not a canonical
+monthly replacement. Existing Fonts/XCB source custody and pins unchanged.
+All 84 applicable original notice members were verified in the previous hosted
+pass, including LLVM companion and Terminus font/build-tool notices. Independent
+rights HOLD remains; technical source verification is not redistribution approval.
+See the hosted validation follow-up for detailed original source and notice evidence.
 
 ## Reduced compilation and concrete compatibility corrections
 
@@ -67,8 +42,9 @@ acquisition, without a second independent full-root hash or TAR operation.
   omits automatic tool installation. Explicitly build and install llvm-config
   and llvm-tblgen; retain LLVM_INCLUDE_TOOLS=ON for the shared LLVM target.
   Verify LLVM module linking query required by Mesa. Keep all LLVM library
-  components rather than guessing a fragile subset. No measured time saving
-  or upstream native configure/build claimed; this is a narrower candidate.
+  components rather than guessing a fragile subset. No measured native time saving claimed. Hosted pinned
+  llvm-config now builds
+  and reports 21.1.6, X86, RTTI YES; full shared libLLVM remains unbuilt.
 - Mesa: [exact build source](https://github.com/chaotic-cx/mesa-mirror/blob/f7aeb0d677e71b68bf2ea04b07c0b7274451deab/meson.build#L2207-L2224)
   puts Xfixes and XCB DRI2 in GL private requirements. Reuse the already
   authored PR56 libXfixes recipe if not inherited; require its header/library/pc.
@@ -110,7 +86,7 @@ These are inspection snapshots, not installed-runtime assertions.
    [mount validator](https://github.com/zog144/box-control/blob/73d64fb8b643e27667ac719080a37913c008b5dd/box-control/src/zog/box_control/mounts.py)
    specifically requires immutable /tmp/.X11-unix without redirection;
    /run is the controller's private runtime scaffold. This is why the recipe
-   now supplies the X11 target. No persistent /run files or new scaffold.
+   supplies the X11 target. No persistent /run files or new scaffold.
 2. [Root-control](https://github.com/zog144/root-control/blob/846a76b4c9f281af47e89a92916631ccb02005a5/src/zog/root_control/workspace.py#L65-L93)
    writes the per-desktop cookie and private directories. Readiness verifies
    X11 cookie authentication, RFB banner, socket peer identity/cgroup and
@@ -132,19 +108,28 @@ These are inspection snapshots, not installed-runtime assertions.
    The inspected Station-access legacy launcher declaration is explicitly
    noninstallable and references a not-yet-supplied wrapper. Prefer direct
    executable under the existing desktop contract, with argv tokens:
-   `/usr/bin/Xvnc {workspace-display} -geometry 1920x1080 -depth 24 -auth {workspace-xauthority} -rfbunixpath {workspace-vnc-socket} -rfbunixmode 0600 -nolisten tcp -noreverse`.
-   These are discrete argv entries (no shell). Administrator retains selection
-   of compatible VNC security policy; the X cookie is **not** RFB
-   authentication. Do not assume or force SecurityTypes=None. The actual
-   trusted proxy, launch definition, installed revisions, and existing
-   credential policy are still to be verified by Work.
-5. Launch xterm and then i3 as existing Workspace clients with controller
+   `/usr/bin/Xvnc {workspace-display} -geometry 1920x1080 -depth 24 -auth {workspace-xauthority} -rfbunixpath {workspace-vnc-socket} -rfbunixmode 0600 -nolisten tcp -noreverse -securitytypes None`.
+   These are discrete argv entries (no shell). User explicitly approved
+   Station-access-only authentication on December 22, exclusively on the
+   controller-private Unix endpoint, never TCP. Xauthority remains mandatory
+   for X11. Existing proxy must be privately authorized; no arbitrary
+   same-UID access, permission relaxation or TCP fallback. The recipe enables
+   upstream `no-remote-resize` in its installed security config (CC), without
+   changing upstream allowed security types. Viewer resize is prohibited;
+   this is not a local X11 RandR security boundary. Actual socket, route and
+   browser acceptance remain Work's ordinary authorized operations.
+5. Launch i3 and then xterm as existing Workspace clients with controller
    supplied DISPLAY/XAUTHORITY and same desktop identity. Avoid adding a
-   session manager. Invoke xterm as /usr/bin/xterm -u8, then /usr/bin/i3 -c
-   /etc/i3/zog-workspace.conf. The first-party i3 config selects a core Terminus
+   session manager. Invoke /usr/bin/i3 -c /etc/i3/zog-workspace.conf, then
+   /usr/bin/xterm -u8. The first-party i3 config selects a core Terminus
    font, preserves Mod1 navigation, and does not run an external launcher/status
    command or session helper; upstream configs remain available. Actual rendering
    is empirical; choose a scalable font only if evidence shows one needed.
+
+The source-only [Station-access PR32](https://github.com/zog144/station-access/pull/32)
+contains the [exact reviewed launch/termination procedure and declaration generator](https://github.com/zog144/station-access/tree/31e95c4dc7c9fd499228d45bb4ce0a6ca07c1095/integration/graphical-workspace).
+Two offline tests pass with the exact Box-control parser. No installed identity or
+actual proxy access is asserted.
 
 ## Native handoff — not an instruction to execute now
 
@@ -212,7 +197,7 @@ Acceptance is exactly the original first Workspace goal:
 Station-access/noVNC window and input, reconnect same session; (3) briefly
 run glxgears -info, establish llvmpipe and in-root GL/LLVM/DRI library origins
 (no performance threshold); (4) xterm Terminus normal/bold and box drawing,
-then i3 and normal resource release. Hold on concrete failures; no hardware
+under i3, then normal resource release. Hold on concrete failures; no hardware
 GPU, separate X server, GLU, new proxy, or larger Host prerequisite.
 
 ## Workspace consumer contract
@@ -249,12 +234,19 @@ libraries; no GPU or runtime environment architecture change.
 
 ## Tests and limits
 
-11 local source tests passed with the exact PR56 loader, pin, metadata,
+14 local source tests passed with the exact PR56 loader, pin, metadata,
 filesystem, licensing and snapshot modules in an isolated source fixture:
 four capacity cases, shell syntax, GNU Make recursive guard, PCRE2 fallback,
 pin and inherited paths rejection, controlled mount-target-mode materialization,
 reproducible identical snapshot and distinct fingerprints for changed
-capacity. Actual output paths, configure/link, archive extraction, producer
-deployment, controller recovery replay, rights review and runtime acceptance
-remain unobserved. Snapshot reproducibility test does not simulate a live
-controller resume. No full installed producer or native Host operations.
+capacity; actual materialization of each 25/7/14-stage boundary with the
+exact loader at effective 8/jobs-limit 2 verifies distinct selections, 52
+source inputs, no inherited rebuild and unchanged ordering. Synthetic
+successor manifests are not native generation records. The 120-second
+bounded LLVM resume finished 108/108 remaining llvm-config build commands
+(two jobs), reporting 21.1.6 / X86 / YES; no complete shared LLVM or pinned
+Mesa shared-driver link claim. Hosted Xvnc help confirmed exact options.
+Applying the exact CC policy commands to its previously installed upstream
+configuration changed only the commented no-remote-resize directive. Prior
+hosted builds and notice checks remain as recorded; no RFB/X11 runtime,
+producer deployment, controller recovery replay or live acceptance claim. Snapshot reproducibility does not simulate a live controller resume. No full installed producer or native Host operations.
