@@ -130,12 +130,34 @@ class CurrentSelection:
             _fail("current installation summary schema or architecture differs")
         _hex(summary["selection_sha256"])
         record=summary["installation_record"]
-        if set(record)!={"path","sha256","record_id","host_identity_reference",
-                         "host_public_fingerprint","state_identity_reference"}:
+        record_keys={"path","sha256","record_id","host_identity_reference",
+                     "host_public_fingerprint","state_identity_reference"}
+        # Host-install's identity and local_installation observers add one
+        # explicit binding field. Keep the legacy reference schema as well;
+        # the complete summary bytes remain bound to the approved descriptor.
+        if (not isinstance(record,dict) or
+                set(record) not in (record_keys,record_keys|{"fresh_identity_binding_sha256"})):
             _fail("installation record reference differs")
         _hex(record["sha256"])
         if not isinstance(record["path"],str) or not Path(record["path"]).is_absolute():
             _fail("installation record path differs")
+        if any(not isinstance(record[k],str) or not record[k].strip()
+               for k in ("record_id","state_identity_reference")):
+            _fail("installation record identity differs")
+        host_ref=record["host_identity_reference"]
+        fingerprint=record["host_public_fingerprint"]
+        binding=record.get("fresh_identity_binding_sha256")
+        if host_ref is None or fingerprint is None:
+            # Local installation custody does not assert a Host identity.
+            if host_ref is not None or fingerprint is not None or binding is not None:
+                _fail("installation record identity binding differs")
+        else:
+            if any(not isinstance(v,str) or not v.strip() for v in (host_ref,fingerprint)):
+                _fail("installation record identity binding differs")
+            # The independently invoked Host-install verifier, not this
+            # read-only consumer, attests the actual identity binding.
+            if binding is not None:
+                _hex(binding)
         for ref in summary["reports"].values():
             if (set(ref)!={"path","sha256","size"} or not isinstance(ref["path"],str)
                     or not Path(ref["path"]).is_absolute() or type(ref["size"]) is not int or ref["size"]<1):

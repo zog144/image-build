@@ -123,13 +123,8 @@ def chroot(root,*argv):
                "--groups=",root,*argv)
 
 
-@pytest.mark.parametrize("mode",["strict","trusted-historical","filesystem-only"])
-def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch,mode):
-    trusted_historical=mode=="trusted-historical"
-    filesystem_only=mode=="filesystem-only"
-    if os.environ.get("ZOG_REAL_COMPILER_FIXTURE")!="1":
-        pytest.skip("explicit disposable hosted chroot fixture only")
-    assert run("sudo","-n","true")==""
+def real_compiler_origin(tmp_path):
+    """Reuse the complete actual hosted C compiler selection in adoption tests."""
     base=tmp_path/"toolchain";base.mkdir()
     cc1=actual_toolchain(base)
     s=Scenario(tmp_path/"origin")
@@ -144,6 +139,17 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                          provenance=s.provenance,runner=BoxControlRunner(execute=origin_execute),
                          integrity_policy=DEVELOPMENT)
     a=s.builder.ensure(["fixture"],toolchain=promoted_fixture(s))
+    return s,a,cc1
+
+
+@pytest.mark.parametrize("mode",["strict","trusted-historical","filesystem-only"])
+def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_path,monkeypatch,mode):
+    trusted_historical=mode=="trusted-historical"
+    filesystem_only=mode=="filesystem-only"
+    if os.environ.get("ZOG_REAL_COMPILER_FIXTURE")!="1":
+        pytest.skip("explicit disposable hosted chroot fixture only")
+    assert run("sudo","-n","true")==""
+    s,a,cc1=real_compiler_origin(tmp_path)
     # Transfer exactly A, not the original retained per-package output tree.
     envelope=tmp_path/"transfer"
     state=tmp_path/"destination/state";state.mkdir(parents=True)
@@ -309,9 +315,10 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                                 evidence_sha256=hashlib.sha256(evidence.read_bytes()).hexdigest()))
     protected=None
     if filesystem_only:
-        from test_portable_authority import material
+        from test_portable_authority import material, LOCAL_RECORD
         from zog.image_build import portable_authority
-        _,_,_,approval,selector,current_path=material(tmp_path,prepared_fixture=(importer,a,descriptor,opts))
+        _,_,_,approval,selector,current_path=material(tmp_path,prepared_fixture=(importer,a,descriptor,opts),
+                                                           record_updates=LOCAL_RECORD)
         opts=dict(opts,installation=selector["installation"])
         # Actual selector consumer and phase/byte validation; only protected
         # file custody is injected for this disposable fixture.

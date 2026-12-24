@@ -1,9 +1,9 @@
 name: Useful compiler descendant
 on:
   push:
-    branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218]
+    branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218, regular/installation-record-compatibility-20261224]
   pull_request:
-    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218]
+    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218]
 permissions:
   contents: read
 jobs:
@@ -47,6 +47,12 @@ jobs:
           ref: 1f07e83dbd80dacb9bed0d6494c697375f0e26cd
           path: companions/graphics-pin
           persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/host-install
+          ref: 694687ab25f754d6c9c32a23bdbe5cb420b580c0
+          path: companions/host-install
+          persist-credentials: false
       - run: |
           mkdir -p .ci-deps/zog
           for item in "$GITHUB_WORKSPACE"/companions/zog/src/zog/*; do
@@ -65,7 +71,8 @@ jobs:
           echo "ZOG_PORTABLE_WHEEL_TARGET=$RUNNER_TEMP/portable-installed" >> "$GITHUB_ENV"
       - name: Verify useful compiler descendant and exact XCB graph
         run: |
-          export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
+          export PYTHONPATH="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/companions/host-install/src:$GITHUB_WORKSPACE/.ci-deps"
+          export ZOG_HOST_INSTALL_SOURCE="$GITHUB_WORKSPACE/companions/host-install/src"
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
           export ZOG_REAL_COMPILER_FIXTURE=1
           python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py tests/test_portable_authority.py
