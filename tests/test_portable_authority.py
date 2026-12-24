@@ -126,7 +126,9 @@ def test_protected_pending_and_current_phase_and_drift(tmp_path,monkeypatch,reco
     changed=json.loads(raw)
     changed["installation_record"]["record_id"]="00000000-0000-4000-8000-000000000002"
     evidence.write_text(json.dumps(changed))
-    with pytest.raises(ImageBuildError,match="digest differs"):
+    with pytest.raises(ImageBuildError,match="protected file digest differs"):
+        selected.recheck(phase="current")
+    with pytest.raises(ImageBuildError,match="destination installation evidence changed"):
         builder(selected)._select(target)
     evidence.write_bytes(raw)
     Path(selector["controller_config"]["path"]).write_text("{}")
@@ -161,11 +163,10 @@ def prepared_filesystem(tmp_path):
     from zog.image_build import filesystem_transfer
     from zog.image_build.compiler_baseline import stage
     from zog.image_build.provenance import Provenance
-    from test_portable_generation import make_transfer, OWNER, SCOPE
-    origin,source,old_metadata,_,_=make_transfer(
-        tmp_path,DEVELOPMENT,ordinary=True,compiler_fixture=True)
+    from test_portable_generation import OWNER, SCOPE
+    from test_compiler_extension import real_compiler_origin
+    origin,source=real_compiler_origin(tmp_path)
     shutil.rmtree(origin.provenance.root)
-    shutil.rmtree(old_metadata)
     envelope=tmp_path/"filesystem-metadata"
     stream=io.BytesIO()
     transfer=filesystem_transfer.export(origin.builder.state,source.generation,envelope,stream,source_owner=OWNER)
