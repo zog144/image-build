@@ -309,9 +309,10 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                                 evidence_sha256=hashlib.sha256(evidence.read_bytes()).hexdigest()))
     protected=None
     if filesystem_only:
-        from test_portable_authority import material
+        from test_portable_authority import material, LOCAL_RECORD
         from zog.image_build import portable_authority
-        _,_,_,approval,selector,current_path=material(tmp_path,prepared_fixture=(importer,a,descriptor,opts))
+        _,_,_,approval,selector,current_path=material(tmp_path,prepared_fixture=(importer,a,descriptor,opts),
+                                                           record_updates=LOCAL_RECORD)
         opts=dict(opts,installation=selector["installation"])
         # Actual selector consumer and phase/byte validation; only protected
         # file custody is injected for this disposable fixture.
