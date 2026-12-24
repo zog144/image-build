@@ -24,7 +24,44 @@ LOCAL_RECORD = dict(host_identity_reference=None,host_public_fingerprint=None,
                     fresh_identity_binding_sha256=None)
 
 
-def material(tmp_path,protected_dir=None,*,prepared_fixture=None,record_updates=None,record_omit=()):
+def producer_local_record(write,installed,installation,owner):
+    """Call exact pinned Host-install local_installation, with controlled readbacks.
+
+    The fixture stands in for independently protected native record/STATE reads,
+    never for the producer's record construction or the consumer's validation.
+    """
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    from zog.host_install import compiler_installation_evidence as observer, state_inspect
+    assert Path(observer.__file__).resolve().is_relative_to(
+        Path(os.environ["ZOG_HOST_INSTALL_SOURCE"]).resolve())
+    selection=dict(installation_id=installation["installation_id"],owner_selection=owner)
+    volume="fixture-state-volume"
+    association=write("state-association.json",dict(schema=1,
+        installation_id=installation["installation_id"],state_volume_id=volume,owner_selection=owner))
+    record_ref=dict(path="/etc/zog/host-install/installation.json",sha256=installed["sha256"])
+    # Preserve the native producer's canonical record name but use only
+    # explicitly selected disposable fixture bytes, never real /etc STATE.
+    def readback(ref):
+        assert ref in (record_ref,association)
+        selected=installed if ref==record_ref else association
+        raw=Path(selected["path"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest()==ref["sha256"]
+        return raw,dict(ref)
+    bundle=dict(installation=installation,bootstrap={"state":{"state_volume_id":volume}})
+    observation=SimpleNamespace(bundle=bundle,recheck=lambda:None)
+    cfg=dict(record=record_ref,host_reference=None,state_reference=association)
+    with patch.object(observer,"bound",side_effect=readback), \
+            patch.object(state_inspect,"inspect_live",return_value=nullcontext(observation)):
+        record,details=observer.local_installation(cfg,selection)
+    assert details["scope"]=="local-installation-only"
+    assert {k:record[k] for k in LOCAL_RECORD}==LOCAL_RECORD
+    print("PINNED_HOST_INSTALL_LOCAL_RECORD",json.dumps(sorted(record)))
+    return record,details
+
+
+def material(tmp_path,protected_dir=None,*,prepared_fixture=None,record_updates=None,record_omit=(),
+             producer_local=False):
     b,source,transfer,opts=prepared(tmp_path) if prepared_fixture is None else prepared_fixture
     op,target=paths(b,source.generation)
     subject=inspect_adoption(b,source.generation,**opts)
@@ -43,16 +80,30 @@ def material(tmp_path,protected_dir=None,*,prepared_fixture=None,record_updates=
         return dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     reports={}
     for role in ("accounts","storage","runtime","services","journal","identity","fence"):
+        if producer_local and role=="identity":
+            continue
         ref=write(role+".json",{"fixture":role})
         reports[role]=dict(ref,size=Path(ref["path"]).stat().st_size)
-    installed=write("installed-record.json",{"fixture":"installed"})
-    record=dict(installed,record_id="00000000-0000-4000-8000-000000000001",
-                host_identity_reference="/run/host-install/identity-consumed.json",
-                host_public_fingerprint="2"*64,state_identity_reference="/etc/zog/compiler-state.json")
-    if record_updates is not None:
-        record.update(record_updates)
-    for key in record_omit:
-        del record[key]
+    installation=dict(record_id="00000000-0000-4000-8000-000000000001",
+                      installation_id="installation-selected")
+    installed=write("installed-record.json",installation)
+    owner=dict(project_path=str(b.state.parent),state_path=str(b.state),
+        project_owner=list(opts["destination_owner"]),controller_peer=list(opts["controller_peer"]),
+        state_backing=dict(backend="root-directory",filesystem_uuid="fixture",partition_uuid="fixture",
+                           device_identity="fixture",mount_path="/",mount_root="/"))
+    if producer_local:
+        assert record_updates is None and not record_omit
+        record,details=producer_local_record(write,installed,installation,owner)
+        ref=write("identity.json",details)
+        reports["identity"]=dict(ref,size=Path(ref["path"]).stat().st_size)
+    else:
+        record=dict(installed,record_id=installation["record_id"],
+                    host_identity_reference="/run/host-install/identity-consumed.json",
+                    host_public_fingerprint="2"*64,state_identity_reference="/etc/zog/compiler-state.json")
+        if record_updates is not None:
+            record.update(record_updates)
+        for key in record_omit:
+            del record[key]
     summary=dict(schema=1,kind="zog-compiler-destination-installation-evidence-v1",
                  observed_at=int(time.time()),architecture=platform.machine(),selection_sha256="1"*64,
                  installation_record=record,
@@ -60,10 +111,7 @@ def material(tmp_path,protected_dir=None,*,prepared_fixture=None,record_updates=
                  purpose="ordinary-compiler-input",result="observed-matches-selected-installation",
                  boot_id=authority._boot(),execution_authorized=False,grant_authorized=False,
                  native_compiler_accepted=False,
-                 owner_selection=dict(project_path=str(b.state.parent),state_path=str(b.state),
-                    project_owner=opts["destination_owner"],controller_peer=opts["controller_peer"],
-                    state_backing=dict(backend="root-directory",filesystem_uuid="fixture",partition_uuid="fixture",
-                                       device_identity="fixture",mount_path="/",mount_root="/")),
+                 owner_selection=owner,
                  backing={k:subject["backing"][k] for k in ("project","state")},
                  reports=reports)
     ref=write("installation.json",summary)
@@ -206,7 +254,7 @@ def test_installed_cli_consumes_root_owned_current_selector(tmp_path,filesystem_
     subprocess.run(["sudo","install","-d","-o","root","-g","root","-m","0755",str(protected)],check=True)
     b,source,target,approval,selector,current=material(tmp_path,protected,
         prepared_fixture=prepared_filesystem(tmp_path) if filesystem_only else None,
-        record_updates=LOCAL_RECORD if filesystem_only else None)
+        producer_local=filesystem_only)
     if filesystem_only:
         assert approval["subject"]["mode"]=="filesystem-only"
         assert approval["subject"]["baseline"]["historical_production"]=="unverified"
