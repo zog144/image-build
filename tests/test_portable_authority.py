@@ -213,7 +213,7 @@ def prepared_filesystem(tmp_path):
     from zog.image_build.provenance import Provenance
     from test_portable_generation import OWNER, SCOPE
     from test_compiler_extension import real_compiler_origin
-    origin,source=real_compiler_origin(tmp_path)
+    origin,source,_=real_compiler_origin(tmp_path)
     shutil.rmtree(origin.provenance.root)
     envelope=tmp_path/"filesystem-metadata"
     stream=io.BytesIO()

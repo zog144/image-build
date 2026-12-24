@@ -139,7 +139,7 @@ def real_compiler_origin(tmp_path):
                          provenance=s.provenance,runner=BoxControlRunner(execute=origin_execute),
                          integrity_policy=DEVELOPMENT)
     a=s.builder.ensure(["fixture"],toolchain=promoted_fixture(s))
-    return s,a
+    return s,a,cc1
 
 
 @pytest.mark.parametrize("mode",["strict","trusted-historical","filesystem-only"])
@@ -149,7 +149,7 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     if os.environ.get("ZOG_REAL_COMPILER_FIXTURE")!="1":
         pytest.skip("explicit disposable hosted chroot fixture only")
     assert run("sudo","-n","true")==""
-    s,a=real_compiler_origin(tmp_path)
+    s,a,cc1=real_compiler_origin(tmp_path)
     # Transfer exactly A, not the original retained per-package output tree.
     envelope=tmp_path/"transfer"
     state=tmp_path/"destination/state";state.mkdir(parents=True)
