@@ -14,6 +14,9 @@
            'cd upstream/xcb-proto-1.17.0\n'
            'make check\n'
            "PYTHONPATH=. python3 - <<'EOF'\n"
+           'import __main__\n'
+           'from collections import defaultdict\n'
+           '__main__.output = defaultdict(int)\n'
            'import pathlib,xml.etree.ElementTree as ET\n'
            'import xcbgen.state\n'
            "paths=list(pathlib.Path('src').glob('*.xml')); assert len(paths)>20\n"
