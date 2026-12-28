@@ -10,7 +10,47 @@ from zog.image_build.pins import load, snapshot
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "project"
 PIN = PROJECT / "pins" / "2026-10-01" / "commit-pin.py"
-PIN_SHA256 = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
+PIN_SHA256 = "64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e"
+# Exact source mappings reconciled from PR57; executable recipes remain in
+# its reviewed source checkout until independently integrated.
+GRAPHICAL_PENDING = {
+    "basic-font/stages/final",
+    "bdftopcf/stages/final",
+    "cairo/stages/final",
+    "fribidi/stages/final",
+    "glib/stages/final",
+    "harfbuzz/stages/final",
+    "i3/stages/final",
+    "libXaw/stages/final",
+    "libXft/stages/final",
+    "libXmu/stages/final",
+    "libXpm/stages/final",
+    "libXrender/stages/final",
+    "libXxf86vm/stages/final",
+    "libdrm/stages/final",
+    "libev/stages/final",
+    "libjpeg-turbo/stages/final",
+    "libxkbcommon/stages/final",
+    "libxshmfence/stages/final",
+    "llvm/stages/final",
+    "luit/stages/final",
+    "mako/stages/final",
+    "mesa-demos/stages/final",
+    "mesa/stages/final",
+    "mkfontscale/stages/final",
+    "pango/stages/final",
+    "pixman/stages/final",
+    "pyyaml/stages/final",
+    "startup-notification/stages/final",
+    "terminus/stages/final",
+    "turbovnc/stages/final",
+    "xcb-util-cursor/stages/final",
+    "xcb-util-renderutil/stages/final",
+    "xkbcomp/stages/final",
+    "xkeyboard-config/stages/final",
+    "xterm/stages/final",
+    "yajl/stages/final",
+}
 GRAPHICAL_CATALOGUE_ONLY = {
     "agreety",
     "firefox-esr",
@@ -43,8 +83,8 @@ def test_restored_october_pin_has_exact_reviewed_bytes_and_current_selection():
     pin = load(PIN)
     assert pin["date"] == "2026-10-01"
     assert pin["corrected_on"] == "2026-10-20"
-    assert len(pin["packages"]) == 133
-    assert sum(len(row.get("recipes", {})) for row in pin["packages"].values()) == 139
+    assert len(pin["packages"]) == 167
+    assert sum(len(row.get("recipes", {})) for row in pin["packages"].values()) == 175
 
 
 def test_every_current_stage_recipe_is_monthly_pinned_or_exact_catalogue_source():
@@ -81,7 +121,8 @@ def test_every_current_stage_recipe_is_monthly_pinned_or_exact_catalogue_source(
         for row in pin["packages"].values()
         for key in row.get("recipes", {})
     }
-    assert pinned == observed
+    assert GRAPHICAL_PENDING <= pinned
+    assert pinned == observed | GRAPHICAL_PENDING
     assert late == {"shadow/stages/login", "build-environment/stages/pyelftools"}
 
 
@@ -94,7 +135,12 @@ def test_catalogue_only_graphical_sources_are_pinned_without_executable_recipes(
     assert set(top_level_sources) == GRAPHICAL_CATALOGUE_ONLY
     for name, sources in top_level_sources.items():
         row = pin["packages"][name]
-        assert row["recipes"] == {}
+        key = f"{name}/stages/final"
+        if key in GRAPHICAL_PENDING:
+            assert set(row["recipes"]) == {key}
+            assert row["recipes"][key] == [{**sources[0], "destination": "upstream"}]
+        else:
+            assert row["recipes"] == {}
         assert row["status"].startswith("catalogue-only-source-pin;")
         assert row["license_scope"]
         assert row["source"] == {

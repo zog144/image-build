@@ -60,7 +60,7 @@ REQUIRED_ROOT = [
 ]
 LICENSE_EXP = b"BSD-3-Clause OR GPL-3.0-only"
 APPROVED_MONTHLY_PINS = {
-    "2026-10-01": "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36",
+    "2026-10-01": "64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e",
 }
 
 

@@ -4,7 +4,7 @@
   "date": "2026-10-01",
   "recorded_on": "2026-10-02",
   "policy": "Monthly reviewed source pins. No moving master resolution during normal builds.",
-  "review_status": "Reviewed public-source correction: preserve all 139 retained stage recipe keys, bind five changed public recipe source sets, and add seven catalogue-only graphical source plans without executable stage recipes.",
+  "review_status": "Reviewed public-source correction: preserve all 139 retained stage recipe keys, bind five changed public recipe source sets, and add seven catalogue-only graphical source plans without executable stage recipes. Additive graphical source reconciliation 2026-12-28: retain prior source identities and recipe mappings; add 36 reviewed stage source lists from PR57 for this same October version; native build acceptance pending.",
   "packages": {
     "acl": {
       "version": "2.4.0",
@@ -945,7 +945,16 @@
       "status": "catalogue-only-source-pin; source-pinned-application-plan",
       "license_scope": "BSD-3-Clause primary; dependency notices pending",
       "recorded_on": "2026-10-20",
-      "recipes": {},
+      "recipes": {
+        "i3/stages/final": [
+          {
+            "url": "https://i3wm.org/downloads/i3-4.25.1.tar.xz",
+            "sha256": "4a742bbe81b9e5ee6057f42a8e3c691d88894e93f1a5d81fe239128512ac05c0",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
     },
     "iproute2": {
       "version": "7.1.0",
@@ -5803,7 +5812,16 @@
       "status": "catalogue-only-source-pin; source-pinned-follow-on-plan",
       "license_scope": "GPL-2.0-family primary plus bundled component review pending",
       "recorded_on": "2026-10-20",
-      "recipes": {},
+      "recipes": {
+        "turbovnc/stages/final": [
+          {
+            "url": "https://github.com/TurboVNC/turbovnc/releases/download/3.3.1/turbovnc-3.3.1.tar.gz",
+            "sha256": "9be0a0764d89f1a234cad7775ea142a01c0efe198523456899883bd6466691da",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
     },
     "tzdata": {
       "version": "2026d",
@@ -6085,6 +6103,698 @@
           {
             "url": "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
             "sha256": "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "basic-font": {
+      "version": "1.1.3",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/font/font-misc-misc-1.1.3.tar.xz",
+        "sha256": "79abe361f58bb21ade9f565898e486300ce1cc621d5285bec26e14b6a8618fed",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "basic-font/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/font/font-misc-misc-1.1.3.tar.xz",
+            "sha256": "79abe361f58bb21ade9f565898e486300ce1cc621d5285bec26e14b6a8618fed",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "bdftopcf": {
+      "version": "1.1.2",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/util/bdftopcf-1.1.2.tar.xz",
+        "sha256": "bc60be5904330faaa3ddd2aed7874bee2f29e4387c245d6787552f067eb0523a",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "bdftopcf/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/util/bdftopcf-1.1.2.tar.xz",
+            "sha256": "bc60be5904330faaa3ddd2aed7874bee2f29e4387c245d6787552f067eb0523a",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "cairo": {
+      "version": "1.18.4",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://cairographics.org/releases/cairo-1.18.4.tar.xz",
+        "sha256": "445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "cairo/stages/final": [
+          {
+            "url": "https://cairographics.org/releases/cairo-1.18.4.tar.xz",
+            "sha256": "445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "fribidi": {
+      "version": "1.0.16",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz",
+        "sha256": "1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "fribidi/stages/final": [
+          {
+            "url": "https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz",
+            "sha256": "1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "glib": {
+      "version": "2.86.5",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://download.gnome.org/sources/glib/2.86/glib-2.86.5.tar.xz",
+        "sha256": "ce85a947bb8b3c0204dbeff79aec39bcb46371c6fafb64ba5b8726c71e038d5f",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "glib/stages/final": [
+          {
+            "url": "https://download.gnome.org/sources/glib/2.86/glib-2.86.5.tar.xz",
+            "sha256": "ce85a947bb8b3c0204dbeff79aec39bcb46371c6fafb64ba5b8726c71e038d5f",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "harfbuzz": {
+      "version": "11.5.0",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://github.com/harfbuzz/harfbuzz/releases/download/11.5.0/harfbuzz-11.5.0.tar.xz",
+        "sha256": "2d30ba45c4c8ec4de661a1002b4f88d0841ff1a3087f34629275f5436d722109",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "harfbuzz/stages/final": [
+          {
+            "url": "https://github.com/harfbuzz/harfbuzz/releases/download/11.5.0/harfbuzz-11.5.0.tar.xz",
+            "sha256": "2d30ba45c4c8ec4de661a1002b4f88d0841ff1a3087f34629275f5436d722109",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libXaw": {
+      "version": "1.0.16",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/lib/libXaw-1.0.16.tar.xz",
+        "sha256": "731d572b54c708f81e197a6afa8016918e2e06dfd3025e066ca642a5b8c39c8f",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libXaw/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/lib/libXaw-1.0.16.tar.xz",
+            "sha256": "731d572b54c708f81e197a6afa8016918e2e06dfd3025e066ca642a5b8c39c8f",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libXft": {
+      "version": "2.3.9",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/lib/libXft-2.3.9.tar.xz",
+        "sha256": "60a25b78945ed6932635b3bb1899a517d31df7456e69867ffba27f89ff3976f5",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libXft/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/lib/libXft-2.3.9.tar.xz",
+            "sha256": "60a25b78945ed6932635b3bb1899a517d31df7456e69867ffba27f89ff3976f5",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libXmu": {
+      "version": "1.2.1",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/lib/libXmu-1.2.1.tar.xz",
+        "sha256": "fcb27793248a39e5fcc5b9c4aec40cc0734b3ca76aac3d7d1c264e7f7e14e8b2",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libXmu/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/lib/libXmu-1.2.1.tar.xz",
+            "sha256": "fcb27793248a39e5fcc5b9c4aec40cc0734b3ca76aac3d7d1c264e7f7e14e8b2",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libXpm": {
+      "version": "3.5.17",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/lib/libXpm-3.5.17.tar.xz",
+        "sha256": "64b31f81019e7d388c822b0b28af8d51c4622b83f1f0cb6fa3fc95e271226e43",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libXpm/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/lib/libXpm-3.5.17.tar.xz",
+            "sha256": "64b31f81019e7d388c822b0b28af8d51c4622b83f1f0cb6fa3fc95e271226e43",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libXrender": {
+      "version": "0.9.12",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/lib/libXrender-0.9.12.tar.xz",
+        "sha256": "b832128da48b39c8d608224481743403ad1691bf4e554e4be9c174df171d1b97",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libXrender/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/lib/libXrender-0.9.12.tar.xz",
+            "sha256": "b832128da48b39c8d608224481743403ad1691bf4e554e4be9c174df171d1b97",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libXxf86vm": {
+      "version": "1.1.7",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://xorg.freedesktop.org/archive/individual/lib/libXxf86vm-1.1.7.tar.xz",
+        "sha256": "ae50c0f669e0af5a67cc4cd0f54f21d64a64d2660af883e80e95d3fe51b945d8",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libXxf86vm/stages/final": [
+          {
+            "url": "https://xorg.freedesktop.org/archive/individual/lib/libXxf86vm-1.1.7.tar.xz",
+            "sha256": "ae50c0f669e0af5a67cc4cd0f54f21d64a64d2660af883e80e95d3fe51b945d8",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libdrm": {
+      "version": "2.4.128",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://dri.freedesktop.org/libdrm/libdrm-2.4.128.tar.xz",
+        "sha256": "3bb35db8700c2a0b569f2c6729a53f5495786856b310854c8de57782a22bddac",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libdrm/stages/final": [
+          {
+            "url": "https://dri.freedesktop.org/libdrm/libdrm-2.4.128.tar.xz",
+            "sha256": "3bb35db8700c2a0b569f2c6729a53f5495786856b310854c8de57782a22bddac",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libev": {
+      "version": "4.33",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://mirrors.omnios.org/libev/libev-4.33.tar.gz",
+        "sha256": "507eb7b8d1015fbec5b935f34ebed15bf346bed04a11ab82b8eee848c4205aea",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libev/stages/final": [
+          {
+            "url": "https://mirrors.omnios.org/libev/libev-4.33.tar.gz",
+            "sha256": "507eb7b8d1015fbec5b935f34ebed15bf346bed04a11ab82b8eee848c4205aea",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libjpeg-turbo": {
+      "version": "3.2.0",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.0/libjpeg-turbo-3.2.0.tar.gz",
+        "sha256": "6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libjpeg-turbo/stages/final": [
+          {
+            "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.0/libjpeg-turbo-3.2.0.tar.gz",
+            "sha256": "6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libxkbcommon": {
+      "version": "1.13.2",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://github.com/lfs-book/libxkbcommon/archive/refs/tags/v1.13.2.tar.gz",
+        "sha256": "e5d5eff0ea09d82c44a96aec75c719b6969fdc602da82e6b1c9aa74cac5fd488",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libxkbcommon/stages/final": [
+          {
+            "url": "https://github.com/lfs-book/libxkbcommon/archive/refs/tags/v1.13.2.tar.gz",
+            "sha256": "e5d5eff0ea09d82c44a96aec75c719b6969fdc602da82e6b1c9aa74cac5fd488",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "libxshmfence": {
+      "version": "1.3.3",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://xorg.freedesktop.org/archive/individual/lib/libxshmfence-1.3.3.tar.xz",
+        "sha256": "d4a4df096aba96fea02c029ee3a44e11a47eb7f7213c1a729be83e85ec3fde10",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "libxshmfence/stages/final": [
+          {
+            "url": "https://xorg.freedesktop.org/archive/individual/lib/libxshmfence-1.3.3.tar.xz",
+            "sha256": "d4a4df096aba96fea02c029ee3a44e11a47eb7f7213c1a729be83e85ec3fde10",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "llvm": {
+      "version": "21.1.6",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.6/llvm-21.1.6.src.tar.xz",
+        "sha256": "908bce97be0275943414b45af2e2b20e8f6d5d9266fdc120bd59f096ebc547ad",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "llvm/stages/final": [
+          {
+            "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.6/llvm-21.1.6.src.tar.xz",
+            "sha256": "908bce97be0275943414b45af2e2b20e8f6d5d9266fdc120bd59f096ebc547ad",
+            "destination": "upstream",
+            "archive": True,
+          },
+          {
+            "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.6/cmake-21.1.6.src.tar.xz",
+            "sha256": "e364f135fa14c343d70cac96f577f44e8e20bf026682f647f8c3c5687a0bebd1",
+            "destination": "cmake-input",
+            "archive": True,
+          },
+          {
+            "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.6/third-party-21.1.6.src.tar.xz",
+            "sha256": "8d09dc219cdb3da7dafd2161836aacdd6e02c1a113498ab5f37688599406dc8a",
+            "destination": "third-party-input",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "luit": {
+      "version": "1.1.1",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/app/luit-1.1.1.tar.bz2",
+        "sha256": "30b0e787cb07a0f504b70f1d6123930522111ce9d4276f6683a69b322b49c636",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "luit/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/app/luit-1.1.1.tar.bz2",
+            "sha256": "30b0e787cb07a0f504b70f1d6123930522111ce9d4276f6683a69b322b49c636",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "mako": {
+      "version": "1.4.3",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/5a/09/e07c4b5579a79f4b16f8d4f29f6c54514ac787c4ad506b8c4f28a0e6b0bf/mako-1.4.3.tar.gz",
+        "sha256": "cd6537fe88d5fec315c55c2f8529bc4ce7a9a352ad7db3eeaa6a66e2dd4ec37a",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "mako/stages/final": [
+          {
+            "url": "https://files.pythonhosted.org/packages/5a/09/e07c4b5579a79f4b16f8d4f29f6c54514ac787c4ad506b8c4f28a0e6b0bf/mako-1.4.3.tar.gz",
+            "sha256": "cd6537fe88d5fec315c55c2f8529bc4ce7a9a352ad7db3eeaa6a66e2dd4ec37a",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "mesa": {
+      "version": "25.3.0",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://archive.mesa3d.org/mesa-25.3.0.tar.xz",
+        "sha256": "0fd54fea7dbbddb154df05ac752b18621f26d97e27863db3be951417c6abe8ae",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "mesa/stages/final": [
+          {
+            "url": "https://archive.mesa3d.org/mesa-25.3.0.tar.xz",
+            "sha256": "0fd54fea7dbbddb154df05ac752b18621f26d97e27863db3be951417c6abe8ae",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "mesa-demos": {
+      "version": "9.0.0",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://archive.mesa3d.org/demos/mesa-demos-9.0.0.tar.xz",
+        "sha256": "3046a3d26a7b051af7ebdd257a5f23bfeb160cad6ed952329cdff1e9f1ed496b",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "mesa-demos/stages/final": [
+          {
+            "url": "https://archive.mesa3d.org/demos/mesa-demos-9.0.0.tar.xz",
+            "sha256": "3046a3d26a7b051af7ebdd257a5f23bfeb160cad6ed952329cdff1e9f1ed496b",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "mkfontscale": {
+      "version": "1.2.3",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/app/mkfontscale-1.2.3.tar.xz",
+        "sha256": "2921cdc344f1acee04bcd6ea1e29565c1308263006e134a9ee38cf9c9d6fe75e",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "mkfontscale/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/app/mkfontscale-1.2.3.tar.xz",
+            "sha256": "2921cdc344f1acee04bcd6ea1e29565c1308263006e134a9ee38cf9c9d6fe75e",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "pango": {
+      "version": "1.56.4",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://download.gnome.org/sources/pango/1.56/pango-1.56.4.tar.xz",
+        "sha256": "17065e2fcc5f5a5bdbffc884c956bfc7c451a96e8c4fb2f8ad837c6413cb5a01",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "pango/stages/final": [
+          {
+            "url": "https://download.gnome.org/sources/pango/1.56/pango-1.56.4.tar.xz",
+            "sha256": "17065e2fcc5f5a5bdbffc884c956bfc7c451a96e8c4fb2f8ad837c6413cb5a01",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "pixman": {
+      "version": "0.46.4",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://cairographics.org/releases/pixman-0.46.4.tar.xz",
+        "sha256": "a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "pixman/stages/final": [
+          {
+            "url": "https://cairographics.org/releases/pixman-0.46.4.tar.xz",
+            "sha256": "a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "pyyaml": {
+      "version": "6.0.3",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://files.pythonhosted.org/packages/05/8e/961c0007c59b8dd7729d542c61a4d537767a59645b82a0b521206e1e25c2/pyyaml-6.0.3.tar.gz",
+        "sha256": "d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "pyyaml/stages/final": [
+          {
+            "url": "https://files.pythonhosted.org/packages/05/8e/961c0007c59b8dd7729d542c61a4d537767a59645b82a0b521206e1e25c2/pyyaml-6.0.3.tar.gz",
+            "sha256": "d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "startup-notification": {
+      "version": "0.12",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.freedesktop.org/software/startup-notification/releases/startup-notification-0.12.tar.gz",
+        "sha256": "3c391f7e930c583095045cd2d10eb73a64f085c7fde9d260f2652c7cb3cfbe4a",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "startup-notification/stages/final": [
+          {
+            "url": "https://www.freedesktop.org/software/startup-notification/releases/startup-notification-0.12.tar.gz",
+            "sha256": "3c391f7e930c583095045cd2d10eb73a64f085c7fde9d260f2652c7cb3cfbe4a",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "terminus": {
+      "version": "4.49.1",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://downloads.sourceforge.net/project/terminus-font/terminus-font-4.49/terminus-font-4.49.1.tar.gz",
+        "sha256": "d961c1b781627bf417f9b340693d64fc219e0113ad3a3af1a3424c7aa373ef79",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "terminus/stages/final": [
+          {
+            "url": "https://downloads.sourceforge.net/project/terminus-font/terminus-font-4.49/terminus-font-4.49.1.tar.gz",
+            "sha256": "d961c1b781627bf417f9b340693d64fc219e0113ad3a3af1a3424c7aa373ef79",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "xcb-util-cursor": {
+      "version": "0.1.6",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://xorg.freedesktop.org/archive/individual/lib/xcb-util-cursor-0.1.6.tar.xz",
+        "sha256": "fdeb8bd127873519be5cc70dcd0d3b5d33b667877200f9925a59fdcad8f7a933",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "xcb-util-cursor/stages/final": [
+          {
+            "url": "https://xorg.freedesktop.org/archive/individual/lib/xcb-util-cursor-0.1.6.tar.xz",
+            "sha256": "fdeb8bd127873519be5cc70dcd0d3b5d33b667877200f9925a59fdcad8f7a933",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "xcb-util-renderutil": {
+      "version": "0.3.10",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://xorg.freedesktop.org/archive/individual/lib/xcb-util-renderutil-0.3.10.tar.xz",
+        "sha256": "3e15d4f0e22d8ddbfbb9f5d77db43eacd7a304029bf25a6166cc63caa96d04ba",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "xcb-util-renderutil/stages/final": [
+          {
+            "url": "https://xorg.freedesktop.org/archive/individual/lib/xcb-util-renderutil-0.3.10.tar.xz",
+            "sha256": "3e15d4f0e22d8ddbfbb9f5d77db43eacd7a304029bf25a6166cc63caa96d04ba",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "xkbcomp": {
+      "version": "1.5.0",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://www.x.org/releases/individual/app/xkbcomp-1.5.0.tar.xz",
+        "sha256": "2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "xkbcomp/stages/final": [
+          {
+            "url": "https://www.x.org/releases/individual/app/xkbcomp-1.5.0.tar.xz",
+            "sha256": "2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "xkeyboard-config": {
+      "version": "2.48",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://xorg.freedesktop.org/archive/individual/data/xkeyboard-config/xkeyboard-config-2.48.tar.xz",
+        "sha256": "b77041324f0109f77161ee43743fe04baa485866af8460d31e476ad3f7648fd5",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "xkeyboard-config/stages/final": [
+          {
+            "url": "https://xorg.freedesktop.org/archive/individual/data/xkeyboard-config/xkeyboard-config-2.48.tar.xz",
+            "sha256": "b77041324f0109f77161ee43743fe04baa485866af8460d31e476ad3f7648fd5",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "xterm": {
+      "version": "412",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://invisible-island.net/archives/xterm/xterm-412.tgz",
+        "sha256": "b48bc780c1cbc14f6d89269f7e593712af6095876960d650be28b55e5dad65a6",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "xterm/stages/final": [
+          {
+            "url": "https://invisible-island.net/archives/xterm/xterm-412.tgz",
+            "sha256": "b48bc780c1cbc14f6d89269f7e593712af6095876960d650be28b55e5dad65a6",
+            "destination": "upstream",
+            "archive": True,
+          },
+        ],
+      },
+    },
+    "yajl": {
+      "version": "2.1.0",
+      "recorded_on": "2026-12-28",
+      "source": {
+        "url": "https://github.com/lloyd/yajl/archive/refs/tags/2.1.0.tar.gz",
+        "sha256": "3fb73364a5a30efe615046d07e6db9d09fd2b41c763c5f7d3bfb121cd5c5ac5a",
+      },
+      "upstream_revision": None,
+      "status": "reviewed-graphical-source-pin; native-build-acceptance-pending",
+      "recipes": {
+        "yajl/stages/final": [
+          {
+            "url": "https://github.com/lloyd/yajl/archive/refs/tags/2.1.0.tar.gz",
+            "sha256": "3fb73364a5a30efe615046d07e6db9d09fd2b41c763c5f7d3bfb121cd5c5ac5a",
             "destination": "upstream",
             "archive": True,
           },
