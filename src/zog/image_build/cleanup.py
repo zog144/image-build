@@ -1059,6 +1059,19 @@ def storage_guard(builder):
                                or row.get('process_cleanup_complete') is not True
                                or row.get('resources_released') is not True for row in jobs)):
                     raise ImageBuildError('active build resources; use supported lifecycle release first')
+                # Check the currently authoritative privileged footprints too;
+                # a stale local released row may not authorize deletion.
+                for rid in resources:
+                    remote = control.inspect_build_root(rid)
+                    if (remote.get('resource_id') != rid or remote.get('state') not in ('released','absent')
+                            or (remote['state']=='released' and
+                                remote.get('execution_identity') != {'uid':os.geteuid(),'gid':os.getegid()})):
+                        raise ImageBuildError(f'{rid}: protected build resource not released')
+                for rid in {row['request']['build_root_id'] for row in jobs} - set(resources):
+                    remote = control.systemd_transport.build_registration_status(
+                        project_root=control.project.path,resource_id=rid)
+                    if remote != {'resource_id':rid,'state':'absent'}:
+                        raise ImageBuildError(f'{rid}: protected build resource not absent')
                 from zog.box_control.shared_builds import SharedBuilds
                 from zog.box_control.shared_jobs import SharedJobs
                 from zog.box_control.runtime.reference import RuntimeReferenceStore
@@ -1067,11 +1080,12 @@ def storage_guard(builder):
                 groups = shared._groups(shared._records())
                 if any(not shared._closed(rows) for rows in groups.values()):
                     raise ImageBuildError('active shared root; use supported lifecycle release first')
-                for row in SharedJobs(control).records():
+                shared_jobs = SharedJobs(control).records()
+                for row in shared_jobs:
                     if (row.get('process_cleanup_complete') is not True
                             or row.get('resources_released') is not True):
                         raise ImageBuildError('active shared job; use supported lifecycle release first')
-                for rid in groups:
+                for rid in set(groups) | {row['shared_binding']['root_id'] for row in shared_jobs}:
                     shared.reclamation_status(rid)
                 refs = RuntimeReferenceStore(control.project.runtime_reference_file).load()
                 if any(ref.cleanup_pending or ref.state not in (
