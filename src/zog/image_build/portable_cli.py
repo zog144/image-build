@@ -51,8 +51,11 @@ def add_commands(sub):
     for name in ("generation-recover", "generation-retire"):
         p = sub.add_parser(name)
         p.add_argument("generation")
-        p.add_argument("--expected-transfer-id", required=True)
-        p.add_argument("--destination-owner", type=numeric_owner, required=True)
+        p.add_argument("--expected-transfer-id", required=name=="generation-recover")
+        p.add_argument("--destination-owner", type=numeric_owner, required=name=="generation-recover")
+        if name == "generation-retire":
+            p.add_argument("--published", action="store_true", help="retire physical published root, retaining generation metadata")
+            p.add_argument("--apply", action="store_true", help="apply published-root retirement (default inventory)")
     p = sub.add_parser("generation-stage-filesystem-baseline",
                        help="move verified filesystem receive staging into inactive baseline custody")
     p.add_argument("staging", type=Path)
@@ -74,7 +77,9 @@ def add_commands(sub):
     for name in ("generation-select", "generation-lineage"):
         p = sub.add_parser(name)
         p.add_argument("generation")
-    sub.add_parser("generation-retention")
+    p = sub.add_parser("generation-retention")
+    p.add_argument("--keep", type=int, help="retain newest N physical roots plus protected roots")
+    p.add_argument("--apply", action="store_true", help="apply explicit pruning (default inventory)")
 
 
 def _report(value, *, output=None):
@@ -126,9 +131,17 @@ def dispatch(builder, args):
                        expected_source=[args.source_host,args.source_project],
                        destination_owner=args.destination_owner)
     elif op in ("generation-recover","generation-retire"):
-        fn = recover_import if op == "generation-recover" else retire_import
-        result = fn(builder,args.generation,expected_id=args.expected_transfer_id,
-                    destination_owner=args.destination_owner)
+        if op == "generation-retire" and args.published:
+            if args.expected_transfer_id is not None or args.destination_owner is not None:
+                raise ImageBuildError("published retirement is distinct from incomplete-import retirement")
+            from .portable_retention import retire_generations
+            result = retire_generations(builder,generation=args.generation,apply=args.apply)
+        else:
+            if args.expected_transfer_id is None or args.destination_owner is None or getattr(args,"apply",False):
+                raise ImageBuildError("incomplete-import operation requires exact transfer and destination owner")
+            fn = recover_import if op == "generation-recover" else retire_import
+            result = fn(builder,args.generation,expected_id=args.expected_transfer_id,
+                        destination_owner=args.destination_owner)
     elif op == "generation-adoption-inspect":
         result = inspect_adoption(builder,args.generation,
                     expected_transfer_id=args.expected_transfer_id,
@@ -152,9 +165,14 @@ def dispatch(builder, args):
     elif op == "generation-lineage":
         result = inspect_compiler_lineage(builder,args.generation)
     elif op == "generation-retention":
-        from .portable_retention import protected_generations
-        with builder.locked():
-            result = dict(protected_generations=sorted(protected_generations(builder.state)))
+        from .portable_retention import protected_generations, retire_generations
+        if args.keep is not None:
+            result = retire_generations(builder,keep=args.keep,apply=args.apply)
+        else:
+            if args.apply:
+                raise ImageBuildError("generation-retention --apply requires --keep")
+            with builder.locked():
+                result = dict(protected_generations=sorted(protected_generations(builder.state)))
     else:
         raise ImageBuildError("unsupported portable generation operation")
     _report(result)

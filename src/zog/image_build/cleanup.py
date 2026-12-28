@@ -1,4 +1,4 @@
-"""Reclaim disposable workspaces; never remove outputs, generations or job evidence.
+"""Reclaim disposable workspaces, or explicitly delete inactive attempts.
 
 Callers hold the image-build lock. Durable intent precedes removal, so interrupted
 cleanup can be repeated. A package result remains the resume checkpoint.
@@ -9,7 +9,7 @@ import os
 import re
 import stat
 import tempfile
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from .errors import ImageBuildError
 from .filesystem import inventory, discard_staging, write_json, sync_directory, require_staging_path
@@ -109,11 +109,16 @@ def completed_workspaces(builder, *, apply=False):
             if record['status'] != 'complete':
                 report['retained'].append(str(path.parent))
                 continue
-            read_selection(base / 'generations' / record['generation'],integrity_policy=(record.get('policy') or {}).get('integrity_policy','full'))
+            from .portable_retention import root_retired
+            generation = base / 'generations' / record['generation']
+            if not root_retired(generation):
+                read_selection(generation,integrity_policy=(record.get('policy') or {}).get('integrity_policy','full'))
             for name in record['attempts'].values():
                 if Path(name).name != name or name in {'.', '..'}:
                     raise ImageBuildError('invalid attempt name')
                 attempt = base / 'attempts' / name
+                if not _present(attempt):
+                    continue
                 if json.loads((attempt / 'status.json').read_text())['status'] != 'complete':
                     raise ImageBuildError('completed pipeline has an incomplete attempt')
                 for package in sorted((attempt / 'packages').iterdir()):
@@ -835,9 +840,8 @@ def _abandoned_plans(builder, report, control, resources, jobs):
     for name in ('generations','sources','package-artifacts','build-record','publication','pipelines'):
         if _present(base/name):
             _protected(base/name,'shared immutable store or retained publication/evidence',report)
-    for name, record in owners.items():
-        if record.get('status') == 'released' and record.get('released') is True and not _present(attempts/name):
-            raise ImageBuildError(f'missing released attempt: {attempts/name}')
+    # Missing terminal attempt directories were explicitly discarded; there
+    # is no workspace to reconcile and controller custody is independent.
     for attempt in _directories(attempts):
         record = owners.get(attempt.name)
         if not record or record.get('status') != 'released' or record.get('released') is not True:
@@ -954,7 +958,7 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
                 return report
             _owned(base)
             owners = _pipeline_records(base)
-            has_abandoned = any(r.get('status') == 'released' and r.get('released') is True for r in owners.values())
+            has_abandoned = any(r.get('status') == 'released' and r.get('released') is True and _present(base/'attempts'/name) for name,r in owners.items())
             control = getattr(getattr(builder.runner,'execute',None),'control',None) if has_abandoned else None
             if has_abandoned and control is None and any(
                     _present(builder.state/name) and any((builder.state/name).iterdir())
@@ -1022,18 +1026,138 @@ def abandoned_workspaces(builder, *, apply=False, locked=False):
     return report
 
 
+@contextmanager
+def storage_guard(builder):
+    """Existing Project/Box lock order; require actual controller quiescence.
+
+    The owner must exclude external privileged and runtime/grant writers, as
+    for the existing cleanup contract. No historical attempt receipt is used
+    to determine whether a directory still owns a live resource.
+    """
+    validate_cleanup_mounts(builder.state)
+    with builder.locked():
+        validate_cleanup_mounts(builder.state)
+        control = getattr(getattr(builder.runner,'execute',None),'control',None)
+        registry = ('build-job','build-resource','build-shared','build-shared-job')
+        state = builder.state.absolute()
+        if control is None and any(_present(state/n) for n in (*registry,'box-control.lock','runtime/references.json')):
+            raise ImageBuildError('configured controller required for storage retirement')
+        guard = nullcontext()
+        if control is not None:
+            from zog.box_control.locking import ProjectLock
+            guard = ProjectLock(control.project.lock_file,timeout_seconds=0)
+        with guard:
+            validate_cleanup_mounts(state)
+            for name in ('mutation-incomplete.json','session-recovery-pending.json',
+                         'retention-incomplete.json','build-pruning.json'):
+                if any(state.glob(name+'*')):
+                    raise ImageBuildError('controller recovery required before storage retirement: '+name)
+            if control is not None:
+                _, resources, jobs = _controller_snapshot(builder)
+                if (any(row.get('state')!='released' for row in resources.values())
+                        or any(row.get('state')!='completed'
+                               or row.get('process_cleanup_complete') is not True
+                               or row.get('resources_released') is not True for row in jobs)):
+                    raise ImageBuildError('active build resources; use supported lifecycle release first')
+                from zog.box_control.shared_builds import SharedBuilds
+                from zog.box_control.shared_jobs import SharedJobs
+                from zog.box_control.runtime.reference import RuntimeReferenceStore
+                from zog.box_control.model import ApplicationRuntimeState
+                shared = SharedBuilds(control)
+                groups = shared._groups(shared._records())
+                if any(not shared._closed(rows) for rows in groups.values()):
+                    raise ImageBuildError('active shared root; use supported lifecycle release first')
+                for row in SharedJobs(control).records():
+                    if (row.get('process_cleanup_complete') is not True
+                            or row.get('resources_released') is not True):
+                        raise ImageBuildError('active shared job; use supported lifecycle release first')
+                for rid in groups:
+                    shared.reclamation_status(rid)
+                refs = RuntimeReferenceStore(control.project.runtime_reference_file).load()
+                if any(ref.cleanup_pending or ref.state not in (
+                        ApplicationRuntimeState.TERMINATED,ApplicationRuntimeState.FAILED)
+                       for ref in refs.values()):
+                    raise ImageBuildError('active application runtime; release before storage retirement')
+            yield
+
+
+def delete_attempts(builder, *, apply=False):
+    """Delete entire inactive attempt trees, not merely abandoned workspaces.
+
+    The explicit deletion operation abandons unfinished *local continuation*
+    only after the existing controller proves there is no active execution.
+    No receipt, archival copy, package result or Build Record is required to
+    delete a directory. Independently stored canonical objects are untouched.
+    """
+    with storage_guard(builder):
+        base = builder.state.absolute()/'image-build'
+        owners = _pipeline_records(base)
+        folders = _directories(base/'attempts')
+        targets = {}
+        for attempt in folders:
+            _owned(attempt)
+            targets[attempt.name] = (attempt, _measure(attempt,attempt))
+        # Pending direct publication is separate storage, but an exact
+        # attempt-owned staging tree must not block subsequent compilation.
+        pending = []
+        for folder in _directories(base/'publication'):
+            if not _present(folder/'owner.json'):
+                continue
+            binding = _json(folder/'owner.json')
+            name = _leaf(binding.get('attempt'))
+            if name not in targets:
+                continue
+            record = owners.get(name)
+            if (record is None or binding.get('pipeline')!=record['pipeline_id']
+                    or binding.get('generation')!=folder.name
+                    or identity(binding.get('inputs'))!=folder.name):
+                raise ImageBuildError('foreign direct publication owner: '+str(folder))
+            pending.append(folder)
+            _measure(folder,folder)
+        records = {}
+        for name in targets:
+            record = owners.get(name)
+            if record is not None:
+                if record['status'] not in ('prepared','running','pending','complete','released'):
+                    raise ImageBuildError('unknown pipeline status')
+                if record['status'] not in ('complete','released'):
+                    records[record['pipeline_id']] = record
+        removed = []
+        if apply:
+            # Existing pipeline disposition prevents resume of a deleted
+            # incomplete attempt. This does not mint a privileged receipt.
+            for pid, record in records.items():
+                write_json(base/'pipelines'/pid/'pipeline.json',
+                           dict(record,status='released',released=True))
+            for folder in pending:
+                validate_cleanup_mounts(builder.state)
+                _measure(folder,folder)
+                discard_staging(folder)
+            for attempt, _ in targets.values():
+                validate_cleanup_mounts(builder.state)
+                _measure(attempt,attempt)
+                discard_staging(attempt)
+                removed.append(str(attempt))
+        return dict(apply=apply,paths=[str(p) for p,_ in targets.values()],
+                    removed=removed,estimated_reclaimable_bytes=sum(n for _,n in targets.values()),
+                    abandoned_pipelines=sorted(records))
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path, required=True)
     parser.add_argument('--apply', action='store_true', help='default is read-only inventory')
-    parser.add_argument('--abandoned', action='store_true', help='inventory/reclaim explicitly released pipelines')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--abandoned', action='store_true', help='inventory/reclaim explicitly released pipelines')
+    modes.add_argument('--delete-attempts', action='store_true', help='delete entire inactive attempt directories; exclude external writers first')
     parser.add_argument('--controller-config', type=Path)
     args = parser.parse_args()
     from .engine import ImageBuild
     from .configuration import configured_runner
     runner = configured_runner(args.controller_config,args.state_dir) if args.controller_config else None
     builder = ImageBuild(package_dir=Path('.'), state_dir=args.state_dir,runner=runner)
-    operation = abandoned_workspaces if args.abandoned else completed_workspaces
+    operation = delete_attempts if args.delete_attempts else abandoned_workspaces if args.abandoned else completed_workspaces
     print(json.dumps(operation(builder, apply=args.apply), indent=2))
 
 

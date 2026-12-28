@@ -99,3 +99,57 @@ def test_completed_dependency_reused_after_later_failure(prepared):
     runner.run=original
     builder.resume(record['pipeline_id'])
     assert sum(args==['compile','library'] for args,_ in runner.calls)==before
+
+
+def test_explicit_delete_entire_inactive_attempts_and_resume(prepared):
+    from zog.image_build.cleanup import delete_attempts, abandoned_workspaces
+    b,runner,_,toolchain=prepared
+    successful=b.ensure(['library'],toolchain=toolchain)
+    runner.fail='compile'
+    with pytest.raises(ImageBuildError):
+        b.ensure(['consumer'],toolchain=toolchain)
+    attempts=b.state/'image-build/attempts'
+    # Neither a result nor any abandonment evidence is necessary.
+    orphan=attempts/'image-incomplete'
+    orphan.mkdir();(orphan/'partial').write_text('partial')
+    outside=b.state/'outside';outside.mkdir();(outside/'keep').write_text('safe')
+    (orphan/'link').symlink_to(outside)
+    dirs=set(attempts.iterdir())
+    report=delete_attempts(b)
+    assert set(map(str,dirs))==set(report['paths'])
+    assert all(p.exists() for p in dirs)
+    report=delete_attempts(b,apply=True)
+    assert set(report['removed'])==set(map(str,dirs))
+    assert not list(attempts.iterdir())
+    assert (outside/'keep').read_text()=='safe'
+    assert successful.root.exists() and toolchain.root.exists()
+    assert abandoned_workspaces(b,apply=True)['blocked']==[]
+    assert delete_attempts(b,apply=True)['removed']==[]
+    runner.fail=None
+    assert b.ensure(['consumer'],toolchain=toolchain).root.exists()
+
+
+def test_explicit_delete_refuses_mounted_attempt(prepared,monkeypatch):
+    from zog.image_build import cleanup
+    b,_,_,_=prepared
+    target=next((b.state/'image-build/attempts').iterdir())
+    monkeypatch.setattr(cleanup,'_mounts',lambda:[target])
+    with pytest.raises(ImageBuildError,match='mount'):
+        cleanup.delete_attempts(b,apply=True)
+    assert target.exists()
+
+
+def test_explicit_delete_refuses_active_controller_resource(prepared,monkeypatch):
+    from types import SimpleNamespace
+    from contextlib import nullcontext
+    from zog.image_build import cleanup
+    import zog.box_control.locking as locking
+    b,_,_,_=prepared
+    target=next((b.state/'image-build/attempts').iterdir())
+    control=SimpleNamespace(project=SimpleNamespace(lock_file=b.state/'box-control.lock'))
+    b.runner.execute=SimpleNamespace(control=control)
+    monkeypatch.setattr(locking,'ProjectLock',lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(cleanup,'_controller_snapshot',lambda b:(control,{'active':{'state':'ready'}},[]))
+    with pytest.raises(ImageBuildError,match='active build resources'):
+        cleanup.delete_attempts(b,apply=True)
+    assert target.exists()

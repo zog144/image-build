@@ -1,9 +1,9 @@
 name: Useful compiler descendant
 on:
   push:
-    branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218, regular/installation-record-compatibility-20261224]
+    branches: [regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218, regular/installation-record-compatibility-20261224, regular/physical-retention-20261228]
   pull_request:
-    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218]
+    branches: [regular/portable-stabilization-20261214, regular/compiler-descendant-20261215, regular/trusted-historical-compiler-20261217, regular/filesystem-only-transfer-20261218, regular/selinux-receive-20261218, regular/filesystem-baseline-adoption-20261218, regular/installation-record-compatibility-20261224]
 permissions:
   contents: read
 jobs:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/root-control
-          ref: 6d75a571bb3cc87d4d7fb026ee7405966f122032
+          ref: 3ba448591cda10a323c7843e46d15eaeaadde8c6
           path: companions/root-control
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -75,4 +75,4 @@ jobs:
           export ZOG_HOST_INSTALL_SOURCE="$GITHUB_WORKSPACE/companions/host-install/src"
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
           export ZOG_REAL_COMPILER_FIXTURE=1
-          python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py tests/test_portable_authority.py
+          python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py tests/test_portable_authority.py tests/test_portable_retention.py tests/test_portable_cli.py tests/test_cleanup.py tests/test_abandoned_cleanup.py

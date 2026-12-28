@@ -172,8 +172,9 @@ def _operation(op, intent, transfer, owner):
 
 
 def _capacity(builder, store):
-    if sum(p.is_dir() for p in store.iterdir()) >= builder.maximum_generations:
-        _fail("generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations")
+    from .portable_retention import physical_count
+    if physical_count(store) >= builder.maximum_generations:
+        _fail("generation capacity reached; prune inactive physical generation roots with generation-retention --keep N --apply")
 
 
 def _no_build_candidate(base, generation):
@@ -201,7 +202,7 @@ def _receipt(intent, candidate):
                 root_verification="transfer-verified", adoption="not-adopted")
 
 
-def _check_candidate(path, intent, receipt, owner):
+def _check_candidate(path, intent, receipt, owner, *, retired=False):
     _owned(path, owner)
     _owned(path / "root", owner)
     if _read_json(path / RECEIPT) != receipt or _receipt(intent, path) != receipt:
@@ -211,10 +212,12 @@ def _check_candidate(path, intent, receipt, owner):
         _fail("import original manifest bytes differ")
     # No repeated filesystem hashing after a completed, durable transfer.
     # Metadata selection is not adoption, and assumes trusted Project custody.
-    selected = read_selection(path, integrity_policy=DEVELOPMENT)
-    if selected.generation != intent["generation"]:
-        _fail("import candidate generation differs")
-    if {p.name for p in path.iterdir()} != {"root", "manifest.json", RECEIPT}:
+    if not retired:
+        selected = read_selection(path, integrity_policy=DEVELOPMENT)
+        if selected.generation != intent["generation"]:
+            _fail("import candidate generation differs")
+    expected = {"root", "manifest.json", RECEIPT} | ({"root-retired.json"} if retired else set())
+    if {p.name for p in path.iterdir()} != expected:
         _fail("unexpected imported generation files")
 
 

@@ -94,6 +94,9 @@ def write_recipes(tmp, state):
         "alpha":"#include <stdint.h>\nint alpha(void){return (int)(uint32_t)42;}\n",
         "beta":"#include <stdio.h>\n#include <alpha.h>\nint main(void){printf(\"%d\\n\",alpha());return alpha()!=42;}\n"}
     outputs={"alpha":["usr/lib/libalpha.so","usr/include/alpha.h"],"beta":["usr/bin/beta"]}
+    for name in ("gamma","delta","epsilon"):
+        codes[name]=codes["beta"]
+        outputs[name]=["usr/bin/"+name]
     for name,code in codes.items():
         directory=package/name;directory.mkdir()
         payload=tmp/(name+".c");payload.write_text(code)
@@ -398,7 +401,7 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
                     if not list(work.iterdir()):
                         work.rmdir()
             else:
-                dest=req.output/("usr/lib/libalpha.so" if name=="alpha" else "usr/bin/beta")
+                dest=req.output/("usr/lib/libalpha.so" if name=="alpha" else "usr/bin/"+name)
                 dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(req.source/"program",dest)
                 if name=="alpha":
                     header=req.output/"usr/include/alpha.h"
@@ -510,6 +513,55 @@ def test_compiler_descendant_real_compile_link_reapproval_and_next_input(tmp_pat
     assert {a.generation,c.generation}<=protected_generations(state)
     with pytest.raises(ImageBuildError,match="disjoint new runtime membership"):
         current.plan_shared_open(["alpha"],toolchain=current._select(c.root.parent))
+    if filesystem_only:
+        from zog.image_build.portable_retention import retire_generations, physical_count
+        from zog.image_build.cleanup import delete_attempts, abandoned_workspaces
+        d,current=build(c.root.parent,fresh_id,"gamma",True)
+        e,current=build(d.root.parent,fresh_id,"delta",True)
+        store=target.parent
+        assert physical_count(store)==5
+        original_inode=(target/"root").stat().st_ino
+        record_key=e.manifest["build_record"]["record"]
+        canonical_before=p.store.bundle([record_key])
+        # Four actual additive generations, then prune two oldest physical
+        # roots, finally keep just the latest two. Imported custody is an
+        # empty inode anchor, not a retained root filesystem.
+        first=retire_generations(current,keep=3)
+        assert set(first["candidates"])=={a.generation,b.generation}
+        assert retire_generations(current,keep=3,apply=True)["removed"]==first["candidates"]
+        assert physical_count(store)==3
+        assert (target/"root").stat().st_ino==original_inode
+        assert list((target/"root").iterdir())==[]
+        assert not b.root.exists()
+        assert retire_generations(current,keep=2,apply=True)["removed"]==[c.generation]
+        assert physical_count(store)==2
+        assert p.store.bundle([record_key])==canonical_before
+        assert (target/"manifest.json").read_bytes()==raw
+        with pytest.raises(ImageBuildError,match="physical root retired"):
+            current._select(target)
+        with pytest.raises(ImageBuildError,match="selected"):
+            retire_generations(current,generation=e.generation,apply=True)
+        attempts=state/"image-build/attempts"
+        report=delete_attempts(current,apply=True)
+        assert len(report["removed"])==4 and not list(attempts.iterdir())
+        assert abandoned_workspaces(current,apply=True)["blocked"]==[]
+        assert delete_attempts(current,apply=True)["removed"]==[]
+        # Exact completed output may be replayed even when its preceding
+        # physical root and work tree were intentionally removed.
+        assert current.resume(d.manifest["inputs"]["adopted_pipeline"]).generation==d.generation
+        # Renew same custody once more, without original physical compiler
+        # bytes or any predecessor attempt. Then genuinely compile in E.
+        from zog.image_build import portable_adoption as migration
+        newest,newest_id=successor(importer,a,opts,
+            migration._receipt_chain(state/"image-build/imports"/a.generation)[-1],monkeypatch)
+        reapprove(importer,a.generation,approval=newest,expected_approval_id=newest_id)
+        f,current=build(e.root.parent,newest_id,"epsilon",True)
+        assert set(f.manifest["packages"])=={"fixture","alpha","beta","gamma","delta","epsilon"}
+        assert chroot(f.root,"/usr/bin/epsilon")=="42"
+        assert current._select(f.root.parent).generation==f.generation
+        print("PHYSICAL_PRUNING_ADDITIVE_REUSE_PASS",json.dumps(dict(
+            removed=[a.generation,b.generation,c.generation],retained=[d.generation,e.generation],
+            next=f.generation,packages=sorted(f.manifest["packages"]))))
     print("COMPILER_DESCENDANT",json.dumps(dict(a=a.generation,b=b.generation,c=c.generation,
         memberships=[sorted(x.manifest["packages"]) for x in (a,b,c)],
         execution="chroot GCC + cc1 + assembler + linker + libc + headers; B builds C; C beta prints 42",

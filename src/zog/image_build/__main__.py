@@ -54,7 +54,10 @@ def main():
     if args.compiler_adoption is not None and args.operation in ("build","plan-shared","resume"):
         parser.error("adopted execution/planning requires --protected-adoption-selection and independently reviewed launcher")
     runner = None
-    if args.operation not in ("import-bootstrap", "inspect", "plan-shared") and args.operation not in OPERATIONS:
+    retirement = (args.operation == "generation-retire" and args.published or
+                  args.operation == "generation-retention" and args.keep is not None)
+    if (retirement and args.controller_config is not None or
+            args.operation not in ("import-bootstrap", "inspect", "plan-shared") and args.operation not in OPERATIONS):
         if args.controller_config is None:
             parser.error("--controller-config is required for execution and release")
         from .configuration import configured_runner

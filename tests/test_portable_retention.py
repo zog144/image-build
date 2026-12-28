@@ -1,8 +1,7 @@
 """Compiler retention inventory and hard boundary at actual staging deletions.
 
-All filesystem mutation is confined to pytest disposable fixtures. There is
-deliberately no published compiler-generation reclaimer, including for an
-otherwise unprotected generation.
+All filesystem mutation is confined to pytest disposable fixtures. The
+staging guard remains distinct from explicit physical-root retirement.
 """
 import io
 import json
@@ -103,7 +102,7 @@ def test_active_and_unfinished_local_generation_is_not_staging(tmp_path):
     record["status"]="released"
     write_json(path,record)
     assert selection.generation not in protected_generations(b.state)
-    # Even an unpinned generation has no supported deletion authority.
+    # Even an unpinned generation is not disposable *staging*.
     assert_no_staging_deletion(b,target)
 
 
@@ -139,3 +138,37 @@ def test_only_disposable_staging_can_be_retired(tmp_path):
     invoke(b,envelope,data,opts)
     with pytest.raises(ImageBuildError,match="cannot be retired"):
         retire_import(b,source.generation,**opts)
+
+
+def test_published_root_retirement_cli_preserves_metadata_and_active():
+    # The focused CLI invocation is exercised via the actual entry point.
+    from test_source_build import recipe, RecordingRunner
+    from zog.image_build import ImageBuild
+    from zog.image_build.__main__ import main
+    from zog.image_build.portable_retention import physical_count
+    from unittest.mock import patch
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        base=Path(directory)
+        packages=base/'package'
+        for name in ('first','second','one','two','three'):
+            recipe(packages,name)
+        source=base/'host';source.mkdir();(source/'seed').write_text('seed')
+        b=ImageBuild(package_dir=packages,state_dir=base/'state',runner=RecordingRunner())
+        seed=b.import_bootstrap(source,{'id':'fixture'})
+        tc=b.bootstrap(seed,[['first'],['second']])
+        one=b.ensure(['one'],toolchain=tc)
+        two=b.ensure(['two'],toolchain=tc)
+        three=b.ensure(['three'],toolchain=tc)
+        argv=['image-build','--package-dir',str(packages),'--state-dir',str(b.state)]
+        with patch('sys.argv',argv+['generation-retire',one.generation,'--published','--apply']):
+            main()
+        assert not one.root.exists()
+        assert (one.root.parent/'manifest.json').is_file()
+        with patch('sys.argv',argv+['generation-retention','--keep','2','--apply']):
+            main()
+        assert physical_count(three.root.parent.parent)==3  # toolchain-active is extra protected.
+        assert three.root.exists() and two.root.exists() and tc.root.exists()
+        with patch('sys.argv',argv+['generation-retire',three.generation,'--published','--apply']):
+            with pytest.raises(ImageBuildError,match='selected'):
+                main()

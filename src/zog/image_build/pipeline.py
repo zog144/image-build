@@ -258,6 +258,10 @@ class PipelineMixin:
             if inputs['compiler_extension']!=binding(previous,order(packages,record['arguments']['targets'],runtime_only=True),baseline_packages=inputs['compiler_extension'].get('baseline_packages')):
                 raise ImageBuildError('compiler extension pipeline membership differs')
         folder = self.state/'image-build/attempts'/attempt
+        if terminal and not folder.exists() and not folder.is_symlink():
+            # Terminal pipeline metadata + canonical assembly retain the
+            # production binding; the physical work tree is disposable.
+            return
         try:
             intent = _json(_read(folder/'direct-publication.json',MAX_ENVELOPE))
             status = _json(_read(folder/'status.json',MAX_ENVELOPE))
@@ -281,6 +285,11 @@ class PipelineMixin:
                 raise ImageBuildError('pipeline monthly pin identity changed')
         if record['policy'] != self._policy():
             raise ImageBuildError('pipeline execution policy changed')
+        from .portable_retention import root_retired
+        if (record['status'] == 'complete' and root_retired(Path(record['selection']))):
+            result = self._select(self.state / 'image-build' / 'generations' / record['generation'])
+            self._verify_adopted_pipeline_output(record,result,terminal=True)
+            return self._verify_generation(result)
         if record.get('compiler_lineage') is not None or self.compiler_adoption is not None:
             # Do not let the one-shot remote selection or completed-pipeline
             # shortcut bypass the retained compiler admission boundary.

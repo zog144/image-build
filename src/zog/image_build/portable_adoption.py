@@ -110,7 +110,15 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     if _present(op / generation) or _present(op / "retirement.json"):
         _fail("adoption requires completed publication")
     receipt = _read_json(op / "verified.json")
-    _check_candidate(target, intent, receipt, owner)
+    from .portable_retention import retired_import
+    retired = retired_import(target, receipt)
+    if retired:
+        # Only already-approved original custody may be retired. Its actual
+        # inode anchor remains, but it is never a selectable compiler root.
+        _receipt_chain(op)
+        if any((target / "root").iterdir()):
+            _fail("import root retirement incomplete; finish retirement")
+    _check_candidate(target, intent, receipt, owner, retired=retired)
     if recheck_evidence and intent.get("mode")!="filesystem-only":
         _check_retained_evidence(builder, op, intent)
     transfer = _read_json(op / "transfer.json")
@@ -123,7 +131,7 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     raw = _read(target / "manifest.json", MAX_MANIFEST)
     if baseline_mode:
         from .compiler_baseline import check_retained
-        baseline, manifest = check_retained(builder,op,intent,content=recheck_evidence and verify_baseline_content)
+        baseline, manifest = check_retained(builder,op,intent,content=recheck_evidence and verify_baseline_content and not retired)
     else:
         manifest = _manifest(raw, intent["source_scope"], intent["destination"]["architecture"])
     if (manifest["kind"] not in {"image", "toolchain"}
@@ -156,7 +164,7 @@ def _subject(builder, generation, *, expected_transfer_id, destination_owner,
     _mode_access(target, peer, 5)
     _mode_access(target / "root", peer, 5)
     _mode_access(target / "manifest.json", peer, 4)
-    for row in manifest["outputs"]:
+    for row in (() if retired else manifest["outputs"]):
         if row["kind"] != "symlink":
             _mode_access(target / "root" / row["path"], peer, 5 if row["kind"] == "directory" else 4)
     common = dict(schema=1, kind="portable-generation-adoption-subject-v1", purpose=PURPOSE,
@@ -291,6 +299,8 @@ def adopt(builder, generation, *, approval, expected_approval_id):
             builder.adoption_authority.recheck(phase="pending",approval=approval,approval_id=expected_approval_id)
         if approval["kind"] != "portable-generation-adoption-approval-v1":
             _fail("use explicit reapproval operation")
+        if _present(builder.state / "image-build/generations" / _hex(generation) / "root-retired.json"):
+            _fail("retired original root cannot be adopted again")
         subject = _reobserve(builder, generation, approval, expected_approval_id, recheck_evidence=True)
         path = builder.state / "image-build/imports" / generation / "adoption.json"
         receipt = _receipt_value(approval,expected_approval_id)
@@ -341,14 +351,18 @@ def _reapproval_idle(builder,generation):
                 if (record.get("status")!="complete" or record.get("released")
                         or lineage.get("adopted_generation")!=generation):
                     _fail("reapproval requires terminal released pipelines or exact completed adopted pipelines")
-                output = read_selection(base/"generations"/_hex(record["generation"]),integrity_policy=DEVELOPMENT)
+                target = base/"generations"/_hex(record["generation"])
+                from .portable_retention import root_retired
+                from .engine import ImageSelection
+                output = (ImageSelection(target.name,target/"root",_json(_read(target/"manifest.json",MAX_MANIFEST)),True)
+                          if root_retired(target) else read_selection(target,integrity_policy=DEVELOPMENT))
                 builder._verify_adopted_pipeline_output(record,output,terminal=True)
                 if set(record["attempts"])!={"image"}:
                     _fail("reapproval completed pipeline attempt differs")
                 attempt=record["attempts"]["image"]
                 if attempt in completed:
                     _fail("reapproval completed attempt is ambiguous")
-                if record.get("shared_open_plan") is not None:
+                if record.get("shared_open_plan") is not None and _present(base/"attempts"/attempt):
                     release=_read_json(base/"attempts"/attempt/"shared-compilation/release.json")
                     request=release.get("request",{})
                     response=release.get("receipt",{})

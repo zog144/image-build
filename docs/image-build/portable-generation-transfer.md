@@ -209,8 +209,9 @@ Build Record bundle includes the historical predecessor edges.
 Direct activation of the imported generation is still refused; ordinary
 successful local descendant publication/activation retains the normal
 Image-build behaviour. The original imported generation and its receipt
-must remain retained while descendants depend on its local backing. The read-only retention contract below exposes required physical roots to
-reclamation owners. Same-custody reboot reapproval is explicit and separately authorized.
+retain their exact metadata and accepted inode anchors while descendants
+depend on their local backing. Physical contents may be explicitly retired
+after a verified full additive successor exists (see storage retirement below). Same-custody reboot reapproval is explicit and separately authorized.
 
 Hosted fixture copies a real GCC driver into the source ordinary image,
 transfers it and executes that driver from the destination's prepared
@@ -303,31 +304,62 @@ Destructive-path audit (selected source revisions):
   compiler generation reclamation operation. Full Host or STATE disposal
   is not per-generation reclamation and remains outside this assignment.
 
-portable_retention.protected_generations(state) remains a read-only
-fail-closed inventory, called under the existing Image-build Project
-lock. It protects verified imports (including inactive imports), active
-selections and unfinished pipeline inputs. A release request does not unpin
-an unfinished pipeline; the terminal released state is required. The
-inventory refuses unresolved import/retirement, changed transfer or custody
-receipt, original manifest, root/directory/STATE inode, absent canonical
-graph and inconsistent descendant lineage. It reopens canonical record
-closure, not historical physical archives or root content. Imported roots
-remain pinned while local descendants refer to them; predecessor graphs
-do not require physical predecessor root copies. All verified imports
-stay pinned until a separately reviewed retirement contract exists.
+The former PR48 retain-all-published-roots policy is superseded. The staging
+API still refuses published-generation paths. Independently stored canonical
+records, artifacts, manifests and pipeline metadata remain unchanged.
 
-Absence from this inventory is not eligibility or deletion permission.
-Current supported disposition: retain ALL published compiler generations,
-including ones not present in the protection inventory. If capacity is
-exhausted, stop. Any later destructive operation requires a separately
-reviewed owner/eligibility and retention contract, Image-build lock,
-controller/runtime writer fence, independently authoritative live and
-unresolved job/root/grant/runtime references, exact target/backing identity
-revalidation and evidence preservation. Missing controller evidence refuses.
-Do not infer that release, a pruned local row or root absence authorizes
-generation deletion. Completed-pipeline replay and predecessor retention
-semantics also require explicit disposition before such an operation.
-No physical artifact GC is needed for the initial single-origin migration.
+### Explicit physical storage retirement
+
+Use the existing owner-authorized Project/runtime/grant writer fence. Stop
+submission and exclude independent privileged/runtime writers, including
+unconsumed protected opening grants that reference a deletion candidate.
+Release any actual live jobs, shared roots, mounts or runtime resources
+through their existing lifecycle before retrying. No historical attempt
+receipt, log or retrospective provenance is required for inactive attempts.
+The operations take Image-build then Box-control locks, inspect current
+controller custody and refuse mounts, redirected targets and active resources.
+Use the actual controller config for a controller-backed Project.
+
+```sh
+python -B -m zog.image_build --package-dir "$PACKAGE" --state-dir "$STATE" \
+  --controller-config "$CONTROLLER" generation-retention --keep 2
+python -B -m zog.image_build --package-dir "$PACKAGE" --state-dir "$STATE" \
+  --controller-config "$CONTROLLER" generation-retention --keep 2 --apply
+python -B -m zog.image_build --package-dir "$PACKAGE" --state-dir "$STATE" \
+  --controller-config "$CONTROLLER" generation-retire "$GENERATION" --published --apply
+python -B -m zog.image_build.cleanup --state-dir "$STATE" \
+  --controller-config "$CONTROLLER" --delete-attempts
+python -B -m zog.image_build.cleanup --state-dir "$STATE" \
+  --controller-config "$CONTROLLER" --delete-attempts --apply
+```
+
+Without --apply the new storage operations report the selected targets.
+Pruning keeps the latest N physical roots (manifest publication timestamp,
+identity tie-break), plus selected or unfinished inputs and import custody
+that cannot yet be retired. Explicit retirement refuses protected roots.
+Local generation directories retain their original manifest; root contents
+are removed. For an approved imported generation with a verified surviving
+additive successor, retire all root contents but retain its actual empty root
+directory inode as a same-custody backing anchor. The local root-retired.json
+disposition binds the exact original import receipt; it is **not** a new
+Build Record, approval or fabricated release. Neither a retired local root
+nor a retired imported anchor is selectable or exportable. Reapproval of an
+existing descendant verifies original receipt/manifest/anchor and ordinary
+canonical local lineage; it does not pretend the old physical bytes still
+exist. Automatic pruning protects pending verified but unadopted import custody;
+explicit published retirement can discard that inactive root without adopting it.
+
+The explicit whole-attempt deletion removes entire inactive directories
+(successful, failed, incomplete or unowned). It also disposes exact
+attempt-owned unpublished direct staging. A nonterminal owning pipeline is
+marked released only after current controller quiescence, to prevent
+continuation against deleted files; no privileged release receipt is minted.
+Terminal pipeline metadata and independently stored Build Records remain.
+Completed output replay requires a surviving output filesystem; previously
+deleted attempt directories and predecessor roots are not required for a
+surviving descendant. Ordinary automatic recovery cleanup retains its
+existing proof requirements for workspaces not explicitly deleted. Storage
+retirement does not prune package-artifacts, source caches or Build Records.
 
 Review scope: Image-build PR48 (base PR45 9a01131ef5fa9985386ce96e44bc99af451d91a7);
 Box-control de44fc95945bb957bc3799f784bdf36679b16117; Root-control
@@ -365,7 +397,8 @@ Commands (use --help for exact argument syntax):
 * generation-adopt GENERATION --approval APPROVAL_JSON --expected-approval-id ID
 * generation-select GENERATION (verification only, no activation)
 * generation-lineage GENERATION (explicit approved multi-root report)
-* generation-retention (protection inventory, no deletion)
+* generation-retention (protection inventory); --keep N [--apply] prunes physical roots
+* generation-retire GENERATION --published [--apply] retires one physical root
 * plan-shared GENERATION_PATH TARGETS and build GENERATION_PATH TARGETS
   --shared-open-plan PLAN_JSON use the adopted plan envelope in shared mode.
 
@@ -486,7 +519,7 @@ image/promoted compiler, not a diagnostic seed. Work must use the reviewed
 installed aggregate runtime; the component-development wheel smoke test is
 not installed native attestation. Keep existing Host, 20 GiB disposable
 acceptance first; expansion to 200 GiB and actual Fonts transfer are later
-owner-authorized operations. Keep all published roots. No deletion.
+owner-authorized operations. Physical retention is a separate explicit operation.
 
 Use python -m zog.image_build with explicit --package-dir PACKAGE,
 --state-dir STATE, --provenance-config PROVENANCE_JSON, and
@@ -510,7 +543,8 @@ metadata as authorization.
   Do not select/activate. generation-recover SOURCE_GEN
   --expected-transfer-id TRANSFER_ID --destination-owner DEST_UID:GID for
   verified interrupted publication. Only exact unverified staging may
-  generation-retire; never retire verified/published import.
+  generation-retire in incomplete-import mode. Published physical contents
+  use the separate --published mode and retention safeguards above.
 * Independently authenticated installation/readback and actual peer/mount
   evidence must pass. generation-adoption-inspect SOURCE_GEN
   --expected-transfer-id TRANSFER_ID --destination-owner DEST_UID:GID
