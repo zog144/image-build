@@ -178,6 +178,11 @@ def discard_staging(path):
     if path.is_symlink():
         path.unlink()
         return
+    _discard_tree(path)
+
+
+def _discard_tree(path):
+    """Internal tree removal; caller establishes exclusive retirement admission."""
     def writable_tree(directory):
         directory.chmod(stat.S_IMODE(directory.stat().st_mode) | 0o700)
         for child in directory.iterdir():

@@ -202,6 +202,13 @@ def test_controller_release_gate(prepared,fault):
         with pytest.raises(ImageBuildError,match='no authoritative resource mapping' if fault=='orphan-live-job' else rid if fault!='foreign-registration' else 'overlaps'):
             abandoned_workspaces(b,apply=True)
         assert (p/'source').exists()
+        if fault == 'ready-root':
+            # Whole-attempt deletion must not trust the stale local
+            # released row when the protected resource still exists.
+            from zog.image_build.cleanup import delete_attempts
+            with pytest.raises(ImageBuildError,match='protected build resource not released'):
+                delete_attempts(b,apply=True)
+            assert a.exists() and (p/'source').exists()
 
 
 def test_interrupted_target_replacement_refused(prepared,monkeypatch):

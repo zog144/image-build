@@ -24,6 +24,11 @@ from .io_accounting import phase as io_phase, copy_meter
 
 SCHEMA = 2
 
+def _physical_count(store):
+    from .portable_retention import physical_count
+    return physical_count(store)
+
+
 
 @dataclass(frozen=True)
 class ImageSelection:
@@ -36,6 +41,9 @@ class ImageSelection:
 def read_selection(directory, *, integrity_policy=None):
     directory = Path(directory)
     try:
+        from .portable_retention import root_retired
+        if root_retired(directory):
+            raise ImageBuildError(f"generation physical root retired: {directory}")
         manifest = json.loads((directory / "manifest.json").read_text())
         if manifest["schema"] != SCHEMA or manifest["generation"] != directory.name:
             raise ImageBuildError("unsupported or mismatched generation manifest")
@@ -297,9 +305,9 @@ class ImageBuild(PipelineMixin):
                     raise ImageBuildError('existing generation has a different producing graph')
                 self._publish_observation_snapshot(existing)
             return existing
-        if sum(p.is_dir() for p in store.iterdir()) >= self.maximum_generations:
+        if _physical_count(store) >= self.maximum_generations:
             raise ImageBuildError(
-                "generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations"
+                "generation capacity reached; prune inactive physical generation roots with generation-retention --keep N --apply"
             )
         outputs = inventory(root)
         manifest = {
@@ -410,8 +418,8 @@ class ImageBuild(PipelineMixin):
             raise ImageBuildError('development generation requires canonical development assembly')
         if target.exists():
             return self._verify_generation(self._select(target)) if kind!='host-bootstrap' else self._select(target)
-        if sum(p.is_dir() for p in store.iterdir())>=self.maximum_generations:
-            raise ImageBuildError('generation capacity reached; no supported published compiler-generation reclaimer; retain all published generations')
+        if _physical_count(store)>=self.maximum_generations:
+            raise ImageBuildError('generation capacity reached; prune inactive physical generation roots with generation-retention --keep N --apply')
         publication=store.parent/'publication'
         ensure_directory(publication)
         pending=publication/fingerprint
