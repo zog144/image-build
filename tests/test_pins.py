@@ -6,6 +6,7 @@ from zog.image_build.pins import load, snapshot, validate
 from zog.image_build.stages import stage_recipes
 from zog.image_build.metadata import identity, load_packages
 from test_source_build import prepared
+from test_monthly_pin_restoration import GRAPHICAL_PENDING
 
 
 def test_missing_pin_blocks_before_job(prepared):
@@ -32,7 +33,10 @@ def test_source_drift_blocks_before_job(prepared):
 def test_monthly_set_covers_catalogue_and_stage_snapshot(tmp_path):
     project = Path(__file__).resolve().parents[1]/'project'
     pins = load(project/'pins/2026-10-01/commit-pin.py')
-    assert set(pins['packages']) == {p.name for p in (project/'package').iterdir()}
+    catalogue = {p.name for p in (project/'package').iterdir()}
+    # Reviewed PR57 source mappings may precede integration of their recipes.
+    pending_graphical = {key.split('/', 1)[0] for key in GRAPHICAL_PENDING}
+    assert set(pins['packages']) == catalogue | pending_graphical
     stage_recipes(project/'bootstrap/lfs-final-gcc.py', project/'package', tmp_path/'recipes')
     selected = validate(tmp_path/'recipes', load_packages(tmp_path/'recipes'))
     assert selected['date'] == '2026-10-01'
