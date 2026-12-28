@@ -1111,21 +1111,53 @@ def delete_attempts(builder, *, apply=False):
         for attempt in folders:
             _owned(attempt)
             targets[attempt.name] = (attempt, _measure(attempt,attempt))
-        # Pending direct publication is separate storage, but an exact
-        # attempt-owned staging tree must not block subsequent compilation.
-        pending = []
-        for folder in _directories(base/'publication'):
-            if not _present(folder/'owner.json'):
-                continue
-            binding = _json(folder/'owner.json')
+        # A direct-publication intent is committed before its pending
+        # directory/owner file. Include that exact early interruption; do
+        # not orphan its staging when deleting the only owning attempt.
+        direct = {}
+        publications = _directories(base/'publication')
+        publication_names = {folder.name for folder in publications}
+        def binding_for(binding, folder_name):
             name = _leaf(binding.get('attempt'))
-            if name not in targets:
-                continue
             record = owners.get(name)
-            if (record is None or binding.get('pipeline')!=record['pipeline_id']
-                    or binding.get('generation')!=folder.name
-                    or identity(binding.get('inputs'))!=folder.name):
-                raise ImageBuildError('foreign direct publication owner: '+str(folder))
+            if (record is None or binding != dict(schema=1,attempt=name,
+                    pipeline=record['pipeline_id'],generation=folder_name,
+                    inputs=binding.get('inputs')) or identity(binding['inputs'])!=folder_name):
+                raise ImageBuildError('foreign direct publication owner: '+folder_name)
+            return name
+        for attempt, _ in targets.values():
+            intent = attempt/'direct-publication.json'
+            if publication_names and _present(intent):
+                # Historical/malformed attempt evidence by itself neither
+                # protects the attempt nor authorizes staging deletion.
+                try:
+                    binding = _json(intent)
+                    gen = binding.get('generation')
+                    if not isinstance(gen,str) or gen not in publication_names:
+                        continue
+                except (ImageBuildError,OSError,ValueError,TypeError):
+                    continue
+                if not re.fullmatch('[0-9a-f]{64}',gen) or binding_for(binding,gen)!=attempt.name or gen in direct:
+                    raise ImageBuildError('ambiguous direct publication intent: '+gen)
+                direct[gen] = binding
+        pending = []
+        for folder in publications:
+            expected = direct.get(folder.name)
+            if _present(folder/'owner.json'):
+                binding = _json(folder/'owner.json')
+                if binding.get('attempt') not in targets:
+                    if expected is not None:
+                        raise ImageBuildError('foreign direct publication owner: '+str(folder))
+                    continue
+                binding_for(binding,folder.name)
+                if expected is not None and expected!=binding:
+                    raise ImageBuildError('direct publication intent differs: '+str(folder))
+            elif expected is not None:
+                # No root construction occurs before the owner is durable.
+                if any(p.name!='owner.json.pending' for p in folder.iterdir()):
+                    raise ImageBuildError('unowned nonempty direct publication: '+str(folder))
+            else:
+                continue
             pending.append(folder)
             _measure(folder,folder)
         records = {}

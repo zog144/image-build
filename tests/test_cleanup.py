@@ -114,13 +114,27 @@ def test_explicit_delete_entire_inactive_attempts_and_resume(prepared):
     orphan.mkdir();(orphan/'partial').write_text('partial')
     outside=b.state/'outside';outside.mkdir();(outside/'keep').write_text('safe')
     (orphan/'link').symlink_to(outside)
+    # Interrupted direct publication before owner.json became durable.
+    from zog.image_build.metadata import identity
+    record=next(json.loads(p.read_text()) for p in
+                (b.state/'image-build/pipelines').glob('*/pipeline.json')
+                if json.loads(p.read_text())['status']=='pending')
+    failed_attempt=next(iter(record['attempts'].values()))
+    inputs={'kind':'image','fixture':'interrupted-publication'}
+    gen=identity(inputs)
+    write_json(attempts/failed_attempt/'direct-publication.json',
+               dict(schema=1,attempt=failed_attempt,pipeline=record['pipeline_id'],
+                    generation=gen,inputs=inputs))
+    pending=b.state/'image-build/publication'/gen
+    pending.mkdir(parents=True)
+    (pending/'owner.json.pending').write_text('partial write')
     dirs=set(attempts.iterdir())
     report=delete_attempts(b)
     assert set(map(str,dirs))==set(report['paths'])
     assert all(p.exists() for p in dirs)
     report=delete_attempts(b,apply=True)
     assert set(report['removed'])==set(map(str,dirs))
-    assert not list(attempts.iterdir())
+    assert not list(attempts.iterdir()) and not pending.exists()
     assert (outside/'keep').read_text()=='safe'
     assert successful.root.exists() and toolchain.root.exists()
     assert abandoned_workspaces(b,apply=True)['blocked']==[]
