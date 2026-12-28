@@ -27,7 +27,9 @@ from zog.image_build.recipe_snapshots import materialize
 _xcb = runpy.run_path(str(Path(__file__).with_name("prepare-xcb-recipes.py")))
 jobs_for, make_prelude, CLEAR = (_xcb[k] for k in ("jobs_for", "make_prelude", "CLEAR"))
 
-TARGETS = {"xvnc": ("turbovnc-final", "mesa-demos-final"),
+TARGETS = {"llvm": ("llvm-final",),
+           "mesa": ("mesa-final",),
+           "xvnc": ("turbovnc-final", "mesa-demos-final"),
            "xterm": ("xterm-final",),
            "i3": ("i3-final",)}
 # Existing recipes whose definitions omit dependencies explicitly supplied by
@@ -54,7 +56,9 @@ xkbcomp xkeyboard-config xterm yajl i3 turbovnc terminus pcre2""".split())
 
 XCB_EXTENSIONS = ("glx", "randr", "shm", "xkb", "xinerama", "shape",
                   "render", "dri2", "dri3", "present", "sync", "xfixes")
-XCB_GROUP_EXTENSIONS = {"xvnc": {"glx", "randr", "shm", "dri2", "dri3", "present", "sync", "xfixes"},
+XCB_GROUP_EXTENSIONS = {"llvm": set(),
+                        "mesa": {"glx", "randr", "shm", "dri2", "dri3", "present", "sync", "xfixes"},
+                        "xvnc": {"glx", "randr", "shm", "dri2", "dri3", "present", "sync", "xfixes"},
                         "i3": {"xkb", "xinerama", "randr", "shape", "render"},
                         "xterm": set()}
 XCB_CORE_PATHS = ("usr/include/xcb/xcb.h", "usr/lib/libxcb.so", "usr/lib/pkgconfig/xcb.pc")
@@ -106,7 +110,7 @@ def dependencies(catalogue, name):
 def plan(catalogue, inherited, groups):
     visiting, visited, selected, used = set(), set(), [], set()
     if not groups or any(group not in TARGETS for group in groups):
-        fail("select xvnc, xterm and/or i3")
+        fail("select llvm, mesa, xvnc, xterm and/or i3")
     def visit(name):
         if name in inherited:
             used.add(name)
@@ -139,6 +143,29 @@ def check_inherited(manifest, used, groups):
         (f"usr/include/xcb/{x}.h", f"usr/lib/libxcb-{x}.so", f"usr/lib/pkgconfig/xcb-{x}.pc"))
     if "xvnc" in groups:
         checks["xorgproto-final"] += ("usr/share/pkgconfig/glproto.pc", "usr/share/pkgconfig/kbproto.pc")
+    if {"mesa", "llvm"} & set(groups):
+        # These are actual command/configure requirements, not additions to
+        # the inherited compiler's package set or a different toolchain.
+        tools = {"usr/bin/cc", "usr/bin/g++"}
+        checks["zlib-native-environment"] = ("usr/include/zlib.h", "usr/lib/libz.so")
+        if "mesa" in groups:
+            tools.update(("usr/bin/m4", "usr/bin/make", "usr/bin/patch", "usr/bin/sha256sum"))
+            checks["zlib-native-environment"] += ("usr/lib/pkgconfig/zlib.pc",)
+            if "xvnc" not in groups:
+                checks["xorgproto-final"] += ("usr/share/pkgconfig/glproto.pc",)
+            checks["expat-final"] += ("usr/lib/pkgconfig/expat.pc",)
+            checks["libX11-final"] += ("usr/lib/pkgconfig/x11.pc",)
+            checks["libXext-final"] = ("usr/lib/libXext.so", "usr/lib/pkgconfig/xext.pc")
+            checks["libXxf86vm-final"] = ("usr/lib/libXxf86vm.so", "usr/lib/pkgconfig/xxf86vm.pc")
+            checks["libxshmfence-final"] = ("usr/lib/libxshmfence.so", "usr/lib/pkgconfig/xshmfence.pc")
+            checks["libdrm-final"] = ("usr/lib/libdrm.so", "usr/lib/pkgconfig/libdrm.pc")
+            checks["llvm-final"] = ("usr/bin/llvm-config", "usr/bin/llvm-tblgen",
+                                     "usr/lib/libLLVM.so", "usr/lib/cmake/llvm/LLVMConfig.cmake",
+                                     "usr/include/llvm/IR/Module.h")
+        # Inherited capability suppliers may have historical package IDs.
+        # Check paths without pretending to know the actual native manifest.
+        if tools - paths:
+            fail("inherited compiler tool path(s) absent: " + ", ".join(sorted(tools - paths)))
     missing = {n: sorted(set(checks[n]) - paths) for n in sorted(used)
                if n in checks and set(checks[n]) - paths}
     if missing:
