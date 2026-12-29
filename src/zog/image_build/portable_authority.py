@@ -35,11 +35,15 @@ def protected_bytes(path,maximum=MAX_ENVELOPE):
     path=Path(path)
     if not path.is_absolute() or path.resolve()!=path or path==Path("/"):
         _fail("authority path must be canonical absolute")
-    fd=os.open("/",os.O_RDONLY|os.O_DIRECTORY)
+    # Linux O_PATH acquires a directory identity without requiring directory
+    # enumeration permission. Each relative open still requires search access;
+    # the evidence leaf must be readable as before.
+    directory_flags=os.O_PATH|os.O_DIRECTORY|os.O_NOFOLLOW
+    fd=os.open("/",directory_flags)
     try:
         _trusted(os.fstat(fd),True)
         for part in path.parts[1:-1]:
-            nxt=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            nxt=os.open(part,directory_flags,dir_fd=fd)
             os.close(fd)
             fd=nxt
             _trusted(os.fstat(fd),True)
