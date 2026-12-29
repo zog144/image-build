@@ -76,4 +76,5 @@ jobs:
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
           export ZOG_REAL_COMPILER_FIXTURE=1
           export ZOG_SEARCH_ONLY_AUTHORITY=1
-          python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py tests/test_portable_authority.py tests/test_search_only_authority.py tests/test_portable_retention.py tests/test_portable_cli.py tests/test_cleanup.py tests/test_abandoned_cleanup.py
+          python -B -m pytest -q -rs -s tests/test_search_only_authority.py
+          python -B -m pytest -q -rs -s tests/test_compiler_extension.py tests/test_portable_xcb_plan.py tests/test_portable_compiler.py tests/test_portable_reapproval.py tests/test_generation_provenance.py tests/test_filesystem_transfer.py tests/test_portable_root.py tests/test_portable_authority.py tests/test_portable_retention.py tests/test_portable_cli.py tests/test_cleanup.py tests/test_abandoned_cleanup.py

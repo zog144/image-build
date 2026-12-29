@@ -134,6 +134,8 @@ def worker(operation, prefix, *args):
                     reason="explicit disposable hosted privileged fixture")
 def test_search_only_protected_reapproval_and_compilation(tmp_path):
     import uuid
+    import shutil
+    import tempfile
     from zog.image_build.metadata import identity
 
     base = Path("/etc/zog")/("search-only-ci-"+uuid.uuid4().hex)
@@ -142,15 +144,28 @@ def test_search_only_protected_reapproval_and_compilation(tmp_path):
     def admin(*args):
         return subprocess.check_output(["sudo","-n",*map(str,args)],text=True)
     env = os.environ.copy()
-    wheel = env["ZOG_PORTABLE_WHEEL_TARGET"]
-    env["PYTHONPATH"] = os.pathsep.join([wheel,str(Path(__file__).parent.resolve())]+
-        [p for p in env.get("PYTHONPATH","").split(os.pathsep) if p and p!=str(Path.cwd()/"src")])
+    # The GitHub runner's home is private; stage only the exact installed
+    # wheel, test sources and selected dependency import paths outside it.
+    # No ACL or mode change to the checkout or the authority fixture.
+    inputs = Path(tempfile.mkdtemp(prefix="zog-search-only-inputs-",dir="/tmp"))
+    inputs.chmod(0o755)
+    wheel = inputs/"wheel"
+    shutil.copytree(env["ZOG_PORTABLE_WHEEL_TARGET"],wheel)
+    tests = inputs/"tests"
+    shutil.copytree(Path(__file__).parent,tests,ignore=shutil.ignore_patterns("__pycache__"))
+    deps = []
+    for i,source in enumerate(env.get("PYTHONPATH","").split(os.pathsep)):
+        if source and Path(source).resolve()!=Path.cwd()/"src":
+            dest = inputs/("dep-"+str(i))
+            shutil.copytree(source,dest,ignore=shutil.ignore_patterns("__pycache__"))
+            deps.append(str(dest))
+    env["PYTHONPATH"] = os.pathsep.join([str(wheel),str(tests),*deps])
     def run(operation,*args,refusal=None):
         result = subprocess.run(["sudo","-n","env","PATH="+env["PATH"],
-            "PYTHONPATH="+env["PYTHONPATH"],"ZOG_PORTABLE_WHEEL_TARGET="+wheel,
+            "PYTHONPATH="+env["PYTHONPATH"],"ZOG_PORTABLE_WHEEL_TARGET="+str(wheel),
             "setpriv","--reuid="+str(OWNER),"--regid="+str(OWNER),"--clear-groups",
-            "--no-new-privs",sys.executable,"-B",str(Path(__file__).resolve()),operation,str(prefix),*map(str,args)],
-            cwd=Path.cwd(),capture_output=True,text=True)
+            "--no-new-privs",sys.executable,"-B",str(tests/Path(__file__).name),operation,str(prefix),*map(str,args)],
+            cwd=inputs,capture_output=True,text=True)
         if refusal is not None:
             assert result.returncode != 0 and refusal in result.stderr,result.stderr
             return
@@ -224,6 +239,7 @@ def test_search_only_protected_reapproval_and_compilation(tmp_path):
         assert run("probe","authority/probe.json",sha,4096) == {"fixture":"readable"}
     finally:
         admin("rm","-rf",base)
+        shutil.rmtree(inputs)
 
 
 if __name__ == "__main__":
