@@ -12,7 +12,7 @@ custody. Do not start another historical provenance reconstruction.
 
 ## Selected upstream evidence
 
-The December 1 review candidate ledger remains byte-identical:
+The [historical December 1 review candidate ledger](https://github.com/zog144/image-build/blob/4945368d8b9856c0d3af39ba8b5045b87d288d66/project/bootstrap/graphics-reconciliation-source-pin.py) remains available byte-identically in Git history:
 `596b590e2e069dd5bc5d4684ec7d303788b6cb7ddf1ea89bdd91b163b85517e0`.
 The ledger contains 57 input declarations, of which three (PCRE2, XCB image
 and renderutil) belong to the inherited fixture. Rehashed all 54 downloaded
@@ -22,12 +22,13 @@ are luit and libXft. No archive, digest or source pin changed. Source cache is
 hosted only, not native prepositioning. All three LLVM 21.1.6 assets and
 Terminus 4.49.1 are among the verified inputs. Use ordinary source acquisition.
 
-The October 1 pin in image-build unstable at `1f07e83dbd80dacb9bed0d6494c697375f0e26cd`
-contains some exact matching recipe entries, but not the complete executable
-recipe mapping for this new graphical selection. Do not substitute it blindly.
-Owner selects the approved monthly input that binds the exact selected recipe
-source lists; the December ledger is still a review candidate, not a canonical
-monthly replacement. Existing Fonts/XCB source custody and pins unchanged.
+The [canonical October pin](https://github.com/zog144/image-build/blob/ff2d274b63e8ea631b1b538634d7e2adb6848309/project/pins/2026-10-01/commit-pin.py) at exact revision
+`ff2d274b63e8ea631b1b538634d7e2adb6848309` is now the one active source lock.
+Byte SHA-256: `64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e`; logical identity:
+`af13c69b3fbd0deb0e494ec4ff3c9724ec44080b50052431afb211c39f73fd98`.
+It includes all 51 graphical stage source lists (15 existing, 36 added)
+and preserves the 139 original recipe mappings. No new monthly version.
+Existing Fonts/XCB captured source custody and pins remain unchanged.
 All 84 applicable original notice members were verified in the previous hosted
 pass, including LLVM companion and Terminus font/build-tool notices. Independent
 rights HOLD remains; technical source verification is not redistribution approval.
@@ -134,17 +135,38 @@ actual proxy access is asserted.
 ## Native handoff — not an instruction to execute now
 
 Read actual published post-XCB manifest, exact compiler/producer revision,
-selected monthly catalogue and recipe source identities from Work. Candidate
-monthly-style pin SHA-256:
-`596b590e2e069dd5bc5d4684ec7d303788b6cb7ddf1ea89bdd91b163b85517e0`.
-This ledger is source-review only, not the owner-selected monthly pin.
+selected monthly catalogue and recipe source identities from Work. Retrieve
+the exact canonical October pin from the owning unstable revision above.
+No independent December monthly lock is used.
 Read back XCB and Fonts outputs, including the DRI2 extension added to the
 preflight. Resolve missing paths precisely rather than rebuilding inherited
 packages. Existing 2-vCPU Host: effective processors 2 and jobs limit 2
 unless independently measured capacity is lower.
 
-**Later, after separate authorization**, use the existing installed
-Image-build context with a reviewed source checkout and selected inputs:
+**Immediate next batch is Mesa/LLVM only.** Prepare against the actual post-XCB
+manifest, with the canonical October pin obtained separately from the owning
+branch. Set `APPROVED_MONTHLY_PIN` to that exact file and
+`APPROVED_MONTHLY_PIN_SHA256` to its fixed digest above. Use an unused
+snapshot directory and separate report; the report includes the raw manifest
+SHA-256, logical manifest identity, predecessor/successor membership counts,
+source pin and resolved recipe/inventory identities. Preparation is not submission.
+
+```sh
+python project/bootstrap/prepare-graphical-recipes.py \
+  --predecessor-manifest "$SELECTED_MANIFEST" \
+  --generation "$SELECTED_GENERATION" \
+  --monthly-pin "$APPROVED_MONTHLY_PIN" \
+  --pin-sha256 "$APPROVED_MONTHLY_PIN_SHA256" \
+  --destination "$NEW_SNAPSHOT_DIRECTORY" \
+  --groups mesa --effective-processors 2 --jobs-limit 2 > "$SEPARATE_PREPARATION_REPORT"
+```
+
+The optional independently useful LLVM-only publication uses `--groups llvm`;
+then use a new actual LLVM successor manifest for the remaining Mesa selection.
+Do not include TurboVNC, xterm or i3 in the immediate batch.
+
+**Later only, after separate authorization**, the wider graphical preparation
+can use the existing installed Image-build context and the same canonical pin:
 
 ```sh
 python project/bootstrap/prepare-graphical-recipes.py \
@@ -179,9 +201,9 @@ Exact ordered fixture:
   startup-notification, xcb-util-cursor, xcb-util-keysyms, xcb-util-wm,
   xcb-util-xrm, yajl, i3.
 
-The unchanged candidate monthly-style ledger binds all 54 verified inputs;
-52 are in the 46-stage closure when the fixture includes the existing PCRE2
-and both initial XCB utilities. The actual monthly pin remains owner-selected.
+The amended canonical October pin binds all 54 verified inputs;
+52 are in the 46-stage fixture closure when PCRE2 and both additional XCB
+utilities are inherited. Actual membership controls the later Work selection.
 If the graph selected for Work differs, use actual dependency-sort output.
 The synthetic PCRE2 fallback remains bounded. Verify inherited /usr/bin/m4
 (Bison invokes it), Perl (i3 parser generation), and the other declared tools
@@ -250,3 +272,23 @@ Applying the exact CC policy commands to its previously installed upstream
 configuration changed only the commented no-remote-resize directive. Prior
 hosted builds and notice checks remain as recorded; no RFB/X11 runtime,
 producer deployment, controller recovery replay or live acceptance claim. Snapshot reproducibility does not simulate a live controller resume. No full installed producer or native Host operations.
+
+## Offline regression against the canonical pin (December 29)
+
+Retrieve the exact canonical October pin at the immutable revision above; do not
+copy its contents into this recipe branch or fetch a moving head. Tests require
+its exact byte digest and logical identity, and refuse an absent or substituted
+fixture. With the reviewed installed loader available in Python:
+
+```sh
+ZOG_GRAPHICAL_MONTHLY_PIN="$APPROVED_MONTHLY_PIN" \
+  python -m unittest discover -s tests -p test_mesa_selection.py -v
+```
+
+The five Mesa tests use an explicitly synthetic predecessor (not the native
+66-package generation), checking the 11 stages/17 inputs, 16 expected inherited
+IDs, reproducible two-job fingerprints/inventory, lower job limit, optional LLVM
+boundary, and refusal of a different month, wrong source digest, missing tools or
+packages, duplicate paths and mismatched generation identity. The broader 14 source regressions also passed using the same canonical October
+pin and the reviewed PR60/PR61 loader, with no later-stage compilation.
+Actual native manifest readback and in-root LLVM/Mesa linking remain separate.

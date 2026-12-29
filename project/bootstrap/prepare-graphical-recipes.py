@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,12 +21,15 @@ import tempfile
 from zog.image_build.errors import ImageBuildError
 from zog.image_build.filesystem import digest, inventory, sync_directory, sync_tree
 from zog.image_build.metadata import identity, literal, load_packages, order
-from zog.image_build.pins import validate
+from zog.image_build.pins import load as load_pin, validate
 from zog.image_build.recipe_snapshots import materialize
 
 # Reuse the exact PR51 helper. It does not run its CLI when imported.
 _xcb = runpy.run_path(str(Path(__file__).with_name("prepare-xcb-recipes.py")))
 jobs_for, make_prelude, CLEAR = (_xcb[k] for k in ("jobs_for", "make_prelude", "CLEAR"))
+
+# PR57 extends the existing October root filesystem, not a December version.
+MONTHLY_DATE = "2026-10-01"
 
 TARGETS = {"llvm": ("llvm-final",),
            "mesa": ("mesa-final",),
@@ -255,12 +259,19 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
         fail("new recipe destination required")
     if digest(monthly_pin) != pin_sha256:
         fail("independently selected source lock differs")
-    manifest = json.loads(Path(predecessor_manifest).read_bytes())
+    monthly = load_pin(monthly_pin)
+    if monthly["date"] != MONTHLY_DATE:
+        fail("PR57 requires the canonical October monthly pin")
+    manifest_bytes = Path(predecessor_manifest).read_bytes()
+    manifest = json.loads(manifest_bytes)
     if manifest["generation"] != generation or identity(manifest["inputs"]) != generation:
         fail("predecessor manifest identity differs")
     inherited = manifest["packages"]
     if not isinstance(inherited, dict) or not inherited:
         fail("predecessor membership missing")
+    paths = [row["path"] for row in manifest["outputs"]]
+    if len(set(paths)) != len(paths):
+        fail("duplicate predecessor inventory path")
     catalogue = project / "package"
     selected, used = plan(catalogue, inherited, groups)
     check_inherited(manifest, used, groups)
@@ -270,7 +281,10 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
     candidate = Path(tempfile.mkdtemp(prefix=".graphics-recipes-", dir=destination.parent))
     try:
         pin, before = materialize(catalogue, entries, candidate,
-                                  pin_date=literal(monthly_pin)["date"], monthly_pin_path=monthly_pin)
+                                  pin_date=MONTHLY_DATE, monthly_pin_path=monthly_pin)
+        if (pin["monthly_identity"] != identity(monthly)
+                or digest(monthly_pin) != pin_sha256):
+            fail("independently selected source lock changed during preparation")
         for name in selected:
             deps = dependencies(catalogue, name)
             deps = {k: [n for n in v if n not in inherited] for k, v in deps.items()}
@@ -289,9 +303,13 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
         if set(order(packages, selected, runtime_only=True)) != set(selected):
             fail("new runtime membership differs")
         report = {"status": "source-preparation-only", "predecessor": generation,
-                  "predecessor_manifest": identity(manifest), "groups": list(groups),
+                  "predecessor_manifest": identity(manifest),
+                  "predecessor_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                  "predecessor_package_count": len(inherited),
+                  "successor_package_count": len(inherited) + len(packages),
+                  "groups": list(groups),
                   "effective_processors": effective_processors, "configured_limit": limit,
-                  "jobs": jobs, "workspace_mount_modes": mount_modes, "pin_sha256": pin_sha256, "monthly_identity": pin["monthly_identity"],
+                  "jobs": jobs, "workspace_mount_modes": mount_modes, "pin_sha256": pin_sha256, "monthly_date": pin["date"], "monthly_identity": pin["monthly_identity"],
                   "inherited_dependencies": sorted(used), "targets": list(actual),
                   "original_recipes": {n: before[n].fingerprint for n in actual},
                   "recipes": {n: packages[n].fingerprint for n in actual},

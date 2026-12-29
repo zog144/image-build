@@ -12,14 +12,15 @@ to the repository.
 ## Exact inputs and rights
 
 - Compared every selected source identity with the existing candidate monthly-style
-  lock `project/bootstrap/graphics-reconciliation-source-pin.py`, SHA-256
+  [historical review ledger](https://github.com/zog144/image-build/blob/4945368d8b9856c0d3af39ba8b5045b87d288d66/project/bootstrap/graphics-reconciliation-source-pin.py), SHA-256
   `596b590e2e069dd5bc5d4684ec7d303788b6cb7ddf1ea89bdd91b163b85517e0`.
   **54/54** inputs of the original 48-stage fixture were retrieved through their
   existing URL and matched SHA-256: 50 archives and four existing libX11 patches.
   The reduced 46-stage closure uses 52 of these inputs (48 archives, four
   patches). No source URL, version, digest, patch, or monthly lock was changed.
-  Actual owner-selected monthly pin and published descendant remain Work's inputs;
-  this review ledger is not a replacement.
+  This describes the original hosted verification. From December 28 onward the
+  [canonical amended October pin](https://github.com/zog144/image-build/blob/ff2d274b63e8ea631b1b538634d7e2adb6848309/project/pins/2026-10-01/commit-pin.py) is the selected source lock; the
+  December ledger is not an executable input.
 - In particular, all three [LLVM 21.1.6 release assets](https://github.com/llvm/llvm-project/releases/tag/llvmorg-21.1.6)
   and the [Terminus 4.49.1 release archive](https://sourceforge.net/projects/terminus-font/files/terminus-font-4.49/)
   were retrieved and verified. Extracted exact archives for hosted tests, including

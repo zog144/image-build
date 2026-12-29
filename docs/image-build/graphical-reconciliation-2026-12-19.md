@@ -22,17 +22,18 @@ and all PR51/52 selected recipe and custody bytes.
   their historical branches into the producer. Preserve their original source
   pins and unresolved rights declarations; existing PR56 libX11 source and
   four selected security patch identities remain byte-identical.
-- `project/bootstrap/graphics-reconciliation-source-pin.py` is an independently
-  named **candidate** ledger for source review; its date is a candidate
-  selection label, not a recovered canonical December monthly set. It is
-  assembled from the exact retrieved draft recipes, unchanged PR56 recipe
-  sources and the explicitly identified extra sources below. It does not
-  alter current.py, the actual October/November locks or any selected operation.
+- The [historical December review ledger](https://github.com/zog144/image-build/blob/4945368d8b9856c0d3af39ba8b5045b87d288d66/project/bootstrap/graphics-reconciliation-source-pin.py) is retained in Git history only. On December 28 the owning unstable branch incorporated all
+  51 recipe mappings into the [canonical October pin](https://github.com/zog144/image-build/blob/ff2d274b63e8ea631b1b538634d7e2adb6848309/project/pins/2026-10-01/commit-pin.py).
+  The existing October mappings and source identities remain unchanged.
+  Do not maintain or select a second monthly lock in this recipe branch.
+  The exact December 29 preparation/fixture selection uses that canonical
+  file, byte SHA-256 `64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e`.
 - The preparation script uses existing materialize/load/validate/order,
   an explicitly supplied pin digest and predecessor manifest identity, emits
   exact selected commands, fingerprints, source lock and inventory identity
   and never submits work. Source-preparation artifacts are not grants.
-  A candidate source lock must be reviewed/selected before native execution.
+  Use the independently selected canonical October pin; the helper refuses
+  a non-October month and reports the original byte digest and logical identity.
   The initial XCB/Fonts recipes are not changed. PR51's exact preparation
   script (original blob `12ac386276f8829d8e5419b47a0c46e6ef2c2b97`) is reused
   unchanged for its job resolution and GNU Make jobserver guard.

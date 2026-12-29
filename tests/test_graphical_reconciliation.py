@@ -8,14 +8,14 @@ import subprocess
 import tempfile
 import unittest
 from zog.image_build.errors import ImageBuildError
-from zog.image_build.filesystem import digest, inventory
+from zog.image_build.filesystem import inventory
 from zog.image_build.metadata import identity, load_packages, order
 from zog.image_build.licensing import validate as validate_license
 from zog.image_build.pins import validate
+from graphical_pin_fixture import PIN, PIN_SHA256, require_pin
 
 PROJECT = Path(__file__).resolve().parents[1] / "project"
 PREP = runpy.run_path(str(PROJECT / "bootstrap/prepare-graphical-recipes.py"))
-PIN = PROJECT / "bootstrap/graphics-reconciliation-source-pin.py"
 CATALOGUE = PROJECT / "package"
 INHERITED = """check-final libevdev-final python-libevdev-final xorgproto-final
 libXau-final libXdmcp-final xcb-proto-final libxcb-final xcb-util-final
@@ -46,7 +46,7 @@ def prepare(tmp_path, jobs=2, limit=None, inherited=INHERITED, groups=("xvnc", "
             omit=None):
     manifest, generation = fixture_manifest(tmp_path, inherited, omit)
     dest = tmp_path / "recipes"
-    report = PREP["prepare"](PROJECT, manifest, generation, PIN, digest(PIN),
+    report = PREP["prepare"](PROJECT, manifest, generation, PIN, PIN_SHA256,
                              dest, groups, jobs, limit)
     return report, dest
 
@@ -98,7 +98,7 @@ def _pin_and_existing_snapshot_refusals(tmp_path):
         PREP["prepare"](PROJECT, manifest, generation, PIN, "0"*64, dest, ["xvnc"], 2)
     report, dest = prepare(tmp_path)
     with unittest.TestCase().assertRaisesRegex(ImageBuildError, "new recipe destination"):
-        PREP["prepare"](PROJECT, manifest, generation, PIN, digest(PIN), dest, ["xvnc"], 2)
+        PREP["prepare"](PROJECT, manifest, generation, PIN, PIN_SHA256, dest, ["xvnc"], 2)
     assert report["inventory_identity"] == identity(inventory(dest))
 
 
@@ -169,6 +169,10 @@ def _source_corrections():
 
 
 class GraphicalReconciliationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        require_pin()
+
     def test_snapshots_and_bounded_commands(self):
         for processors, limit, expected in [(1,None,1),(2,None,2),(12,2,2),(8,4,4)]:
             with self.subTest(processors=processors, limit=limit), tempfile.TemporaryDirectory() as directory:
@@ -243,7 +247,7 @@ class GraphicalReconciliationTests(unittest.TestCase):
                                     dict(path="tmp/.X11-unix", kind="directory", mode=0o700)])
             manifest.write_text(json.dumps(data))
             dest = root/"recipes"
-            report = PREP["prepare"](PROJECT, manifest, gen, PIN, digest(PIN), dest, ["xvnc"], 2)
+            report = PREP["prepare"](PROJECT, manifest, gen, PIN, PIN_SHA256, dest, ["xvnc"], 2)
             self.assertEqual(report["workspace_mount_modes"], {"tmp":0o755,"tmp/.X11-unix":0o700})
             script = load_packages(dest)["turbovnc-final"].steps["install"][0][-1]
             commands = "\n".join(line for line in script.splitlines() if line.startswith("install -d -m "))

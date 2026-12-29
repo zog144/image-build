@@ -2,6 +2,7 @@
 from pathlib import Path
 import ast
 import json
+import os
 import runpy
 import subprocess
 import tempfile
@@ -11,10 +12,10 @@ from zog.image_build.errors import ImageBuildError
 from zog.image_build.filesystem import digest, inventory
 from zog.image_build.metadata import identity, load_packages, order
 from zog.image_build.pins import validate
+from graphical_pin_fixture import PIN, PIN_DATE, PIN_IDENTITY, PIN_SHA256, require_pin
 
 PROJECT = Path(__file__).resolve().parents[1] / "project"
 PREP = runpy.run_path(str(PROJECT / "bootstrap/prepare-graphical-recipes.py"))
-PIN = PROJECT / "bootstrap/graphics-reconciliation-source-pin.py"
 CATALOGUE = PROJECT / "package"
 # Fixture covers the direct inherited dependencies, the three Fonts, all nine
 # XCB packages and compiler tools. It is not the native 66-package manifest.
@@ -29,6 +30,22 @@ EXPECTED = """xtrans-final libX11-final libXext-final libXfixes-final
 libXxf86vm-final libdrm-final libxshmfence-final llvm-final mako-final
 pyyaml-final mesa-final""".split()
 
+# Frozen two-job fixture expectations; an actual manifest must be checked separately.
+EXPECTED_RECIPES = {
+    "libX11-final": "55a6a57f1b7a5e0f1a4ed02a08ce21ef10502d4ac8bb1fdf60f5fbb33ceaecbf",
+    "libXext-final": "d35b0ca3803e07a575679f08ca96d3ab092ffb2a10172ff3de01fc1930b6e517",
+    "libXfixes-final": "d0df3c661fdd7d2484cc7f803c10ebe463ec5596e65f2e769ef356178e74d454",
+    "libXxf86vm-final": "61b87ee6ab327c6421804d4beb9efd49098fd2f39212d7411387c455550b0b62",
+    "libdrm-final": "fd5a0d8e636cba80eecfecbb5d6d55911d2480c7450f58ebaa5cf6d6c1471dbf",
+    "libxshmfence-final": "738c595828d83f783ca48cfaa3f9abf8cc6860ea0b7f9ea055ef3d8c4ca2cf64",
+    "llvm-final": "56d8bf4917144f98e80c867e995d9db087f9b8c258393024d54abf6263a9240c",
+    "mako-final": "b50f5e0ad4376028bd44fbb08e76c94b20ac9a074cfc714d0f2ec12e891e5f4a",
+    "mesa-final": "8e8fe365358dfc4792be24a927da5faa407f8550283dcc7229eed115cbb3c394",
+    "pyyaml-final": "c9a69007293bc2458c2dfba1ad264fc590131cba12645f4e5d915b75060dee56",
+    "xtrans-final": "6c055196595e7a6b9cffd9fb272d02fe2d7231a6c291172c114ad9be9e57e0c4",
+}
+EXPECTED_INVENTORY = "84006e768f9b0ba9c1bfc000f35eab6b69e8ad3f3b7f2813af9a01154ad4b6a4"
+
 
 def fixture(directory, inherited, omit=None):
     paths = {p for n, ps in PREP["INHERITED_PATHS"].items()
@@ -41,7 +58,7 @@ def fixture(directory, inherited, omit=None):
     if "llvm-final" in inherited:
         paths.update(ast.literal_eval(
             (CATALOGUE/"llvm/stages/final/produce-manifest.py").read_text())["required"])
-    inputs = {"architecture": "x86_64", "fixture": True}
+    inputs = {"architecture": "x86_64", "fixture": True, "inherited": sorted(inherited)}
     generation = identity(inputs)
     manifest = directory/"manifest.json"
     manifest.write_text(json.dumps({"generation": generation, "inputs": inputs,
@@ -51,11 +68,16 @@ def fixture(directory, inherited, omit=None):
 
 
 class MesaOnly(unittest.TestCase):
-    def prepare(self, directory, groups, inherited=INHERITED, omit=None):
+    @classmethod
+    def setUpClass(cls):
+        cls.monthly = require_pin()
+        cls.addClassCleanup(os.umask, os.umask(0o022))
+
+    def prepare(self, directory, groups, inherited=INHERITED, omit=None, jobs=2):
         m, generation = fixture(directory, inherited, omit)
         dest = directory/"recipes"
-        report = PREP["prepare"](PROJECT, m, generation, PIN, digest(PIN),
-                                 dest, groups, 8, 2)
+        report = PREP["prepare"](PROJECT, m, generation, PIN, PIN_SHA256,
+                                 dest, groups, 8, jobs)
         return report, dest
 
     def test_exact_mesa_selection(self):
@@ -70,15 +92,40 @@ class MesaOnly(unittest.TestCase):
             self.assertIsNone(report["workspace_mount_modes"])
             self.assertEqual(len([s for p in packages.values() for s in p.sources]), 17)
             self.assertEqual(report["inventory_identity"], identity(inventory(dest)))
-            self.assertEqual(validate(dest, packages)["date"], "2026-12-01")
+            self.assertEqual(report["inventory_identity"], EXPECTED_INVENTORY)
+            self.assertEqual(report["recipes"], EXPECTED_RECIPES)
+            pin = validate(dest, packages)
+            self.assertEqual(pin["date"], PIN_DATE)
+            self.assertEqual(pin["monthly_identity"], PIN_IDENTITY)
+            self.assertEqual(report["monthly_date"], PIN_DATE)
+            self.assertEqual(report["monthly_identity"], PIN_IDENTITY)
+            self.assertEqual(report["pin_sha256"], PIN_SHA256)
+            self.assertEqual(report["predecessor_manifest_sha256"], digest(Path(d)/"manifest.json"))
+            self.assertEqual(report["predecessor_package_count"], len(INHERITED))
+            self.assertEqual(report["successor_package_count"], len(INHERITED) + 11)
+            self.assertEqual(report["inherited_dependencies"], sorted("""
+                bison-native-environment cmake-final expat-final flex-final libxcb-final
+                meson-final ninja-final pkgconf-final python-final python-installer-final
+                python-markupsafe-final python-packaging-final python-setuptools-final
+                python-wheel-final xorgproto-final zlib-native-environment
+            """.split()))
+            self.assertEqual(set(pin["packages"]), set(EXPECTED))
             for name, p in packages.items():
                 self.assertEqual(report["recipes"][name], p.fingerprint)
+                project = name[:-6]
+                key = project+"/stages/final"
+                self.assertEqual(list(p.sources), self.monthly["packages"][project]["recipes"][key])
+                self.assertEqual(pin["packages"][name]["sources"], list(p.sources))
                 self.assertEqual(list(p.sources), ast.literal_eval(
                     (CATALOGUE/name[:-6]/"stages/final/sources.py").read_text()))
                 for phase, commands in p.steps.items():
                     for command in commands:
                         self.assertNotIn("make -j8", command[-1])
                         for line in command[-1].splitlines():
+                            if "/usr/bin/make -j" in line:
+                                self.assertIn("-j2 ", line)
+                            if "meson install " in line:
+                                self.assertIn("--no-rebuild", line)
                             if "meson compile " in line:
                                 self.assertIn("-j 2", line)
                             if "cmake --build " in line:
@@ -92,6 +139,42 @@ class MesaOnly(unittest.TestCase):
             self.assertIn("meson compile -C build-mesa -j 2",
                           packages["mesa-final"].steps["build"][0][-1])
 
+    def test_reproducible_snapshot_and_one_job_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            a,b,c = (root / name for name in ("a","b","c"))
+            for path in (a,b,c): path.mkdir()
+            first, _ = self.prepare(a, ["mesa"])
+            second, _ = self.prepare(b, ["mesa"])
+            self.assertEqual(first, second)
+            fallback, dest = self.prepare(c, ["mesa"], jobs=1)
+            self.assertEqual(fallback["targets"], first["targets"])
+            self.assertEqual(fallback["jobs"], 1)
+            self.assertNotEqual(fallback["inventory_identity"], first["inventory_identity"])
+            packages = load_packages(dest)
+            self.assertIn("--parallel 1", packages["llvm-final"].steps["build"][0][-1])
+            self.assertIn("-j 1", packages["mesa-final"].steps["build"][0][-1])
+
+    def test_alternate_month_and_manifest_identity_refusals(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            m, gen = fixture(root, INHERITED)
+            dest = root/"recipes"
+            changed = root/"alternative.py"
+            changed.write_text(repr({**self.monthly, "date": "2026-12-01"}))
+            with self.assertRaisesRegex(ImageBuildError, "canonical October"):
+                PREP["prepare"](PROJECT, m, gen, changed, digest(changed), dest, ["mesa"], 2, 2)
+            with self.assertRaisesRegex(ImageBuildError, "source lock differs"):
+                PREP["prepare"](PROJECT, m, gen, PIN, "0"*64, dest, ["mesa"], 2, 2)
+            with self.assertRaisesRegex(ImageBuildError, "manifest identity differs"):
+                PREP["prepare"](PROJECT, m, "0"*64, PIN, PIN_SHA256, dest, ["mesa"], 2, 2)
+            row = json.loads(m.read_text())
+            row["outputs"].append(row["outputs"][0])
+            m.write_text(json.dumps(row))
+            with self.assertRaisesRegex(ImageBuildError, "duplicate predecessor inventory"):
+                PREP["prepare"](PROJECT, m, gen, PIN, PIN_SHA256, dest, ["mesa"], 2, 2)
+            self.assertFalse(dest.exists())
+
     def test_optional_llvm_boundary(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -100,10 +183,18 @@ class MesaOnly(unittest.TestCase):
             first, _ = self.prepare(a, ["llvm"])
             second, _ = self.prepare(b, ["mesa"], INHERITED + ["llvm-final"])
             self.assertEqual(first["targets"], ["llvm-final"])
+            self.assertNotEqual(first["predecessor"], second["predecessor"])
             self.assertEqual(second["targets"], [n for n in EXPECTED if n != "llvm-final"])
             self.assertEqual(set(first["targets"]+second["targets"]), set(EXPECTED))
 
     def test_missing_inherited_requirements_fail_before_snapshot(self):
+        for package in ("cmake-final", "python-wheel-final", "python-markupsafe-final", "zlib-native-environment"):
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                inherited = [n for n in INHERITED if n != package]
+                with self.assertRaisesRegex(ImageBuildError, package):
+                    self.prepare(root, ["mesa"], inherited=inherited)
+                self.assertFalse((root/"recipes").exists())
         for path in ("usr/bin/m4", "usr/bin/g++", "usr/bin/patch", "usr/lib/pkgconfig/zlib.pc",
                      "usr/lib/pkgconfig/xcb-dri2.pc", "usr/share/pkgconfig/glproto.pc"):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as d:
