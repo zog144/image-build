@@ -136,6 +136,7 @@ def test_search_only_protected_reapproval_and_compilation(tmp_path):
     import uuid
     import shutil
     import tempfile
+    import time
     from zog.image_build.metadata import identity
 
     base = Path("/etc/zog")/("search-only-ci-"+uuid.uuid4().hex)
@@ -193,6 +194,16 @@ def test_search_only_protected_reapproval_and_compilation(tmp_path):
         approval = dict(old["approval"],
                         authority="fixture independent reapproval",predecessor_approval_id=old["approval_id"],
                         predecessor_receipt=identity(old))
+        # Same custody still requires a genuinely new observation. Publish
+        # a distinct fixture installation summary, retaining the original bytes.
+        prior = selector["installation"]
+        summary = read(prior["evidence_path"])
+        summary["observed_at"] = int(time.time())
+        summary_path = protected/"installation-renewed.json"
+        descriptor = dict(prior,evidence_path=str(summary_path),
+                          evidence_sha256=put(summary_path,summary))
+        selector["installation"] = descriptor
+        approval["subject"] = dict(approval["subject"],installation=descriptor)
         # Publish the new exact protected approval and pending selector as root.
         from zog.image_build.portable_adoption import REAPPROVAL
         approval["kind"] = REAPPROVAL
