@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import pprint
 import re
 import runpy
@@ -93,6 +94,19 @@ INHERITED_PATHS = {
     "util-linux-native-environment": ("usr/lib/libuuid.so", "usr/lib/pkgconfig/uuid.pc"),
 }
 
+# The imported compiler retains these historical dependencies as outputs of
+# accepted-python-base, not independent package records. Only this explicit
+# capability list may be resolved through that record; no arbitrary fallback
+# to an unowned path, Host executable or invented package membership.
+BASE_SUPPLIER = "accepted-python-base"
+BASE_REQUIREMENTS = {
+    "bison-native-environment": ("usr/bin/bison",),
+    "flex-final": ("usr/bin/flex",),
+    "python-final": ("usr/bin/python3",),
+    "expat-final": ("usr/include/expat.h", "usr/lib/libexpat.so", "usr/lib/pkgconfig/expat.pc"),
+    "zlib-native-environment": ("usr/include/zlib.h", "usr/lib/libz.so", "usr/lib/pkgconfig/zlib.pc"),
+}
+
 
 def fail(message):
     raise ImageBuildError("graphical preparation: " + message)
@@ -111,12 +125,12 @@ def dependencies(catalogue, name):
     return deps
 
 
-def plan(catalogue, inherited, groups):
+def plan(catalogue, inherited, groups, base_requirements=()):
     visiting, visited, selected, used = set(), set(), [], set()
     if not groups or any(group not in TARGETS for group in groups):
         fail("select llvm, mesa, xvnc, xterm and/or i3")
     def visit(name):
-        if name in inherited:
+        if name in inherited or name in base_requirements:
             used.add(name)
             return
         if name in visiting:
@@ -136,6 +150,48 @@ def plan(catalogue, inherited, groups):
     if not selected:
         fail("all requested packages are already inherited")
     return selected, used
+
+
+def check_base_requirements(manifest, used):
+    aliases = sorted(set(used) - set(manifest["packages"]))
+    if not aliases:
+        return {}
+    supplier = manifest["packages"].get(BASE_SUPPLIER, {})
+    owned = supplier.get("outputs", [])
+    root = {r["path"]: r for r in manifest["outputs"]}
+    base = {r["path"]: r for r in owned}
+    if len(base) != len(owned):
+        fail("duplicate inherited base output path")
+
+    def require_path(name, path):
+        seen = set()
+        while True:
+            r, b = root.get(path), base.get(path)
+            # Development integrity omits root file hashes, not the original
+            # package output records. Compare all recorded root row fields.
+            if (path in seen or not r or not b
+                    or r.get("kind") not in {"file", "symlink"}
+                    or any(b.get(k) != v for k, v in r.items())):
+                fail(name + " inherited base output absent or inconsistent: " + path)
+            if r["kind"] == "file":
+                if path.startswith("usr/bin/") and not r.get("mode", 0) & 0o111:
+                    fail(name + " inherited base tool is not executable: " + path)
+                return
+            seen.add(path)
+            target = r.get("target")
+            if not isinstance(target, str) or not target:
+                fail(name + " invalid inherited base symlink: " + path)
+            path = posixpath.normpath(target.lstrip("/") if target.startswith("/")
+                                      else posixpath.join(posixpath.dirname(path), target))
+            if path == ".." or path.startswith("../"):
+                fail(name + " inherited base symlink escapes root")
+
+    for name in aliases:
+        if name not in BASE_REQUIREMENTS or BASE_SUPPLIER not in manifest["packages"]:
+            fail("missing inherited package: " + name)
+        for path in BASE_REQUIREMENTS[name]:
+            require_path(name, path)
+    return {name: BASE_SUPPLIER for name in aliases}
 
 
 def check_inherited(manifest, used, groups):
@@ -273,7 +329,9 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
     if len(set(paths)) != len(paths):
         fail("duplicate predecessor inventory path")
     catalogue = project / "package"
-    selected, used = plan(catalogue, inherited, groups)
+    selected, used = plan(catalogue, inherited, groups,
+                          BASE_REQUIREMENTS if BASE_SUPPLIER in inherited else ())
+    base_suppliers = check_base_requirements(manifest, used)
     check_inherited(manifest, used, groups)
     mount_modes = workspace_mount_modes(manifest) if "turbovnc-final" in selected else None
     entries = [{"id": n, "project": n[:-6], "recipe": n[:-6]+"/stages/final"}
@@ -287,7 +345,8 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
             fail("independently selected source lock changed during preparation")
         for name in selected:
             deps = dependencies(catalogue, name)
-            deps = {k: [n for n in v if n not in inherited] for k, v in deps.items()}
+            deps = {k: [n for n in v if n not in inherited and n not in base_suppliers]
+                    for k, v in deps.items()}
             for file, data in [("dependencies.py", deps),
                                ("build.py", resolve_build(literal(candidate/name/"build.py"), jobs,
                                    mount_modes if name == "turbovnc-final" else None))]:
@@ -310,7 +369,9 @@ def prepare(project, predecessor_manifest, generation, monthly_pin, pin_sha256,
                   "groups": list(groups),
                   "effective_processors": effective_processors, "configured_limit": limit,
                   "jobs": jobs, "workspace_mount_modes": mount_modes, "pin_sha256": pin_sha256, "monthly_date": pin["date"], "monthly_identity": pin["monthly_identity"],
-                  "inherited_dependencies": sorted(used), "targets": list(actual),
+                  "inherited_dependencies": sorted(used),
+                  "inherited_dependency_suppliers": {n: base_suppliers.get(n, n) for n in sorted(used)},
+                  "targets": list(actual),
                   "original_recipes": {n: before[n].fingerprint for n in actual},
                   "recipes": {n: packages[n].fingerprint for n in actual},
                   "inventory_identity": identity(inventory(candidate))}

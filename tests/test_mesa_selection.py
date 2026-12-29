@@ -67,6 +67,33 @@ def fixture(directory, inherited, omit=None):
     return manifest, generation
 
 
+def imported_base_fixture(directory):
+    """Synthetic owner/root rows for the actual imported-base *shape* only."""
+    requirements = PREP["BASE_REQUIREMENTS"]
+    inherited = [n for n in INHERITED if n not in requirements] + ["accepted-python-base"]
+    m, generation = fixture(directory, inherited)
+    data = json.loads(m.read_text())
+    rows = {r["path"]: r for r in data["outputs"]}
+    owned = {}
+    for paths in requirements.values():
+        for path in paths:
+            row = {"path": path, "kind": "file",
+                   "mode": 0o755 if path.startswith("usr/bin/") else 0o644}
+            if path in {"usr/bin/python3", "usr/lib/libexpat.so", "usr/lib/libz.so"}:
+                target = path + ".fixture"
+                owned[target] = {"path": target, "kind": "file", "mode": 0o755}
+                row.update(kind="symlink", target=target.rsplit("/", 1)[-1], mode=0o777)
+            owned[path] = row
+    rows.update(owned)
+    # Development root rows lack file hashes; historical owned outputs retain them.
+    data["outputs"] = list(rows.values())
+    data["packages"]["accepted-python-base"]["outputs"] = [
+        dict(r, sha256="a"*64) if r["kind"] == "file" else dict(r)
+        for r in owned.values()]
+    m.write_text(json.dumps(data))
+    return m, generation, data
+
+
 class MesaOnly(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -138,6 +165,51 @@ class MesaOnly(unittest.TestCase):
                           packages["llvm-final"].steps["build"][0][-1])
             self.assertIn("meson compile -C build-mesa -j 2",
                           packages["mesa-final"].steps["build"][0][-1])
+
+    def test_imported_base_supplies_five_historical_requirements(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            m, generation, data = imported_base_fixture(root)
+            dest = root/"recipes"
+            report = PREP["prepare"](PROJECT, m, generation, PIN, PIN_SHA256,
+                                     dest, ["mesa"], 2, 2)
+            self.assertEqual(report["targets"], EXPECTED)
+            self.assertEqual(report["recipes"], EXPECTED_RECIPES)
+            self.assertEqual(report["inventory_identity"], EXPECTED_INVENTORY)
+            self.assertEqual(report["predecessor_package_count"], len(data["packages"]))
+            self.assertEqual(report["successor_package_count"], len(data["packages"]) + 11)
+            self.assertEqual({k for k, v in report["inherited_dependency_suppliers"].items()
+                              if v == "accepted-python-base"}, set(PREP["BASE_REQUIREMENTS"]))
+            self.assertFalse(set(load_packages(dest)) & set(data["packages"]))
+
+    def test_imported_base_requires_owned_matching_resolved_outputs(self):
+        for defect in ("not-owned", "not-in-root", "changed-link", "dangling-link",
+                       "not-executable", "duplicate-owner"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                m, generation, data = imported_base_fixture(root)
+                owned = data["packages"]["accepted-python-base"]["outputs"]
+                outputs = data["outputs"]
+                if defect == "not-owned":
+                    owned[:] = [r for r in owned if r["path"] != "usr/bin/bison"]
+                elif defect == "not-in-root":
+                    outputs[:] = [r for r in outputs if r["path"] != "usr/lib/pkgconfig/expat.pc"]
+                elif defect == "changed-link":
+                    next(r for r in outputs if r["path"] == "usr/lib/libz.so")["target"] = "unrelated"
+                elif defect == "dangling-link":
+                    for rows in (owned, outputs):
+                        rows[:] = [r for r in rows if r["path"] != "usr/bin/python3.fixture"]
+                elif defect == "not-executable":
+                    for rows in (owned, outputs):
+                        next(r for r in rows if r["path"] == "usr/bin/flex")["mode"] = 0o644
+                elif defect == "duplicate-owner":
+                    owned.append(dict(owned[0]))
+                m.write_text(json.dumps(data))
+                dest = root/"recipes"
+                with self.assertRaisesRegex(ImageBuildError, "inherited base"):
+                    PREP["prepare"](PROJECT, m, generation, PIN, PIN_SHA256,
+                                     dest, ["mesa"], 2, 2)
+                self.assertFalse(dest.exists())
 
     def test_reproducible_snapshot_and_one_job_fallback(self):
         with tempfile.TemporaryDirectory() as d:

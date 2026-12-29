@@ -285,10 +285,25 @@ ZOG_GRAPHICAL_MONTHLY_PIN="$APPROVED_MONTHLY_PIN" \
   python -m unittest discover -s tests -p test_mesa_selection.py -v
 ```
 
-The five Mesa tests use an explicitly synthetic predecessor (not the native
-66-package generation), checking the 11 stages/17 inputs, 16 expected inherited
-IDs, reproducible two-job fingerprints/inventory, lower job limit, optional LLVM
-boundary, and refusal of a different month, wrong source digest, missing tools or
-packages, duplicate paths and mismatched generation identity. The broader 14 source regressions also passed using the same canonical October
-pin and the reviewed PR60/PR61 loader, with no later-stage compilation.
-Actual native manifest readback and in-root LLVM/Mesa linking remain separate.
+The seven Mesa source tests use explicitly synthetic predecessors, checking the
+11 stages/17 inputs, 16 expected inherited dependency IDs, reproducible two-job
+fingerprints/inventory, lower job limit, optional LLVM boundary, and refusal
+of a different month, wrong source digest, missing tools or packages, duplicate
+paths and mismatched generation identity. The broader 14 source regressions
+also pass with the canonical October pin and reviewed PR60/PR61 loader.
+
+The actual 66-member imported compiler manifest disclosed that five historical
+dependency IDs (bison-native-environment, flex-final, python-final, expat-final
+and zlib-native-environment) are supplied by accepted-python-base rather than
+separate package entries. The selector now resolves only those explicit
+capabilities when absent as individual entries and only after verifying matching
+owned and composed output rows, including in-root symlink targets and executable
+tool modes. It records logical requirements and their actual suppliers separately;
+it does not alter the predecessor or invent membership. Synthetic regression
+covers this layout and refuses unowned, missing, inconsistent, dangling,
+non-executable or duplicate recorded outputs. The local diagnostic against the
+actual retained manifest resolves the same 11 targets and original/resolved
+fingerprints and two-job inventory, with 66 to 77 projected membership. The
+private manifest is not a repository fixture. Independently accepted custody and
+fresh reference/selected preparation under existing authority remain necessary;
+in-root LLVM/Mesa compilation and linking have not run.
