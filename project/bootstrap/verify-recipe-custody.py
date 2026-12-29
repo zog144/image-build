@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import re
 
 from zog.image_build.errors import ImageBuildError
@@ -12,7 +13,7 @@ from zog.image_build.pins import validate
 
 PREPARATION = {"xcb": "17d933d26509fd005d4829485253a9f990377f8d",
                "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c",
-               "mesa": "41ca26de598959221f980008dedbaa26e5811663"}
+               "mesa": "029feb3fc10d7c26f24f6031a22e7272f87574d7"}
 FONTS_PIN = "5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
 XCB_PIN = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
 XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb728226dda7",
@@ -24,6 +25,18 @@ MESA_PIN = "64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e"
 MESA = ["xtrans-final","libX11-final","libXext-final","libXfixes-final",
         "libXxf86vm-final","libdrm-final","libxshmfence-final","llvm-final",
         "mako-final","pyyaml-final","mesa-final"]
+MESA_INHERITED = sorted("""bison-native-environment cmake-final expat-final flex-final
+libxcb-final meson-final ninja-final pkgconf-final python-final python-installer-final
+python-markupsafe-final python-packaging-final python-setuptools-final python-wheel-final
+xorgproto-final zlib-native-environment""".split())
+MESA_BASE = "accepted-python-base"
+MESA_BASE_REQUIREMENTS = {
+    "bison-native-environment": ("usr/bin/bison",),
+    "flex-final": ("usr/bin/flex",),
+    "python-final": ("usr/bin/python3",),
+    "expat-final": ("usr/include/expat.h", "usr/lib/libexpat.so", "usr/lib/pkgconfig/expat.pc"),
+    "zlib-native-environment": ("usr/include/zlib.h", "usr/lib/libz.so", "usr/lib/pkgconfig/zlib.pc"),
+}
 
 
 def require(ok, message):
@@ -55,6 +68,48 @@ def facts(path):
                           for n,p in packages.items()})
 
 
+def mesa_suppliers(manifest):
+    # Derive the exact logical dependency suppliers from the independently
+    # selected manifest, never from a submitted preparation report. Only the
+    # five reviewed historical capabilities can resolve to accepted-python-base.
+    inherited=manifest["packages"]
+    aliases=set(MESA_INHERITED)-set(inherited)
+    require(aliases <= set(MESA_BASE_REQUIREMENTS)
+            and (not aliases or MESA_BASE in inherited),
+            "Mesa inherited supplier membership differs")
+    if aliases:
+        rows=manifest["outputs"]
+        owned=inherited[MESA_BASE].get("outputs",[])
+        root={r["path"]:r for r in rows}
+        base={r["path"]:r for r in owned}
+        require(len(root)==len(rows) and len(base)==len(owned),
+                "Mesa inherited supplier output paths duplicated")
+        for name in sorted(aliases):
+            for required in MESA_BASE_REQUIREMENTS[name]:
+                path=required
+                seen=set()
+                while True:
+                    r,b=root.get(path),base.get(path)
+                    require(path not in seen and r is not None and b is not None
+                            and r.get("kind") in ("file","symlink")
+                            and all(b.get(k)==v for k,v in r.items()),
+                            "Mesa inherited supplier output differs: "+path)
+                    if r["kind"]=="file":
+                        require(not required.startswith("usr/bin/")
+                                or (type(r.get("mode")) is int and r["mode"] & 0o111),
+                                "Mesa inherited supplier tool not executable: "+path)
+                        break
+                    seen.add(path)
+                    target=r.get("target")
+                    require(isinstance(target,str) and bool(target),
+                            "Mesa inherited supplier symlink differs: "+path)
+                    path=posixpath.normpath(target.lstrip("/") if target.startswith("/")
+                                           else posixpath.join(posixpath.dirname(path),target))
+                    require(path!=".." and not path.startswith("../"),
+                            "Mesa inherited supplier symlink escapes root")
+    return {name:MESA_BASE if name in aliases else name for name in MESA_INHERITED}
+
+
 def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limit,
                    preparation_report, preparation_report_sha256,
                    predecessor_manifest, predecessor_manifest_sha256):
@@ -75,7 +130,9 @@ def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limi
     require(set(packages)==set(MESA) and list(order(packages,MESA))==MESA
             and list(order(packages,MESA,runtime_only=True))==MESA,
             "Mesa additive graph differs")
+    suppliers=mesa_suppliers(manifest)
     expected=dict(status="source-preparation-only",groups=["mesa"],predecessor=generation,
+                  inherited_dependencies=MESA_INHERITED,inherited_dependency_suppliers=suppliers,
                   predecessor_manifest=identity(manifest),
                   predecessor_manifest_sha256=predecessor_manifest_sha256,
                   predecessor_package_count=len(manifest["packages"]),
@@ -105,6 +162,7 @@ def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limi
                 predecessor_manifest_sha256=predecessor_manifest_sha256,
                 predecessor_package_count=expected["predecessor_package_count"],
                 successor_package_count=expected["successor_package_count"],
+                inherited_dependencies=MESA_INHERITED,inherited_dependency_suppliers=suppliers,
                 preparation_report_sha256=preparation_report_sha256,targets=MESA)
 
 

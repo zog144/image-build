@@ -23,7 +23,7 @@ trees. No other writer from pre-plan verification through the producer snapshot
 or during continuation. Use the accepted installed Python with -I -B; do not
 install the recipe checkout into the runtime.
 
-- GRAPHICS_TREE: exact PR57 41ca26de598959221f980008dedbaa26e5811663 (verify
+- GRAPHICS_TREE: exact PR57 029feb3fc10d7c26f24f6031a22e7272f87574d7 (verify
   detached revision and clean tracked recipe/preparer contents before use).
 - OCT_TREE: exact ff2d274b63e8ea631b1b538634d7e2adb6848309.
 - CUSTODY_TREE: exact independently accepted successor revision of this PR.
@@ -33,8 +33,11 @@ install the recipe checkout into the runtime.
   `a3f08e68c6de42e8c401f1337e518ff65ff3f25751f2e19a36a3f5a8ad3d7092`,
   16,258,212 bytes, SHA256
   `ce81652e74e64eb669dab042a370ef7f306fc62adec891c4d150eb8d505c935c`.
-  Verify these against the actual retained manifest; the bytes are not
-  available in the source-side fixture. Do not recreate or substitute it.
+  The exact privately supplied bytes were verified offline, including manifest
+  identity `b12800854b9d27644e224b88e6729a3374fd32bacd08392bb008c2218cac835f`
+  and 66 actual members. Recheck the actual retained Work-side bytes under
+  exclusive custody; no private manifest is committed to source or CI.
+  Do not recreate or substitute it.
 - REF, SELECTED: distinct new independently prepared recipe directories;
   SELECTED must be the exact package_dir in the protected configuration.
 - PREP_REPORT, SELECTED_PREP: independent and selected preparation reports.
@@ -51,7 +54,7 @@ umask 022
 PIN="$OCT_TREE/project/pins/2026-10-01/commit-pin.py"
 PIN_SHA=64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e
 CUSTODY="$CUSTODY_TREE/project/bootstrap/verify-recipe-custody.py"
-test "$(git -C "$GRAPHICS_TREE" rev-parse HEAD)" = 41ca26de598959221f980008dedbaa26e5811663
+test "$(git -C "$GRAPHICS_TREE" rev-parse HEAD)" = 029feb3fc10d7c26f24f6031a22e7272f87574d7
 test "$(git -C "$OCT_TREE" rev-parse HEAD)" = ff2d274b63e8ea631b1b538634d7e2adb6848309
 test "$(sha256sum "$PIN" | cut -d' ' -f1)" = "$PIN_SHA"
 test "$(sha256sum "$MANIFEST" | cut -d' ' -f1)" = "$M"
@@ -75,7 +78,29 @@ Confirm the new selector's `monthly_date=2026-10-01`,
 `predecessor_manifest_sha256=M`, `predecessor_package_count=66` and
 `successor_package_count=77`. The custody helper cross-checks these fields
 against the independently selected manifest bytes, pin and exact closure.
-If any differ, stop; the hosted fixture has different membership counts.
+Confirm the report's complete 16-entry `inherited_dependencies` and
+`inherited_dependency_suppliers` map. On the actual 66-package compiler,
+the following five logical dependencies are supplied by `accepted-python-base`,
+not additional standalone package memberships:
+
+| Logical dependency | Actual inherited supplier |
+|---|---|
+| bison-native-environment | accepted-python-base |
+| flex-final | accepted-python-base |
+| python-final | accepted-python-base |
+| expat-final | accepted-python-base |
+| zlib-native-environment | accepted-python-base |
+
+The other eleven inherited logical dependencies map to themselves (cmake-final,
+libxcb-final, meson-final, ninja-final, pkgconf-final, python-installer-final,
+python-markupsafe-final, python-packaging-final, python-setuptools-final,
+python-wheel-final, xorgproto-final). The custody helper derives the expected
+map from the selected manifest and independently checks matching supplier/root
+output rows, symlink targets and executable tool modes for the five historical
+capabilities. This is manifest evidence, not a claim of native execution.
+The supplier map and logical dependencies are retained in REPORT. Do not
+materialize aliases as package records or rebuild these inherited packages.
+If any differ, stop; the hosted fixtures have different membership counts.
 Do not derive Q from an untrusted replacement report or prepare REF from
 SELECTED. The preparation revision in the custody report denotes the
 independently verified checkout, not an attestation of Git by the helper.
@@ -137,16 +162,21 @@ in the historical XCB custody procedure.
 
 The new CI workflow installs the exact PR61 component wheel and runs the
 actual graphical preparer against the exact October pin. It exercises
-a disposable filesystem-only baseline with synthetic file bytes and 28
-inherited package names, actual transfer/adoption, protected plan creation
+two disposable filesystem-only baselines with synthetic file bytes: 28
+standalone inherited package names and 24 with the five historical dependencies
+represented by accepted-python-base, actual transfer/adoption, protected plan creation
 and producer pipeline preparation (no execution). It compares independent
 snapshots, refuses the valid one-job alternative (also when both directories
 are substituted against the selected independent preparation report),
-wrong manifest digest, missing or inconsistent new selector report fields
-(even with reselected report digests), and wrong predecessor identity in the plan;
+wrong manifest digest, missing or inconsistent selector report fields and
+supplier maps (even with reselected report digests), unowned/changed/dangling/
+non-executable supplier paths, duplicate owner rows, missing standalone
+dependency, and wrong predecessor identity in the plan;
 confirms unchanged fixture inventory and source pin identities; then
 checks the retained producer snapshot, including refusal when both snapshot
 and stored inventory are changed. Historical PR52 tests remain unchanged.
-The native 66-package manifest and its exact snapshot fingerprints/inventory
-must be independently selected by Work; the hosted fixture is not a
-substitute for native selection or compilation.
+The actual private 66-package manifest passed independent offline supplier
+verification; the graphical reconciliation diagnostic matched the existing
+11-stage fingerprints and inventory. Work still independently selects the
+actual retained manifest and reference/selected snapshots; the hosted fixtures
+are not a substitute for native authority, selection or compilation.

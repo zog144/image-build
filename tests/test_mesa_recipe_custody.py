@@ -42,7 +42,7 @@ cmake-final ninja-final meson-final pkgconf-final bison-native-environment
 flex-final gcc-final m4-native-verification""".split()
 
 
-def synthetic_origin(tmp, prep):
+def synthetic_origin(tmp, prep, imported_base):
     # Actual producer publication with deliberately descriptive historical
     # membership only. No canonical historical record store is fabricated.
     root=tmp/"fixture-root"
@@ -60,23 +60,53 @@ def synthetic_origin(tmp, prep):
     origin=ImageBuild(package_dir=tmp/"unused",state_dir=tmp/"origin/state",integrity_policy=DEVELOPMENT)
     inputs=origin._bind_integrity(dict(schema=2,kind="image",architecture=platform.machine(),
                                        fixture="Mesa custody planning only"))
+    members={n:{} for n in INHERITED}
+    if imported_base:
+        # Independently model the native membership shape without publishing
+        # the private native manifest or fabricating historical package records.
+        inputs["imported_base_fixture"]=True
+        owned_paths=set()
+        for name, requirements in C["MESA_BASE_REQUIREMENTS"].items():
+            del members[name]
+            for path in requirements:
+                leaf=root/path
+                owned_paths.add(path)
+                if path in ("usr/bin/python3","usr/lib/libexpat.so","usr/lib/libz.so"):
+                    target=leaf.with_name(leaf.name+".fixture")
+                    leaf.rename(target)
+                    leaf.symlink_to(target.name)
+                    owned_paths.add(target.relative_to(root).as_posix())
+                    if path.startswith("usr/bin/"):
+                        target.chmod(0o755)
+                elif path.startswith("usr/bin/"):
+                    leaf.chmod(0o755)
+        # Package rows can have historical hashes while development root rows
+        # do not. Both are from the actual synthetic test root.
+        members[C["MESA_BASE"]]={"outputs":[r for r in inventory(root) if r["path"] in owned_paths]}
     generation=identity(inputs)
     # An explicit fixture pointer, never used as canonical evidence by the
     # filesystem-only baseline branch. No real historical record is claimed.
     pointer=dict(schema=1,host_id="host-a",project_id="project-a",generation=generation,
                  **{k:"0"*64 for k in ("build_id","prepared","inputs","record","result","output")})
-    source=origin._publish(root,inputs,"image",dict(packages={n:{} for n in INHERITED},build_record=pointer))
+    source=origin._publish(root,inputs,"image",dict(packages=members,build_record=pointer))
     return origin,source
 
 
-def test_mesa_recipe_custody_pr61(tmp_path):
+@pytest.mark.parametrize("imported_base",[False,True],ids=["standalone","accepted-python-base"])
+def test_mesa_recipe_custody_pr61(tmp_path, imported_base):
     project=Path(os.environ["ZOG_MESA_PROJECT"]).resolve()
     pin=Path(os.environ["ZOG_MESA_MONTHLY_PIN"]).resolve()
     assert C["sha"](pin)==C["MESA_PIN"]
     import zog.image_build
     assert Path(zog.image_build.__file__).is_relative_to(Path(os.environ["ZOG_PR61_WHEEL"]).resolve())
     prep=runpy.run_path(str(project/"bootstrap/prepare-graphical-recipes.py"))
-    origin,source=synthetic_origin(tmp_path,prep)
+    origin,source=synthetic_origin(tmp_path,prep,imported_base)
+    members=set(INHERITED)
+    if imported_base:
+        members-=set(C["MESA_BASE_REQUIREMENTS"])
+        members.add(C["MESA_BASE"])
+    expected_suppliers={n:(n if n in members else C["MESA_BASE"]) for n in C["MESA_INHERITED"]}
+
     owner=(os.geteuid(),os.getegid())
     state=tmp_path/"destination/state";state.mkdir(parents=True)
     stream=io.BytesIO()
@@ -94,10 +124,12 @@ def test_mesa_recipe_custody_pr61(tmp_path):
     # merely self-consistent pair of regenerated recipe inventories.
     assert prep_report["inventory_identity"]=="84006e768f9b0ba9c1bfc000f35eab6b69e8ad3f3b7f2813af9a01154ad4b6a4"
     assert prep_report["monthly_identity"]=="af13c69b3fbd0deb0e494ec4ff3c9724ec44080b50052431afb211c39f73fd98"
+    assert prep_report["inherited_dependencies"]==C["MESA_INHERITED"]
+    assert prep_report["inherited_dependency_suppliers"]==expected_suppliers
     assert prep_report["monthly_date"]=="2026-10-01"
     assert prep_report["predecessor_manifest_sha256"]==manifest_sha
-    assert prep_report["predecessor_package_count"]==len(INHERITED)
-    assert prep_report["successor_package_count"]==len(INHERITED)+len(C["MESA"])
+    assert prep_report["predecessor_package_count"]==len(members)
+    assert prep_report["successor_package_count"]==len(members)+len(C["MESA"])
     prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],other,["mesa"],2,1)
     assert set(load_packages(other))==set(C["MESA"])
     def evidence(name,value):
@@ -115,10 +147,12 @@ def test_mesa_recipe_custody_pr61(tmp_path):
                  "--predecessor-manifest-sha256",manifest_sha]
     report=cli(*report_args)
     assert report["targets"]==C["MESA"] and report["jobs"]==2
-    assert report["preparation_revision"]=="41ca26de598959221f980008dedbaa26e5811663"
-    assert report["predecessor_package_count"]==len(INHERITED)
-    assert report["successor_package_count"]==len(INHERITED)+len(C["MESA"])
+    assert report["preparation_revision"]=="029feb3fc10d7c26f24f6031a22e7272f87574d7"
+    assert report["predecessor_package_count"]==len(members)
+    assert report["successor_package_count"]==len(members)+len(C["MESA"])
     assert report["source_pins"]=="bb1ff5190e51c4e5c1fc19b96852072c2ad05827e85e740f788d6fc86914c4a4"
+    assert report["inherited_dependencies"]==C["MESA_INHERITED"]
+    assert report["inherited_dependency_suppliers"]==expected_suppliers
     assert report["recipes"]==prep_report["recipes"]
     assert report["inventory_identity"]==prep_report["inventory_identity"]
     assert "cmake --build build-llvm --parallel 2" in report["commands"]["llvm-final"]["steps"]["build"][0][-1]
@@ -129,8 +163,10 @@ def test_mesa_recipe_custody_pr61(tmp_path):
     # manifest/pin/recipe facts, including refusal of the former report shape.
     for key, replacement in (("monthly_date","2026-12-01"),
                              ("predecessor_manifest_sha256","0"*64),
-                             ("predecessor_package_count",len(INHERITED)+1),
-                             ("successor_package_count",len(INHERITED)+10)):
+                             ("predecessor_package_count",len(members)+1),
+                             ("successor_package_count",len(members)+10),
+                             ("inherited_dependencies",C["MESA_INHERITED"][:-1]),
+                             ("inherited_dependency_suppliers",dict(expected_suppliers,**{"bison-native-environment":"unrelated"}))):
         for change in ("replace","omit"):
             wrong=dict(prep_report)
             if change=="replace":
@@ -142,6 +178,37 @@ def test_mesa_recipe_custody_pr61(tmp_path):
             wrong_args[wrong_args.index("--preparation-report")+1]=wrong_file
             wrong_args[wrong_args.index("--preparation-report-sha256")+1]=wrong_sha
             assert "independent Mesa preparation facts differ" in cli(*wrong_args,success=False)
+    if imported_base:
+        # Even a consistently rehashed, changed manifest and report must not
+        # establish an unowned, dangling, non-executable or substituted supplier.
+        for defect in ("not-owned","changed-link","dangling-link","not-executable","duplicate-owner","missing-standalone"):
+            changed=json.loads(manifest.read_bytes())
+            owned=changed["packages"][C["MESA_BASE"]]["outputs"]
+            root=changed["outputs"]
+            if defect=="not-owned":
+                owned[:]=[r for r in owned if r["path"]!="usr/bin/bison"]
+            elif defect=="changed-link":
+                next(r for r in root if r["path"]=="usr/lib/libz.so")["target"]="unrelated"
+            elif defect=="dangling-link":
+                for rows in (owned,root):
+                    rows[:]=[r for r in rows if r["path"]!="usr/bin/python3.fixture"]
+            elif defect=="not-executable":
+                for rows in (owned,root):
+                    next(r for r in rows if r["path"]=="usr/bin/flex")["mode"]=0o644
+            elif defect=="duplicate-owner":
+                owned.append(dict(owned[0]))
+            elif defect=="missing-standalone":
+                del changed["packages"]["cmake-final"]
+            bad_manifest,bad_sha=evidence("wrong-manifest.json",changed)
+            wrong=dict(prep_report,predecessor_manifest=identity(changed),predecessor_manifest_sha256=bad_sha,
+                       predecessor_package_count=len(changed["packages"]),
+                       successor_package_count=len(changed["packages"])+len(C["MESA"]))
+            bad_report,bad_report_sha=evidence("wrong-preparation.json",wrong)
+            wrong_args=list(report_args)
+            for flag,val in (("--predecessor-manifest",bad_manifest),("--predecessor-manifest-sha256",bad_sha),
+                             ("--preparation-report",bad_report),("--preparation-report-sha256",bad_report_sha)):
+                wrong_args[wrong_args.index(flag)+1]=val
+            assert "Mesa inherited supplier" in cli(*wrong_args,success=False)
     # Valid one-job configuration cannot replace both candidates while retaining
     # the independently selected preparation report.
     shutil.rmtree(reference);shutil.copytree(other,reference)
@@ -180,7 +247,7 @@ def test_mesa_recipe_custody_pr61(tmp_path):
         admin("install","-o","root","-g","root","-m","0444",temp,current)
         b=builder()
         compiler=b._select(target)
-        assert set(compiler.manifest["packages"])==set(INHERITED)
+        assert set(compiler.manifest["packages"])==members
         report_file,r=evidence("report.json",report)
         rargs=["--report",report_file,"--report-sha256",r]
         assert cli("verify",*rargs)["verified"]
@@ -219,6 +286,6 @@ def test_mesa_recipe_custody_pr61(tmp_path):
         (directory/"pipeline.json").write_text(json.dumps(record))
         assert "selected recipe facts differ" in cli("resume",*args,"--state",state,success=False)
         print("MESA_CUSTODY_PR61",json.dumps(dict(report=report,plan=plan["opening"],
-              inherited_fixture_packages=len(INHERITED),controller_calls=len(control.calls)),sort_keys=True))
+              inherited_fixture_packages=len(members),imported_base=imported_base,controller_calls=len(control.calls)),sort_keys=True))
     finally:
         admin("rm","-rf",protected)

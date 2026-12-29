@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/image-build
-          ref: 41ca26de598959221f980008dedbaa26e5811663
+          ref: 029feb3fc10d7c26f24f6031a22e7272f87574d7
           path: companions/graphics
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
