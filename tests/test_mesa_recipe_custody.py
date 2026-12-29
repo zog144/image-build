@@ -90,6 +90,14 @@ def test_mesa_recipe_custody_pr61(tmp_path):
     prep_report=prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],reference,["mesa"],2,2)
     separate=prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],selected,["mesa"],2,2)
     assert prep_report==separate
+    # Compare with the already demonstrated PR62 predecessor fixture, not a
+    # merely self-consistent pair of regenerated recipe inventories.
+    assert prep_report["inventory_identity"]=="84006e768f9b0ba9c1bfc000f35eab6b69e8ad3f3b7f2813af9a01154ad4b6a4"
+    assert prep_report["monthly_identity"]=="af13c69b3fbd0deb0e494ec4ff3c9724ec44080b50052431afb211c39f73fd98"
+    assert prep_report["monthly_date"]=="2026-10-01"
+    assert prep_report["predecessor_manifest_sha256"]==manifest_sha
+    assert prep_report["predecessor_package_count"]==len(INHERITED)
+    assert prep_report["successor_package_count"]==len(INHERITED)+len(C["MESA"])
     prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],other,["mesa"],2,1)
     assert set(load_packages(other))==set(C["MESA"])
     def evidence(name,value):
@@ -107,11 +115,33 @@ def test_mesa_recipe_custody_pr61(tmp_path):
                  "--predecessor-manifest-sha256",manifest_sha]
     report=cli(*report_args)
     assert report["targets"]==C["MESA"] and report["jobs"]==2
+    assert report["preparation_revision"]=="41ca26de598959221f980008dedbaa26e5811663"
+    assert report["predecessor_package_count"]==len(INHERITED)
+    assert report["successor_package_count"]==len(INHERITED)+len(C["MESA"])
+    assert report["source_pins"]=="bb1ff5190e51c4e5c1fc19b96852072c2ad05827e85e740f788d6fc86914c4a4"
     assert report["recipes"]==prep_report["recipes"]
     assert report["inventory_identity"]==prep_report["inventory_identity"]
     assert "cmake --build build-llvm --parallel 2" in report["commands"]["llvm-final"]["steps"]["build"][0][-1]
     assert "meson compile -C build-mesa -j 2" in report["commands"]["mesa-final"]["steps"]["build"][0][-1]
     assert "independently selected evidence digest differs" in cli(*report_args[:-1],"0"*64,success=False)
+    # A freshly selected raw report digest alone does not make inconsistent
+    # selector metadata true. Cross-check each new field against independent
+    # manifest/pin/recipe facts, including refusal of the former report shape.
+    for key, replacement in (("monthly_date","2026-12-01"),
+                             ("predecessor_manifest_sha256","0"*64),
+                             ("predecessor_package_count",len(INHERITED)+1),
+                             ("successor_package_count",len(INHERITED)+10)):
+        for change in ("replace","omit"):
+            wrong=dict(prep_report)
+            if change=="replace":
+                wrong[key]=replacement
+            else:
+                del wrong[key]
+            wrong_file,wrong_sha=evidence("wrong-preparation.json",wrong)
+            wrong_args=list(report_args)
+            wrong_args[wrong_args.index("--preparation-report")+1]=wrong_file
+            wrong_args[wrong_args.index("--preparation-report-sha256")+1]=wrong_sha
+            assert "independent Mesa preparation facts differ" in cli(*wrong_args,success=False)
     # Valid one-job configuration cannot replace both candidates while retaining
     # the independently selected preparation report.
     shutil.rmtree(reference);shutil.copytree(other,reference)

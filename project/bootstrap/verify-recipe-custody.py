@@ -12,7 +12,7 @@ from zog.image_build.pins import validate
 
 PREPARATION = {"xcb": "17d933d26509fd005d4829485253a9f990377f8d",
                "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c",
-               "mesa": "4945368d8b9856c0d3af39ba8b5045b87d288d66"}
+               "mesa": "41ca26de598959221f980008dedbaa26e5811663"}
 FONTS_PIN = "5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
 XCB_PIN = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
 XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb728226dda7",
@@ -76,12 +76,17 @@ def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limi
             and list(order(packages,MESA,runtime_only=True))==MESA,
             "Mesa additive graph differs")
     expected=dict(status="source-preparation-only",groups=["mesa"],predecessor=generation,
-                  predecessor_manifest=identity(manifest),effective_processors=capacity,
+                  predecessor_manifest=identity(manifest),
+                  predecessor_manifest_sha256=predecessor_manifest_sha256,
+                  predecessor_package_count=len(manifest["packages"]),
+                  successor_package_count=len(manifest["packages"])+len(packages),
+                  monthly_date=f["month"],effective_processors=capacity,
                   configured_limit=limit,jobs=min(capacity,limit),pin_sha256=MESA_PIN,
                   monthly_identity=f["monthly_identity"],targets=MESA,
                   recipes=f["recipes"],inventory_identity=f["inventory_identity"],
                   workspace_mount_modes=None)
-    require(all(prepared.get(k)==v for k,v in expected.items()),
+    require(all(prepared.get(k)==v for k,v in expected.items())
+            and all(type(prepared[k]) is int for k in ("predecessor_package_count","successor_package_count")),
             "independent Mesa preparation facts differ")
     # The snapshot's declared monthly_identity alone is not enough: bind each
     # literal source list to its exact canonical catalogue mapping.
@@ -98,6 +103,8 @@ def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limi
             "Mesa source input count differs")
     return dict(predecessor=generation,predecessor_manifest=identity(manifest),
                 predecessor_manifest_sha256=predecessor_manifest_sha256,
+                predecessor_package_count=expected["predecessor_package_count"],
+                successor_package_count=expected["successor_package_count"],
                 preparation_report_sha256=preparation_report_sha256,targets=MESA)
 
 
