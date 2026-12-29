@@ -1,0 +1,194 @@
+"""Exact October Mesa custody through the installed PR61 producer.
+
+No LLVM/Mesa compilation, native host, real grant or controller RPC. The
+synthetic compiler has the descriptive membership and files necessary for
+the graphical preparation/admission interfaces, not executable toolchain bytes.
+"""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from zog.image_build import ImageBuild, filesystem_transfer
+from zog.image_build.compiler_baseline import stage
+from zog.image_build.errors import ImageBuildError
+from zog.image_build.filesystem import inventory
+from zog.image_build.integrity import DEVELOPMENT
+from zog.image_build.metadata import identity, load_packages
+from zog.image_build.portable_adoption import adopt
+from zog.image_build.portable_authority import CurrentSelection
+from zog.image_build.provenance import Provenance
+from zog.image_build.runner import BoxControlRunner
+from test_portable_authority import material, LOCAL_RECORD
+from test_shared_compilation import FixtureController
+
+CUSTODY = Path(__file__).resolve().parents[1]/"project/bootstrap/verify-recipe-custody.py"
+C = runpy.run_path(str(CUSTODY))
+
+INHERITED = """check-final libevdev-final python-libevdev-final xorgproto-final
+libXau-final libXdmcp-final xcb-proto-final libxcb-final xcb-util-final
+libpng-final freetype-final fontconfig-final zlib-native-environment
+python-final python-setuptools-final python-wheel-final python-installer-final
+python-packaging-final python-markupsafe-final expat-final
+cmake-final ninja-final meson-final pkgconf-final bison-native-environment
+flex-final gcc-final m4-native-verification""".split()
+
+
+def synthetic_origin(tmp, prep):
+    # Actual producer publication with deliberately descriptive historical
+    # membership only. No canonical historical record store is fabricated.
+    root=tmp/"fixture-root"
+    paths={p for n,ps in prep["INHERITED_PATHS"].items() if n in INHERITED for p in ps}
+    paths.update(("usr/bin/cc","usr/bin/gcc","usr/bin/g++","usr/bin/as","usr/bin/ld",
+                  "usr/bin/m4","usr/bin/make","usr/bin/patch","usr/bin/sha256sum",
+                  "usr/share/pkgconfig/glproto.pc","usr/include/zlib.h",
+                  "usr/lib/libz.so","usr/lib/pkgconfig/zlib.pc","usr/lib/pkgconfig/expat.pc",
+                  "usr/include/stdio.h","usr/lib/cc1","usr/lib/collect2","usr/lib/libc.so.6",
+                  "usr/lib/libc.so","usr/lib/libgcc.a","usr/lib/crt1.o","lib64/ld-linux-x86-64.so.2"))
+    for name in sorted(paths):
+        leaf=root/name
+        leaf.parent.mkdir(parents=True,exist_ok=True)
+        leaf.write_text("synthetic custody fixture: "+name)
+    origin=ImageBuild(package_dir=tmp/"unused",state_dir=tmp/"origin/state",integrity_policy=DEVELOPMENT)
+    inputs=origin._bind_integrity(dict(schema=2,kind="image",architecture=platform.machine(),
+                                       fixture="Mesa custody planning only"))
+    generation=identity(inputs)
+    # An explicit fixture pointer, never used as canonical evidence by the
+    # filesystem-only baseline branch. No real historical record is claimed.
+    pointer=dict(schema=1,host_id="host-a",project_id="project-a",generation=generation,
+                 **{k:"0"*64 for k in ("build_id","prepared","inputs","record","result","output")})
+    source=origin._publish(root,inputs,"image",dict(packages={n:{} for n in INHERITED},build_record=pointer))
+    return origin,source
+
+
+def test_mesa_recipe_custody_pr61(tmp_path):
+    project=Path(os.environ["ZOG_MESA_PROJECT"]).resolve()
+    pin=Path(os.environ["ZOG_MESA_MONTHLY_PIN"]).resolve()
+    assert C["sha"](pin)==C["MESA_PIN"]
+    import zog.image_build
+    assert Path(zog.image_build.__file__).is_relative_to(Path(os.environ["ZOG_PR61_WHEEL"]).resolve())
+    prep=runpy.run_path(str(project/"bootstrap/prepare-graphical-recipes.py"))
+    origin,source=synthetic_origin(tmp_path,prep)
+    owner=(os.geteuid(),os.getegid())
+    state=tmp_path/"destination/state";state.mkdir(parents=True)
+    stream=io.BytesIO()
+    envelope=tmp_path/"envelope"
+    transfer=filesystem_transfer.export(origin.state,source.generation,envelope,stream,source_owner=owner)
+    staging=state.parent/"received";stream.seek(0)
+    filesystem_transfer.receive(envelope,staging,stream,expected_id=transfer["transfer_id"],destination_owner=owner)
+    manifest=staging/"manifest.json"
+    manifest_sha=C["sha"](manifest)
+    reference,selected,other=(tmp_path/n for n in ("reference","selected","one-job"))
+    prep_report=prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],reference,["mesa"],2,2)
+    separate=prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],selected,["mesa"],2,2)
+    assert prep_report==separate
+    prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],other,["mesa"],2,1)
+    assert set(load_packages(other))==set(C["MESA"])
+    def evidence(name,value):
+        path=tmp_path/name
+        path.write_text(json.dumps(value,sort_keys=True))
+        return path,C["sha"](path)
+    reference_report,reference_sha=evidence("preparation.json",prep_report)
+    def cli(*args,success=True):
+        process=subprocess.run([sys.executable,"-B",str(CUSTODY),*map(str,args)],text=True,capture_output=True)
+        assert (process.returncode==0)==success,process.stderr
+        return json.loads(process.stdout) if success else process.stderr
+    report_args=["report","--reference",reference,"--selected",selected,"--monthly-pin",pin,
+                 "--workload","mesa","--capacity",2,"--limit",2,"--preparation-report",reference_report,
+                 "--preparation-report-sha256",reference_sha,"--predecessor-manifest",manifest,
+                 "--predecessor-manifest-sha256",manifest_sha]
+    report=cli(*report_args)
+    assert report["targets"]==C["MESA"] and report["jobs"]==2
+    assert report["recipes"]==prep_report["recipes"]
+    assert report["inventory_identity"]==prep_report["inventory_identity"]
+    assert "cmake --build build-llvm --parallel 2" in report["commands"]["llvm-final"]["steps"]["build"][0][-1]
+    assert "meson compile -C build-mesa -j 2" in report["commands"]["mesa-final"]["steps"]["build"][0][-1]
+    assert "independently selected evidence digest differs" in cli(*report_args[:-1],"0"*64,success=False)
+    # Valid one-job configuration cannot replace both candidates while retaining
+    # the independently selected preparation report.
+    shutil.rmtree(reference);shutil.copytree(other,reference)
+    shutil.rmtree(selected);shutil.copytree(other,selected)
+    assert "independent Mesa preparation facts differ" in cli(*report_args,success=False)
+    shutil.rmtree(reference);shutil.rmtree(selected)
+    prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],reference,["mesa"],2,2)
+    prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],selected,["mesa"],2,2)
+
+    pin_ref=Provenance.capture_pin(state,pin,repository="https://github.com/zog144/image-build",
+        revision="ff2d274b63e8ea631b1b538634d7e2adb6848309",repository_path="project/pins/2026-10-01/commit-pin.py")
+    p=Provenance(state,host_id="host-b",project_id="project-b",pin=pin_ref)
+    b=ImageBuild(package_dir=selected,state_dir=state,provenance=p,integrity_policy=DEVELOPMENT)
+    stage(b,staging,expected_id=transfer["transfer_id"],expected_source=["host-a","project-a"],destination_owner=owner)
+    readback,readback_sha=evidence("installation-evidence.json",dict(host_id="host-b",installation_id="fixture"))
+    opts=dict(expected_transfer_id=transfer["transfer_id"],destination_owner=owner,controller_peer=owner,
+              installation=dict(identity="fixture",evidence_path=str(readback),evidence_sha256=readback_sha))
+    protected=Path("/etc/zog")/("mesa-custody-ci-"+tmp_path.name+"-"+os.urandom(8).hex())
+    def admin(*args):
+        subprocess.run(["sudo","-n",*map(str,args)],check=True)
+    admin("install","-d","-o","root","-g","root","-m","0755",protected)
+    try:
+        _,_,target,approval,selector,current=material(tmp_path,protected,
+            prepared_fixture=(b,source,transfer,opts),record_updates=LOCAL_RECORD)
+        def builder():
+            authority=CurrentSelection(current,state=state,package_dir=selected,
+                provenance_path=selector["provenance_config"]["path"],
+                controller_path=selector["controller_config"]["path"])
+            return ImageBuild(package_dir=selected,state_dir=state,provenance=p,
+                integrity_policy=DEVELOPMENT,compilation_environment="shared",extend_compiler=True,
+                compiler_adoption=selector["selection"],adoption_authority=authority)
+        receipt=adopt(builder(),source.generation,approval=approval,expected_approval_id=identity(approval))
+        assert receipt["approval_id"]==selector["selection"]["approval_id"]
+        selector["phase"]="current"
+        temp,_=evidence("current-update.json",selector)
+        admin("install","-o","root","-g","root","-m","0444",temp,current)
+        b=builder()
+        compiler=b._select(target)
+        assert set(compiler.manifest["packages"])==set(INHERITED)
+        report_file,r=evidence("report.json",report)
+        rargs=["--report",report_file,"--report-sha256",r]
+        assert cli("verify",*rargs)["verified"]
+        plan=b.plan_shared_open(C["MESA"],toolchain=compiler)
+        assert plan["opening"]["compiler_manifest_identity"]==report["predecessor_manifest"]
+        assert plan["compiler_lineage"]["schema"]==2
+        plan_file,ps=evidence("plan.json",plan)
+        pargs=["--plan",plan_file,"--plan-sha256",ps]
+        for field in ("compiler_generation","compiler_manifest_identity"):
+            changed=json.loads(json.dumps(plan))
+            changed["opening"][field]="a"*64
+            wrong,ws=evidence("wrong-plan.json",changed)
+            assert "plan is not selected Mesa predecessor" in cli("associate",*rargs,"--plan",wrong,"--plan-sha256",ws,success=False)
+        association=cli("associate",*rargs,*pargs)
+        assoc_file,a=evidence("association.json",association)
+        args=[*rargs,*pargs,"--association",assoc_file,"--association-sha256",a]
+        shutil.rmtree(selected);shutil.copytree(other,selected)
+        assert "selected recipe facts differ" in cli("verify",*rargs,success=False)
+        assert "selected recipe facts differ" in cli("submit",*args,success=False)
+        shutil.rmtree(selected);shutil.copytree(reference,selected)
+        assert cli("submit",*args)["verified"]
+        # Real PR61 admission and immutable pipeline snapshot; no actual
+        # execution. The shared controller fixture is never called.
+        control=FixtureController(state/"fixture-controller",compiler,DEVELOPMENT,"shared")
+        b.runner=BoxControlRunner(execute=control)
+        record=b.prepare_pipeline("image",compiler,targets=C["MESA"],shared_open_plan=plan)
+        assert not control.calls and record["status"]=="prepared"
+        assert record["pipeline_id"]==association["pipeline_id"]
+        assert cli("resume",*args,"--state",state)["verified"]
+        directory=state/"image-build/pipelines"/record["pipeline_id"]
+        shutil.rmtree(selected);shutil.copytree(other,selected)
+        assert cli("resume",*args,"--state",state)["verified"]
+        snapshot=directory/"package"
+        shutil.rmtree(snapshot);shutil.copytree(other,snapshot)
+        record["recipes"]=inventory(snapshot)
+        (directory/"pipeline.json").write_text(json.dumps(record))
+        assert "selected recipe facts differ" in cli("resume",*args,"--state",state,success=False)
+        print("MESA_CUSTODY_PR61",json.dumps(dict(report=report,plan=plan["opening"],
+              inherited_fixture_packages=len(INHERITED),controller_calls=len(control.calls)),sort_keys=True))
+    finally:
+        admin("rm","-rf",protected)

@@ -11,7 +11,8 @@ from zog.image_build.metadata import identity, load_packages, order
 from zog.image_build.pins import validate
 
 PREPARATION = {"xcb": "17d933d26509fd005d4829485253a9f990377f8d",
-               "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c"}
+               "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c",
+               "mesa": "4945368d8b9856c0d3af39ba8b5045b87d288d66"}
 FONTS_PIN = "5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
 XCB_PIN = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
 XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb728226dda7",
@@ -19,6 +20,10 @@ XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb72822
 CORE = ["check-final","libevdev-final","python-libevdev-final","xorgproto-final",
         "libXau-final","libXdmcp-final","xcb-proto-final","libxcb-final"]
 FONTS = ["libpng-final","freetype-final","fontconfig-final"]
+MESA_PIN = "64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e"
+MESA = ["xtrans-final","libX11-final","libXext-final","libXfixes-final",
+        "libXxf86vm-final","libdrm-final","libxshmfence-final","llvm-final",
+        "mako-final","pyyaml-final","mesa-final"]
 
 
 def require(ok, message):
@@ -50,7 +55,55 @@ def facts(path):
                           for n,p in packages.items()})
 
 
-def make_report(reference, selected, monthly_pin, workload, capacity, limit):
+def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limit,
+                   preparation_report, preparation_report_sha256,
+                   predecessor_manifest, predecessor_manifest_sha256):
+    # Both raw digests are independently selected under the existing writer
+    # fence. The reference is produced by the exact PR57 graphical preparer,
+    # not by copying the live package directory or trusting a caller's job label.
+    require(sha(monthly_pin)==MESA_PIN and f["month"]=="2026-10-01",
+            "not exact canonical October Mesa pin")
+    require(preparation_report is not None and predecessor_manifest is not None,
+            "independent Mesa preparation report and predecessor required")
+    prepared=read_expected(preparation_report,preparation_report_sha256)
+    manifest=read_expected(predecessor_manifest,predecessor_manifest_sha256)
+    generation=manifest["generation"]
+    require(identity(manifest["inputs"])==generation
+            and isinstance(manifest["packages"],dict) and manifest["packages"]
+            and not set(MESA)&set(manifest["packages"]),
+            "Mesa predecessor membership or identity differs")
+    require(set(packages)==set(MESA) and list(order(packages,MESA))==MESA
+            and list(order(packages,MESA,runtime_only=True))==MESA,
+            "Mesa additive graph differs")
+    expected=dict(status="source-preparation-only",groups=["mesa"],predecessor=generation,
+                  predecessor_manifest=identity(manifest),effective_processors=capacity,
+                  configured_limit=limit,jobs=min(capacity,limit),pin_sha256=MESA_PIN,
+                  monthly_identity=f["monthly_identity"],targets=MESA,
+                  recipes=f["recipes"],inventory_identity=f["inventory_identity"],
+                  workspace_mount_modes=None)
+    require(all(prepared.get(k)==v for k,v in expected.items()),
+            "independent Mesa preparation facts differ")
+    # The snapshot's declared monthly_identity alone is not enough: bind each
+    # literal source list to its exact canonical catalogue mapping.
+    pin=validate(reference,packages)
+    require(set(pin["packages"])==set(MESA), "Mesa source entries differ")
+    for name,p in packages.items():
+        project=name[:-6]
+        recipe=project+"/stages/final"
+        require(pin["packages"][name]==dict(project=project,recipe=recipe,
+                    sources=original["packages"][project]["recipes"][recipe])
+                and pin["packages"][name]["sources"]==list(p.sources),
+                "Mesa canonical source mapping differs: "+name)
+    require(sum(len(p.sources) for p in packages.values())==17,
+            "Mesa source input count differs")
+    return dict(predecessor=generation,predecessor_manifest=identity(manifest),
+                predecessor_manifest_sha256=predecessor_manifest_sha256,
+                preparation_report_sha256=preparation_report_sha256,targets=MESA)
+
+
+def make_report(reference, selected, monthly_pin, workload, capacity, limit, *,
+                preparation_report=None, preparation_report_sha256=None,
+                predecessor_manifest=None, predecessor_manifest_sha256=None):
     # reference is independently prepared from the exact reviewed checkout.
     # Never generate expected evidence from the mutable selected directory.
     require(type(capacity) is int and capacity > 0 and type(limit) is int
@@ -64,6 +117,7 @@ def make_report(reference, selected, monthly_pin, workload, capacity, limit):
     require(identity(original)==f["monthly_identity"] and original["date"]==f["month"],
             "original monthly source lock differs")
     packages = load_packages(reference)
+    extra={}
     if workload == "xcb":
         require(sha(monthly_pin)==XCB_PIN and f["inventory_identity"]==XCB_INVENTORY[jobs],
                 "not exact reviewed XCB job configuration")
@@ -81,11 +135,15 @@ def make_report(reference, selected, monthly_pin, workload, capacity, limit):
         for name,p in packages.items():
             require("make -j2" in p.steps["build"][0][-1]
                     and "make -j2" in p.steps["install"][0][-1], "Fonts job limit differs")
+    elif workload == "mesa":
+        extra=mesa_reference(reference,monthly_pin,original,f,packages,capacity,limit,
+                             preparation_report,preparation_report_sha256,
+                             predecessor_manifest,predecessor_manifest_sha256)
     else:
         raise ImageBuildError("recipe custody: unknown workload")
     report = dict(schema=1, workload=workload, preparation_revision=PREPARATION[workload],
                   package_dir=str(selected), monthly_pin_sha256=sha(monthly_pin),
-                  effective_processors=capacity, configured_limit=limit, jobs=jobs, **f)
+                  effective_processors=capacity, configured_limit=limit, jobs=jobs, **f, **extra)
     verify(report, selected)
     return report
 
@@ -105,7 +163,12 @@ def read_expected(path, expected):
 def associate(report, report_sha, plan, plan_sha):
     opening=plan["opening"]
     targets=opening["package_order"]
-    allowed=[CORE,["xcb-util-final"]] if report["workload"]=="xcb" else [FONTS]
+    allowed={"xcb":[CORE,["xcb-util-final"]],"fonts":[FONTS],"mesa":[MESA]}[report["workload"]]
+    if report["workload"]=="mesa":
+        require(opening.get("compiler_generation")==report["predecessor"]
+                and opening.get("compiler_manifest_identity")==report["predecessor_manifest"]
+                and opening.get("integrity_policy")=="development",
+                "plan is not selected Mesa predecessor")
     require(targets in allowed and plan.get("extend_compiler") is True,
             "plan is not selected additive workload")
     return dict(schema=1, report_sha256=report_sha, plan_sha256=plan_sha,
@@ -148,9 +211,13 @@ def main():
     q=sub.add_parser("report")
     for key in ("reference","selected","monthly-pin"):
         q.add_argument("--"+key,type=Path,required=True)
-    q.add_argument("--workload",choices=("fonts","xcb"),required=True)
+    q.add_argument("--workload",choices=("fonts","xcb","mesa"),required=True)
     q.add_argument("--capacity",type=int,required=True)
     q.add_argument("--limit",type=int,required=True)
+    q.add_argument("--preparation-report",type=Path)
+    q.add_argument("--preparation-report-sha256")
+    q.add_argument("--predecessor-manifest",type=Path)
+    q.add_argument("--predecessor-manifest-sha256")
     for op in ("verify","associate","submit","resume"):
         q=sub.add_parser(op)
         q.add_argument("--report",type=Path,required=True)
@@ -165,7 +232,11 @@ def main():
             q.add_argument("--state",type=Path,required=True)
     a=p.parse_args()
     if a.op=="report":
-        result=make_report(a.reference,a.selected,a.monthly_pin,a.workload,a.capacity,a.limit)
+        result=make_report(a.reference,a.selected,a.monthly_pin,a.workload,a.capacity,a.limit,
+                           preparation_report=a.preparation_report,
+                           preparation_report_sha256=a.preparation_report_sha256,
+                           predecessor_manifest=a.predecessor_manifest,
+                           predecessor_manifest_sha256=a.predecessor_manifest_sha256)
     else:
         report=read_expected(a.report,a.report_sha256)
         if a.op=="verify":
@@ -186,3 +257,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
