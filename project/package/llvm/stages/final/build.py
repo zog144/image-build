@@ -37,10 +37,7 @@
            'build-llvm/bin/llvm-config --version | grep -Fx 21.1.6\n'
            "build-llvm/bin/llvm-config --targets-built | tr ' ' '\\n' | grep -Fx X86\n"
            'test "$(build-llvm/bin/llvm-config --has-rtti)" = YES\n'
-           'build-llvm/bin/llvm-config --shared-mode | grep -Fx shared\n'
-           'build-llvm/bin/llvm-config --link-shared --libs bitwriter engine mcdisassembler mcjit core '
-           'executionengine scalaropts transformutils instcombine native | grep -F -- -lLLVM\n'
-           '# The shared LLVM JIT linker ABI must also be checked after install.']],
+           ]],
  'install': [['/bin/bash',
               '-eu',
               '-o',
@@ -53,7 +50,12 @@
               'test -x "$DESTDIR/usr/bin/llvm-tblgen"\n'
               'test -x "$DESTDIR/usr/bin/llvm-config"\n'
               'test -e "$DESTDIR/usr/lib/libLLVM.so"\n'
-              '# Verify installed libLLVM ELF/linkage closure independently before native admission.\n'
+              'test -L "$DESTDIR/usr/lib/libLLVM-21.so"\n'
+              'test -e "$DESTDIR/usr/lib/libLLVM-21.so"\n'
+              '"$DESTDIR/usr/bin/llvm-config" --shared-mode | grep -Fx shared\n'
+              '"$DESTDIR/usr/bin/llvm-config" --link-shared --libs bitwriter engine mcdisassembler mcjit core '
+              'executionengine scalaropts transformutils instcombine native | grep -F -- -lLLVM\n'
+              '# Verify the installed LLVM ABI alias and shared JIT linker output before native admission.\n'
               'install -Dm644 "upstream/llvm-21.1.6.src/LICENSE.TXT" '
               '"$DESTDIR/usr/share/licenses/llvm/LICENSE.TXT"\n'
               'install -Dm644 "upstream/llvm-21.1.6.src/lib/Support/BLAKE3/LICENSE" '
