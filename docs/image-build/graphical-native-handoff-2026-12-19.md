@@ -307,3 +307,38 @@ fingerprints and two-job inventory, with 66 to 77 projected membership. The
 private manifest is not a repository fixture. Independently accepted custody and
 fresh reference/selected preparation under existing authority remain necessary;
 in-root LLVM/Mesa compilation and linking have not run.
+
+## LLVM 21.1.6 shared-library verification sequencing (December 31)
+
+Native Work inspection of the retained 029feb3f attempt reports that all 1,872
+LLVM build steps succeeded; the monolithic ELF libLLVM.so.21.1 and build-tree
+libLLVM.so link exist, but libLLVM-21.so is absent before install.
+llvm-config --shared-mode returned static; --link-shared failed on the
+missing libLLVM-21.so. This matches the exact upstream
+[llvm-shlib CMake target](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.6/llvm/tools/llvm-shlib/CMakeLists.txt)
+and [llvm-config implementation](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.6/llvm/tools/llvm-config/llvm-config.cpp):
+the compatibility alias is installed, not created in the build tree.
+Keep both monolithic LLVM dylib options enabled; do not enable
+BUILD_SHARED_LIBS or substitute static linkage. Keep the default build and
+explicit two-job llvm-config/tblgen targets.
+
+Test the versioned ELF, its DYN type, SONAME and build-tree libLLVM.so
+target before install. After CMake staged installation and explicit tool
+installation, require both installed library names to resolve to the staged
+versioned object; require staged llvm-config's libdir to identify the staged
+library directory, shared-mode to be shared, and the exact existing Mesa
+component query to emit -lLLVM-21. Do not manufacture the compatibility link.
+Both strict checks must pass before integration; Mesa's own inherited in-root
+shared-mode check and shared-llvm=enabled remain unchanged.
+
+The actual retained 66-member manifest was used for a new offline diagnostic:
+same 11 stages, 17 October pin source inputs, two jobs, projected 77 members;
+only llvm-final/build.py differs in the selected snapshot. New inventory
+identity f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38.
+Eight Mesa source regressions and fourteen broader source regressions pass,
+including exact staged-verification ordering and bash syntax. This is not
+a native corrected install or runtime acceptance. Do not edit an admitted
+frozen snapshot to force continuation; Regular and Work must reconcile
+the exact new recipe/custody with the retained failed attempt under existing
+authority. Preserve the already built LLVM objects and seven integrations
+pending that recovery decision.

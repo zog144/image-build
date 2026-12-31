@@ -38,13 +38,13 @@ EXPECTED_RECIPES = {
     "libXxf86vm-final": "61b87ee6ab327c6421804d4beb9efd49098fd2f39212d7411387c455550b0b62",
     "libdrm-final": "fd5a0d8e636cba80eecfecbb5d6d55911d2480c7450f58ebaa5cf6d6c1471dbf",
     "libxshmfence-final": "738c595828d83f783ca48cfaa3f9abf8cc6860ea0b7f9ea055ef3d8c4ca2cf64",
-    "llvm-final": "56d8bf4917144f98e80c867e995d9db087f9b8c258393024d54abf6263a9240c",
+    "llvm-final": "36e2117c5188f7c1c9374b87860d21b6aac2c568cb9a1a771ad4af8bf009dcf6",
     "mako-final": "b50f5e0ad4376028bd44fbb08e76c94b20ac9a074cfc714d0f2ec12e891e5f4a",
     "mesa-final": "8e8fe365358dfc4792be24a927da5faa407f8550283dcc7229eed115cbb3c394",
     "pyyaml-final": "c9a69007293bc2458c2dfba1ad264fc590131cba12645f4e5d915b75060dee56",
     "xtrans-final": "6c055196595e7a6b9cffd9fb272d02fe2d7231a6c291172c114ad9be9e57e0c4",
 }
-EXPECTED_INVENTORY = "84006e768f9b0ba9c1bfc000f35eab6b69e8ad3f3b7f2813af9a01154ad4b6a4"
+EXPECTED_INVENTORY = "f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38"
 
 
 def fixture(directory, inherited, omit=None):
@@ -181,6 +181,39 @@ class MesaOnly(unittest.TestCase):
             self.assertEqual({k for k, v in report["inherited_dependency_suppliers"].items()
                               if v == "accepted-python-base"}, set(PREP["BASE_REQUIREMENTS"]))
             self.assertFalse(set(load_packages(dest)) & set(data["packages"]))
+
+    def test_llvm_shared_library_verification_sequencing(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, dest = self.prepare(Path(d), ["mesa"])
+            packages = load_packages(dest)
+            llvm = packages["llvm-final"].steps
+            configure, build, test, install = (
+                llvm[phase][0][-1] for phase in ("configure", "build", "test", "install"))
+            self.assertIn("-DLLVM_BUILD_LLVM_DYLIB=ON", configure)
+            self.assertIn("-DLLVM_LINK_LLVM_DYLIB=ON", configure)
+            self.assertNotIn("-DBUILD_SHARED_LIBS=ON", configure)
+            self.assertEqual(build, "cmake --build build-llvm --target llvm-tblgen llvm-config --parallel 2\n"
+                                    "cmake --build build-llvm --parallel 2")
+            self.assertIn("test -s build-llvm/lib/libLLVM.so.21.1", test)
+            self.assertIn("readelf -h build-llvm/lib/libLLVM.so.21.1", test)
+            self.assertIn("readelf -d build-llvm/lib/libLLVM.so.21.1", test)
+            self.assertIn("[libLLVM.so.21.1]", test)
+            self.assertNotIn("--shared-mode", test)
+            self.assertNotIn("--link-shared", test)
+            checks = ['cmake --install build-llvm',
+                      'install -Dm755 build-llvm/bin/llvm-config "$DESTDIR/usr/bin/llvm-config"',
+                      'test -L "$DESTDIR/usr/lib/libLLVM-21.so"',
+                      'test "$DESTDIR/usr/lib/libLLVM-21.so" -ef "$DESTDIR/usr/lib/libLLVM.so.21.1"',
+                      'test "$("$DESTDIR/usr/bin/llvm-config" --libdir)" -ef "$DESTDIR/usr/lib"',
+                      '"$DESTDIR/usr/bin/llvm-config" --shared-mode | grep -Fx shared',
+                      '"$DESTDIR/usr/bin/llvm-config" --link-shared --libs bitwriter engine mcdisassembler mcjit core '
+                      'executionengine scalaropts transformutils instcombine native | grep -Fx -- -lLLVM-21']
+            positions = [install.index(check) for check in checks]
+            self.assertEqual(positions, sorted(positions))
+            self.assertNotIn("ln -s", install)
+            mesa = packages["mesa-final"].steps["configure"][0][-1]
+            self.assertIn("-Dshared-llvm=enabled", mesa)
+            self.assertIn('test "$(llvm-config --shared-mode)" = shared', mesa)
 
     def test_imported_base_requires_owned_matching_resolved_outputs(self):
         for defect in ("not-owned", "not-in-root", "changed-link", "dangling-link",

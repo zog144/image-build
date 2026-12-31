@@ -37,10 +37,11 @@
            'build-llvm/bin/llvm-config --version | grep -Fx 21.1.6\n'
            "build-llvm/bin/llvm-config --targets-built | tr ' ' '\\n' | grep -Fx X86\n"
            'test "$(build-llvm/bin/llvm-config --has-rtti)" = YES\n'
-           'build-llvm/bin/llvm-config --shared-mode | grep -Fx shared\n'
-           'build-llvm/bin/llvm-config --link-shared --libs bitwriter engine mcdisassembler mcjit core '
-           'executionengine scalaropts transformutils instcombine native | grep -F -- -lLLVM\n'
-           '# The shared LLVM JIT linker ABI must also be checked after install.']],
+           '# LLVM 21.1 installs the libLLVM-21.so compatibility alias only at install time.\n'
+           'test -s build-llvm/lib/libLLVM.so.21.1\n'
+           'test build-llvm/lib/libLLVM.so -ef build-llvm/lib/libLLVM.so.21.1\n'
+           "LC_ALL=C readelf -h build-llvm/lib/libLLVM.so.21.1 | grep -E 'Type:[[:space:]]+DYN'\n"
+           "LC_ALL=C readelf -d build-llvm/lib/libLLVM.so.21.1 | grep -F '(SONAME)' | grep -F '[libLLVM.so.21.1]'"]],
  'install': [['/bin/bash',
               '-eu',
               '-o',
@@ -52,7 +53,15 @@
               'install -Dm755 build-llvm/bin/llvm-config "$DESTDIR/usr/bin/llvm-config"\n'
               'test -x "$DESTDIR/usr/bin/llvm-tblgen"\n'
               'test -x "$DESTDIR/usr/bin/llvm-config"\n'
-              'test -e "$DESTDIR/usr/lib/libLLVM.so"\n'
+              'test -s "$DESTDIR/usr/lib/libLLVM.so.21.1"\n'
+              'test "$DESTDIR/usr/lib/libLLVM.so" -ef "$DESTDIR/usr/lib/libLLVM.so.21.1"\n'
+              'test -L "$DESTDIR/usr/lib/libLLVM-21.so"\n'
+              'test "$DESTDIR/usr/lib/libLLVM-21.so" -ef "$DESTDIR/usr/lib/libLLVM.so.21.1"\n'
+              '# Query the staged executable, not the build-tree or inherited llvm-config.\n'
+              'test "$("$DESTDIR/usr/bin/llvm-config" --libdir)" -ef "$DESTDIR/usr/lib"\n'
+              '"$DESTDIR/usr/bin/llvm-config" --shared-mode | grep -Fx shared\n'
+              '"$DESTDIR/usr/bin/llvm-config" --link-shared --libs bitwriter engine mcdisassembler mcjit core '
+              'executionengine scalaropts transformutils instcombine native | grep -Fx -- -lLLVM-21\n'
               '# Verify installed libLLVM ELF/linkage closure independently before native admission.\n'
               'install -Dm644 "upstream/llvm-21.1.6.src/LICENSE.TXT" '
               '"$DESTDIR/usr/share/licenses/llvm/LICENSE.TXT"\n'
