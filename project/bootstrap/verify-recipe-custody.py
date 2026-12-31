@@ -13,7 +13,7 @@ from zog.image_build.pins import validate
 
 PREPARATION = {"xcb": "17d933d26509fd005d4829485253a9f990377f8d",
                "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c",
-               "mesa": "029feb3fc10d7c26f24f6031a22e7272f87574d7"}
+               "mesa": "c6fe8623a2e8f1dc42af9abc1bd849d35419d823"}
 FONTS_PIN = "5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
 XCB_PIN = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
 XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb728226dda7",
@@ -22,6 +22,13 @@ CORE = ["check-final","libevdev-final","python-libevdev-final","xorgproto-final"
         "libXau-final","libXdmcp-final","xcb-proto-final","libxcb-final"]
 FONTS = ["libpng-final","freetype-final","fontconfig-final"]
 MESA_PIN = "64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e"
+# Exact corrected PR57 two-job selection (independent actual-manifest
+# diagnostic and hosted fixture). This prevents an old, internally consistent
+# reference/report pair from being labelled as the corrected preparation.
+MESA_INVENTORY_2 = "f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38"
+MESA_LLVM_ORIGINAL = "13fb4dfad73ca3e6d4a3c18a9e63a9ab244554da7de95f1aa2e13118cd7f74bb"
+MESA_LLVM_TEST_INSTALL = "5d24846dbf4fa88f8d3bc04f669879288ab3237249772deaa43cf478c7b5fd90"
+MESA_LLVM_RESOLVED_2 = "36e2117c5188f7c1c9374b87860d21b6aac2c568cb9a1a771ad4af8bf009dcf6"
 MESA = ["xtrans-final","libX11-final","libXext-final","libXfixes-final",
         "libXxf86vm-final","libdrm-final","libxshmfence-final","llvm-final",
         "mako-final","pyyaml-final","mesa-final"]
@@ -145,6 +152,14 @@ def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limi
     require(all(prepared.get(k)==v for k,v in expected.items())
             and all(type(prepared[k]) is int for k in ("predecessor_package_count","successor_package_count")),
             "independent Mesa preparation facts differ")
+    require(isinstance(prepared.get("original_recipes"),dict)
+            and prepared["original_recipes"].get("llvm-final")==MESA_LLVM_ORIGINAL
+            and identity({phase:packages["llvm-final"].steps[phase]
+                          for phase in ("test","install")})==MESA_LLVM_TEST_INSTALL
+            and (expected["jobs"]!=2 or
+                 (f["inventory_identity"]==MESA_INVENTORY_2
+                  and f["recipes"]["llvm-final"]==MESA_LLVM_RESOLVED_2)),
+            "not exact corrected Mesa LLVM preparation")
     # The snapshot's declared monthly_identity alone is not enough: bind each
     # literal source list to its exact canonical catalogue mapping.
     pin=validate(reference,packages)

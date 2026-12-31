@@ -15,6 +15,35 @@ has all required inherited paths. The graphical preparer will refuse missing
 dependencies; if the exact order differs, stop for reconciliation rather than
 change the helper's scope.
 
+## Native failed-pipeline boundary — HOLD
+
+The corrected PR57 selection is new custody, not an amendment to the
+already approved failed pipeline. Retain its original PR62
+fc4de271ec0f583c2d5d3d157b57940bea082f48 and PR57
+029feb3fc10d7c26f24f6031a22e7272f87574d7 snapshots, plan, report,
+seven integrated packages, LLVM source/build tree and original receipts.
+Do not change its selected recipe snapshot, rewrite checkpoints or run
+the corrected install manually. Ordinary PR61 resume reads that exact
+snapshot and refuses a terminal failed canonical package result.
+A fresh pipeline is refused while the original is unfinished; explicit
+release forfeits continuation and makes the abandoned workspace eligible
+for reclamation. Neither route is a supported corrected-recipe recovery
+preserving those integrations and compiled objects. No native execution,
+release or cleanup is authorized by this source-only procedure. The fresh
+preparation below may be performed in separate directories without changing
+the active protected selection; submit/resume only after independent review
+and an authorized supported continuation/retry procedure.
+
+Corrected two-job inventory:
+`f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38`.
+LLVM resolved fingerprint:
+`36e2117c5188f7c1c9374b87860d21b6aac2c568cb9a1a771ad4af8bf009dcf6`.
+Original LLVM recipe fingerprint:
+`13fb4dfad73ca3e6d4a3c18a9e63a9ab244554da7de95f1aa2e13118cd7f74bb`.
+The ten other stages, 17 source inputs, October pin, LLVM configure/build
+and capacity remain unchanged. Strict shared-linkage checks now execute
+on the staged installation; pre-install still verifies ELF/SONAME/link.
+
 ## Prepare two independently selected snapshots
 
 All paths below must be canonical absolute paths, under the existing Project
@@ -23,7 +52,7 @@ trees. No other writer from pre-plan verification through the producer snapshot
 or during continuation. Use the accepted installed Python with -I -B; do not
 install the recipe checkout into the runtime.
 
-- GRAPHICS_TREE: exact PR57 029feb3fc10d7c26f24f6031a22e7272f87574d7 (verify
+- GRAPHICS_TREE: exact PR57 c6fe8623a2e8f1dc42af9abc1bd849d35419d823 (verify
   detached revision and clean tracked recipe/preparer contents before use).
 - OCT_TREE: exact ff2d274b63e8ea631b1b538634d7e2adb6848309.
 - CUSTODY_TREE: exact independently accepted successor revision of this PR.
@@ -54,7 +83,7 @@ umask 022
 PIN="$OCT_TREE/project/pins/2026-10-01/commit-pin.py"
 PIN_SHA=64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e
 CUSTODY="$CUSTODY_TREE/project/bootstrap/verify-recipe-custody.py"
-test "$(git -C "$GRAPHICS_TREE" rev-parse HEAD)" = 029feb3fc10d7c26f24f6031a22e7272f87574d7
+test "$(git -C "$GRAPHICS_TREE" rev-parse HEAD)" = c6fe8623a2e8f1dc42af9abc1bd849d35419d823
 test "$(git -C "$OCT_TREE" rev-parse HEAD)" = ff2d274b63e8ea631b1b538634d7e2adb6848309
 test "$(sha256sum "$PIN" | cut -d' ' -f1)" = "$PIN_SHA"
 test "$(sha256sum "$MANIFEST" | cut -d' ' -f1)" = "$M"
@@ -172,7 +201,9 @@ wrong manifest digest, missing or inconsistent selector report fields and
 supplier maps (even with reselected report digests), unowned/changed/dangling/
 non-executable supplier paths, duplicate owner rows, missing standalone
 dependency, and wrong predecessor identity in the plan;
-confirms unchanged fixture inventory and source pin identities; then
+compares old and corrected exact fixture inventories and source pin identities,
+refuses re-labelling the old reference/report pair and substitution of the old
+selected or retained recipe snapshot; then
 checks the retained producer snapshot, including refusal when both snapshot
 and stored inventory are changed. Historical PR52 tests remain unchanged.
 The actual private 66-package manifest passed independent offline supplier

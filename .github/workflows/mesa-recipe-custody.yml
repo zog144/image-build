@@ -22,8 +22,14 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: zog144/image-build
-          ref: 029feb3fc10d7c26f24f6031a22e7272f87574d7
+          ref: c6fe8623a2e8f1dc42af9abc1bd849d35419d823
           path: companions/graphics
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/image-build
+          ref: 029feb3fc10d7c26f24f6031a22e7272f87574d7
+          path: companions/graphics-prior
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -80,5 +86,6 @@ jobs:
           export PYTHONPATH="$ZOG_PR61_WHEEL:$GITHUB_WORKSPACE/companions/producer/tests:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
           export ZOG_MESA_PROJECT="$GITHUB_WORKSPACE/companions/graphics/project"
+          export ZOG_MESA_PRIOR_PROJECT="$GITHUB_WORKSPACE/companions/graphics-prior/project"
           export ZOG_MESA_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/october-pin/project/pins/2026-10-01/commit-pin.py"
           python -B -m pytest -o pythonpath= --import-mode=importlib -q -rs -s tests/test_portable_xcb_plan.py tests/test_mesa_recipe_custody.py
