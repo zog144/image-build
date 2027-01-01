@@ -13,7 +13,8 @@ from zog.image_build.pins import validate
 
 PREPARATION = {"xcb": "17d933d26509fd005d4829485253a9f990377f8d",
                "fonts": "fb6dfff5e4df4c60deb5f3fe5e75ee00755b534c",
-               "mesa": "7ffb0115ba2c01ca2b787c6112c3deba49585047"}
+               "mesa": "7ffb0115ba2c01ca2b787c6112c3deba49585047",
+               "xvnc": "77ba1bdd5c3b3b7b5aca6fd7d66194cebcd62984"}
 FONTS_PIN = "5a147e40f9a2bd5c155ef23a235b87a44b78d53801807ed846605a58104d2369"
 XCB_PIN = "d3104eeddbbbe63fe3279c58ce9807f3b5250632ecdca4826abc028bcf923b36"
 XCB_INVENTORY = {1: "dc8af7d57199419bd4e4b8ee0c249749d47b3144043b25c585d6cb728226dda7",
@@ -51,6 +52,63 @@ MESA_BASE_REQUIREMENTS = {
 }
 
 
+# Exact published post-Mesa two-job selection, reproduced from the original
+# 77-package manifest. Keep the previous Mesa and historical pins unchanged.
+XVNC_PIN = MESA_PIN
+XVNC_INVENTORY_2 = "9e60e0375abc33cf9ff0061fd42c736a708aaf4cad768e68a54778f7fe83a938"
+XVNC_SOURCE_PINS = "11762af46c9330c53c7da5f774728dc4663f3cd167752582e4224bc2ded081be"
+XVNC = """bdftopcf-final libfontenc-final mkfontscale-final basic-font-final
+libXfont2-final libjpeg-turbo-final libxkbfile-final pixman-final terminus-final
+xkbcomp-final xkeyboard-config-final turbovnc-final mesa-demos-final""".split()
+XVNC_BASE_REQUIREMENTS = {
+    "openssl-final": ("usr/include/openssl/ssl.h", "usr/lib/libssl.so", "usr/lib/libcrypto.so",
+                      "usr/lib/pkgconfig/openssl.pc", "usr/lib/pkgconfig/libssl.pc",
+                      "usr/lib/pkgconfig/libcrypto.pc"),
+    "perl-native-environment": ("usr/bin/perl",),
+    "python-final": MESA_BASE_REQUIREMENTS["python-final"],
+    "zlib-native-environment": MESA_BASE_REQUIREMENTS["zlib-native-environment"],
+}
+XVNC_REQUIREMENTS = {
+    "cmake-final": ("usr/bin/cmake",),
+    "freetype-final": ("usr/include/freetype2/ft2build.h", "usr/lib/libfreetype.so",
+                       "usr/lib/pkgconfig/freetype2.pc"),
+    "libX11-final": ("usr/lib/libX11.so", "usr/lib/libX11-xcb.so",
+                     "usr/lib/pkgconfig/x11.pc", "usr/lib/pkgconfig/x11-xcb.pc"),
+    "libXau-final": ("usr/lib/libXau.so", "usr/lib/pkgconfig/xau.pc"),
+    "libXdmcp-final": ("usr/lib/libXdmcp.so", "usr/lib/pkgconfig/xdmcp.pc"),
+    "libXext-final": ("usr/lib/libXext.so", "usr/lib/pkgconfig/xext.pc"),
+    "llvm-final": ("usr/bin/llvm-config", "usr/lib/libLLVM.so", "usr/lib/libLLVM-21.so",
+                   "usr/lib/libLLVM.so.21.1"),
+    "mesa-final": ("usr/lib/libGL.so", "usr/lib/libGL.so.1", "usr/lib/pkgconfig/gl.pc",
+                   "usr/lib/pkgconfig/dri.pc", "usr/include/GL/internal/dri_interface.h",
+                   "usr/lib/dri/swrast_dri.so", "usr/lib/dri/libdril_dri.so",
+                   "usr/lib/libgallium-25.3.0.so", "usr/lib/libgbm.so.1",
+                   "usr/lib/gbm/dri_gbm.so", "usr/lib/libEGL.so.1",
+                   "usr/lib/pkgconfig/egl.pc", "usr/lib/pkgconfig/gbm.pc"),
+    "meson-final": ("usr/bin/meson",),
+    "ninja-final": ("usr/bin/ninja",),
+    "pkgconf-final": ("usr/bin/pkgconf", "usr/bin/pkg-config"),
+    "xorgproto-final": ("usr/include/X11/X.h", "usr/share/pkgconfig/xproto.pc",
+                       "usr/share/pkgconfig/glproto.pc", "usr/share/pkgconfig/kbproto.pc"),
+    "xtrans-final": ("usr/share/pkgconfig/xtrans.pc",),
+}
+XVNC_INHERITED = sorted(set(XVNC_REQUIREMENTS) | set(XVNC_BASE_REQUIREMENTS))
+XVNC_MOUNT_MODES = {"tmp": 0o755, "tmp/.X11-unix": 0o1777}
+XVNC_ORIGINAL_RECIPES = {'basic-font-final': 'e6d61f60d779b7c95b5677fb48c0b643275def32a3bbe5a4d7c4fbbcb9d80f6c',
+ 'bdftopcf-final': 'c2e84c14458d1205c9d852f6ecf4431efebcaca240d03be8a3cf1deb1dd1eecb',
+ 'libXfont2-final': '5b806342b4e45da5fd49371ac2303394e7c89cd22a2b8f0fdec8f8abdfb647de',
+ 'libfontenc-final': '3ee7d873332dc8411312d3d11eeee9fbe8c0bcc0c26a3c808d921fcaed0ff6d4',
+ 'libjpeg-turbo-final': '8d1940fcafa84842e57a5d8f85475adedd07ce3811eb0ffa3de213eb134b11d0',
+ 'libxkbfile-final': '3658d6a4ddf08b2f041d0724315a08cfc6f0335cd819a3b699e0c4b333fa234a',
+ 'mesa-demos-final': 'f96f39864db8daa2c25e8bf19927ce823afbef588839f7a088cc1eb3f5998cf0',
+ 'mkfontscale-final': '09f48be58a69bf8f471e972692f6d36fe32d58816dc3e28d666ab49ae0e2a574',
+ 'pixman-final': '0dba9e9f94352c2bf47eece27505d74021491ed4c028a6099dec5cc232f39946',
+ 'terminus-final': '6ca82ef732b282f122af8dd8314cbfce9a48883c0ef3d58e45f64c45cfb069fb',
+ 'turbovnc-final': '27a0dbac8eb9183d50b6550fe53e94b21fe029ac8e2cab2fd8a672e613eca90e',
+ 'xkbcomp-final': 'b59632e94dea02f6335433d8d61e28efadea1f0d072f74a96c424e4eff8ab8e3',
+ 'xkeyboard-config-final': '5202a2b6c6237381c3c53d84f3c62be8fbdc6d057057c94063695d67ebeec67d'}
+
+
 def require(ok, message):
     if not ok:
         raise ImageBuildError("recipe custody: "+message)
@@ -80,6 +138,37 @@ def facts(path):
                           for n,p in packages.items()})
 
 
+def owned_requirements(manifest, supplier, requirements, label):
+    rows=manifest["outputs"]
+    owned=manifest["packages"][supplier].get("outputs",[])
+    root={r["path"]:r for r in rows}
+    base={r["path"]:r for r in owned}
+    require(len(root)==len(rows) and len(base)==len(owned),
+            label+" output paths duplicated")
+    for required in requirements:
+        path=required
+        seen=set()
+        while True:
+            r,b=root.get(path),base.get(path)
+            require(path not in seen and r is not None and b is not None
+                    and r.get("kind") in ("file","symlink")
+                    and all(b.get(k)==v for k,v in r.items()),
+                    label+" output differs: "+path)
+            if r["kind"]=="file":
+                require(not required.startswith("usr/bin/")
+                        or (type(r.get("mode")) is int and r["mode"] & 0o111),
+                        label+" tool not executable: "+path)
+                break
+            seen.add(path)
+            target=r.get("target")
+            require(isinstance(target,str) and bool(target),
+                    label+" symlink differs: "+path)
+            path=posixpath.normpath(target.lstrip("/") if target.startswith("/")
+                                   else posixpath.join(posixpath.dirname(path),target))
+            require(path!=".." and not path.startswith("../"),
+                    label+" symlink escapes root")
+
+
 def mesa_suppliers(manifest):
     # Derive the exact logical dependency suppliers from the independently
     # selected manifest, never from a submitted preparation report. Only the
@@ -90,35 +179,9 @@ def mesa_suppliers(manifest):
             and (not aliases or MESA_BASE in inherited),
             "Mesa inherited supplier membership differs")
     if aliases:
-        rows=manifest["outputs"]
-        owned=inherited[MESA_BASE].get("outputs",[])
-        root={r["path"]:r for r in rows}
-        base={r["path"]:r for r in owned}
-        require(len(root)==len(rows) and len(base)==len(owned),
-                "Mesa inherited supplier output paths duplicated")
-        for name in sorted(aliases):
-            for required in MESA_BASE_REQUIREMENTS[name]:
-                path=required
-                seen=set()
-                while True:
-                    r,b=root.get(path),base.get(path)
-                    require(path not in seen and r is not None and b is not None
-                            and r.get("kind") in ("file","symlink")
-                            and all(b.get(k)==v for k,v in r.items()),
-                            "Mesa inherited supplier output differs: "+path)
-                    if r["kind"]=="file":
-                        require(not required.startswith("usr/bin/")
-                                or (type(r.get("mode")) is int and r["mode"] & 0o111),
-                                "Mesa inherited supplier tool not executable: "+path)
-                        break
-                    seen.add(path)
-                    target=r.get("target")
-                    require(isinstance(target,str) and bool(target),
-                            "Mesa inherited supplier symlink differs: "+path)
-                    path=posixpath.normpath(target.lstrip("/") if target.startswith("/")
-                                           else posixpath.join(posixpath.dirname(path),target))
-                    require(path!=".." and not path.startswith("../"),
-                            "Mesa inherited supplier symlink escapes root")
+        owned_requirements(manifest,MESA_BASE,
+                           (path for name in sorted(aliases) for path in MESA_BASE_REQUIREMENTS[name]),
+                           "Mesa inherited supplier")
     return {name:MESA_BASE if name in aliases else name for name in MESA_INHERITED}
 
 
@@ -192,6 +255,84 @@ def mesa_reference(reference, monthly_pin, original, f, packages, capacity, limi
                 preparation_report_sha256=preparation_report_sha256,targets=MESA)
 
 
+def xvnc_suppliers(manifest):
+    inherited=manifest["packages"]
+    require(set(XVNC_REQUIREMENTS) <= set(inherited)
+            and MESA_BASE in inherited
+            and not set(XVNC_BASE_REQUIREMENTS) & set(inherited),
+            "Xvnc inherited supplier membership differs")
+    for supplier,paths in XVNC_REQUIREMENTS.items():
+        owned_requirements(manifest,supplier,paths,"Xvnc inherited supplier "+supplier)
+    owned_requirements(manifest,MESA_BASE,
+                       (path for paths in XVNC_BASE_REQUIREMENTS.values() for path in paths),
+                       "Xvnc inherited supplier "+MESA_BASE)
+    return {name:MESA_BASE if name in XVNC_BASE_REQUIREMENTS else name for name in XVNC_INHERITED}
+
+
+def xvnc_reference(reference, monthly_pin, original, f, packages, capacity, limit,
+                   preparation_report, preparation_report_sha256,
+                   predecessor_manifest, predecessor_manifest_sha256):
+    require(capacity==2 and limit==2 and sha(monthly_pin)==XVNC_PIN
+            and f["month"]=="2026-10-01", "not exact canonical two-job October Xvnc pin")
+    require(preparation_report is not None and predecessor_manifest is not None,
+            "independent Xvnc preparation report and predecessor required")
+    prepared=read_expected(preparation_report,preparation_report_sha256)
+    manifest=read_expected(predecessor_manifest,predecessor_manifest_sha256)
+    generation=manifest["generation"]
+    require(identity(manifest["inputs"])==generation
+            and isinstance(manifest["packages"],dict) and len(manifest["packages"])==77
+            and not set(XVNC)&set(manifest["packages"]),
+            "Xvnc predecessor membership or identity differs")
+    require(set(packages)==set(XVNC) and list(order(packages,XVNC))==XVNC
+            and list(order(packages,XVNC,runtime_only=True))==XVNC,
+            "Xvnc additive graph differs")
+    suppliers=xvnc_suppliers(manifest)
+    rows=manifest["outputs"]
+    root={r["path"]:r for r in rows}
+    require(len(root)==len(rows), "Xvnc predecessor paths duplicated")
+    for name,mode in XVNC_MOUNT_MODES.items():
+        r=root.get(name)
+        require((r is None and mode==0o1777) or
+                (r is not None and r.get("kind")=="directory" and r.get("mode")==mode),
+                "Xvnc workspace mount mode differs: "+name)
+    require(not any(path.startswith("tmp/.X11-unix/") for path in root),
+            "Xvnc workspace mount target not empty")
+    expected=dict(status="source-preparation-only",groups=["xvnc"],predecessor=generation,
+                  inherited_dependencies=XVNC_INHERITED,inherited_dependency_suppliers=suppliers,
+                  predecessor_manifest=identity(manifest),
+                  predecessor_manifest_sha256=predecessor_manifest_sha256,
+                  predecessor_package_count=77,successor_package_count=90,
+                  monthly_date=f["month"],effective_processors=capacity,
+                  configured_limit=limit,jobs=2,pin_sha256=XVNC_PIN,
+                  monthly_identity=f["monthly_identity"],targets=XVNC,
+                  recipes=f["recipes"],inventory_identity=f["inventory_identity"],
+                  workspace_mount_modes=XVNC_MOUNT_MODES)
+    require(all(prepared.get(k)==v for k,v in expected.items())
+            and all(type(prepared[k]) is int for k in ("predecessor_package_count","successor_package_count")),
+            "independent Xvnc preparation facts differ")
+    require(prepared.get("original_recipes")==XVNC_ORIGINAL_RECIPES
+            and f["inventory_identity"]==XVNC_INVENTORY_2
+            and f["source_pins"]==XVNC_SOURCE_PINS,
+            "not exact reviewed Xvnc preparation")
+    pin=validate(reference,packages)
+    require(set(pin["packages"])==set(XVNC), "Xvnc source entries differ")
+    for name,p in packages.items():
+        project=name[:-6]
+        recipe=project+"/stages/final"
+        require(pin["packages"][name]==dict(project=project,recipe=recipe,
+                    sources=original["packages"][project]["recipes"][recipe])
+                and pin["packages"][name]["sources"]==list(p.sources),
+                "Xvnc canonical source mapping differs: "+name)
+    require(sum(len(p.sources) for p in packages.values())==13,
+            "Xvnc source input count differs")
+    return dict(predecessor=generation,predecessor_manifest=identity(manifest),
+                predecessor_manifest_sha256=predecessor_manifest_sha256,
+                predecessor_package_count=77,successor_package_count=90,
+                inherited_dependencies=XVNC_INHERITED,inherited_dependency_suppliers=suppliers,
+                workspace_mount_modes=XVNC_MOUNT_MODES,
+                preparation_report_sha256=preparation_report_sha256,targets=XVNC)
+
+
 def make_report(reference, selected, monthly_pin, workload, capacity, limit, *,
                 preparation_report=None, preparation_report_sha256=None,
                 predecessor_manifest=None, predecessor_manifest_sha256=None):
@@ -230,6 +371,10 @@ def make_report(reference, selected, monthly_pin, workload, capacity, limit, *,
         extra=mesa_reference(reference,monthly_pin,original,f,packages,capacity,limit,
                              preparation_report,preparation_report_sha256,
                              predecessor_manifest,predecessor_manifest_sha256)
+    elif workload == "xvnc":
+        extra=xvnc_reference(reference,monthly_pin,original,f,packages,capacity,limit,
+                             preparation_report,preparation_report_sha256,
+                             predecessor_manifest,predecessor_manifest_sha256)
     else:
         raise ImageBuildError("recipe custody: unknown workload")
     report = dict(schema=1, workload=workload, preparation_revision=PREPARATION[workload],
@@ -254,12 +399,12 @@ def read_expected(path, expected):
 def associate(report, report_sha, plan, plan_sha):
     opening=plan["opening"]
     targets=opening["package_order"]
-    allowed={"xcb":[CORE,["xcb-util-final"]],"fonts":[FONTS],"mesa":[MESA]}[report["workload"]]
-    if report["workload"]=="mesa":
+    allowed={"xcb":[CORE,["xcb-util-final"]],"fonts":[FONTS],"mesa":[MESA],"xvnc":[XVNC]}[report["workload"]]
+    if report["workload"] in ("mesa","xvnc"):
         require(opening.get("compiler_generation")==report["predecessor"]
                 and opening.get("compiler_manifest_identity")==report["predecessor_manifest"]
                 and opening.get("integrity_policy")=="development",
-                "plan is not selected Mesa predecessor")
+                "plan is not selected "+("Mesa" if report["workload"]=="mesa" else "Xvnc")+" predecessor")
     require(targets in allowed and plan.get("extend_compiler") is True,
             "plan is not selected additive workload")
     return dict(schema=1, report_sha256=report_sha, plan_sha256=plan_sha,
@@ -302,7 +447,7 @@ def main():
     q=sub.add_parser("report")
     for key in ("reference","selected","monthly-pin"):
         q.add_argument("--"+key,type=Path,required=True)
-    q.add_argument("--workload",choices=("fonts","xcb","mesa"),required=True)
+    q.add_argument("--workload",choices=("fonts","xcb","mesa","xvnc"),required=True)
     q.add_argument("--capacity",type=int,required=True)
     q.add_argument("--limit",type=int,required=True)
     q.add_argument("--preparation-report",type=Path)

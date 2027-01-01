@@ -1,4 +1,4 @@
-name: Mesa recipe custody with installed PR61 producer
+name: Mesa and Xvnc recipe custody with installed PR61 producer
 on:
   push:
     branches: [regular/mesa-recipe-custody-20261229]
@@ -24,6 +24,12 @@ jobs:
           repository: zog144/image-build
           ref: 7ffb0115ba2c01ca2b787c6112c3deba49585047
           path: companions/graphics
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: zog144/image-build
+          ref: 77ba1bdd5c3b3b7b5aca6fd7d66194cebcd62984
+          path: companions/graphics-xvnc
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -86,11 +92,12 @@ jobs:
           done
           python -m pip wheel --no-deps --no-build-isolation --wheel-dir "$RUNNER_TEMP/pr61-wheel" ./companions/producer
           python -m pip install --no-deps --target "$RUNNER_TEMP/pr61-installed" "$RUNNER_TEMP"/pr61-wheel/*.whl
-      - name: Exercise Mesa and historical recipe custody against installed producer
+      - name: Exercise Xvnc, Mesa and historical recipe custody against installed producer
         run: |
           export ZOG_PR61_WHEEL="$RUNNER_TEMP/pr61-installed"
           export PYTHONPATH="$ZOG_PR61_WHEEL:$GITHUB_WORKSPACE/companions/producer/tests:$GITHUB_WORKSPACE/companions/box-control/box-control/src:$GITHUB_WORKSPACE/companions/root-control/src:$GITHUB_WORKSPACE/companions/build-record/src:$GITHUB_WORKSPACE/.ci-deps"
           export ZOG_XCB_MONTHLY_PIN="$GITHUB_WORKSPACE/companions/graphics-pin/project/pins/2026-10-01/commit-pin.py"
+          export ZOG_XVNC_PROJECT="$GITHUB_WORKSPACE/companions/graphics-xvnc/project"
           export ZOG_MESA_PROJECT="$GITHUB_WORKSPACE/companions/graphics/project"
           export ZOG_MESA_PRIOR_PROJECT="$GITHUB_WORKSPACE/companions/graphics-prior/project"
           export ZOG_MESA_LLVM_PRIOR_PROJECT="$GITHUB_WORKSPACE/companions/graphics-llvm-prior/project"
