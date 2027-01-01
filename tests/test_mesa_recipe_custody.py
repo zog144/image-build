@@ -120,32 +120,66 @@ def test_mesa_recipe_custody_pr61(tmp_path, imported_base):
     prep_report=prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],reference,["mesa"],2,2)
     separate=prep["prepare"](project,manifest,source.generation,pin,C["MESA_PIN"],selected,["mesa"],2,2)
     assert prep_report==separate
-    # Independently reproduce both PR57 selections using the same predecessor
-    # and pin. The correction changes only LLVM test/install, never the seven
-    # completed integrations, configure/build argv, or the pin/graph.
+    # Reproduce all three exact preparations on the same manifest and pin.
+    # First isolate the old LLVM test/install correction, then the new Mesa
+    # configure/test/install and required-output correction.
     prior_project=Path(os.environ["ZOG_MESA_PRIOR_PROJECT"]).resolve()
     prior_prep=runpy.run_path(str(prior_project/"bootstrap/prepare-graphical-recipes.py"))
     prior_ref,prior_selected=(tmp_path/n for n in ("prior-reference","prior-selected"))
     prior=prior_prep["prepare"](prior_project,manifest,source.generation,pin,C["MESA_PIN"],prior_ref,["mesa"],2,2)
     assert prior==prior_prep["prepare"](prior_project,manifest,source.generation,pin,C["MESA_PIN"],prior_selected,["mesa"],2,2)
-    assert prior["inventory_identity"]=="84006e768f9b0ba9c1bfc000f35eab6b69e8ad3f3b7f2813af9a01154ad4b6a4"
-    assert prior["recipes"]["llvm-final"]=="56d8bf4917144f98e80c867e995d9db087f9b8c258393024d54abf6263a9240c"
+    llvm_prior_project=Path(os.environ["ZOG_MESA_LLVM_PRIOR_PROJECT"]).resolve()
+    llvm_prior_prep=runpy.run_path(str(llvm_prior_project/"bootstrap/prepare-graphical-recipes.py"))
+    llvm_prior_ref,llvm_prior_selected=(tmp_path/n for n in ("llvm-prior-reference","llvm-prior-selected"))
+    llvm_prior=llvm_prior_prep["prepare"](llvm_prior_project,manifest,source.generation,pin,C["MESA_PIN"],llvm_prior_ref,["mesa"],2,2)
+    assert llvm_prior==llvm_prior_prep["prepare"](llvm_prior_project,manifest,source.generation,pin,C["MESA_PIN"],llvm_prior_selected,["mesa"],2,2)
+    assert llvm_prior["inventory_identity"]=="84006e768f9b0ba9c1bfc000f35eab6b69e8ad3f3b7f2813af9a01154ad4b6a4"
+    assert llvm_prior["recipes"]["llvm-final"]=="56d8bf4917144f98e80c867e995d9db087f9b8c258393024d54abf6263a9240c"
+    assert prior["inventory_identity"]=="f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38"
+    assert prior["recipes"]["mesa-final"]=="8e8fe365358dfc4792be24a927da5faa407f8550283dcc7229eed115cbb3c394"
+    assert prep_report["inventory_identity"]=="e1ddc04bada6128c7e736a749ea2d65061efa4012fd35276162d838abd0c1f71"
     assert prep_report["original_recipes"]["llvm-final"]==C["MESA_LLVM_ORIGINAL"]
     assert prep_report["recipes"]["llvm-final"]==C["MESA_LLVM_RESOLVED_2"]
-    assert {k for k in prep_report if prep_report[k]!=prior[k]}=={"inventory_identity","original_recipes","recipes"}
-    for key in ("recipes","original_recipes"):
-        assert {n for n in prep_report[key] if prep_report[key][n]!=prior[key][n]}=={"llvm-final"}
-    old_f,new_f=C["facts"](prior_ref),C["facts"](reference)
-    assert old_f["source_pins"]==new_f["source_pins"]
-    assert {n for n in new_f["commands"] if new_f["commands"][n]!=old_f["commands"][n]}=={"llvm-final"}
-    old_llvm,new_llvm=(f["commands"]["llvm-final"] for f in (old_f,new_f))
+    assert prep_report["original_recipes"]["mesa-final"]==C["MESA_DRIVER_ORIGINAL"]
+    assert prep_report["recipes"]["mesa-final"]==C["MESA_DRIVER_RESOLVED_2"]
+    for earlier,later,only in ((llvm_prior,prior,"llvm-final"),(prior,prep_report,"mesa-final")):
+        assert {k for k in later if later[k]!=earlier[k]}=={"inventory_identity","original_recipes","recipes"}
+        for key in ("recipes","original_recipes"):
+            assert {n for n in later[key] if later[key][n]!=earlier[key][n]}=={only}
+    oldest_f,old_f,new_f=map(C["facts"],(llvm_prior_ref,prior_ref,reference))
+    assert oldest_f["source_pins"]==old_f["source_pins"]==new_f["source_pins"]
+    assert {n for n in old_f["commands"] if old_f["commands"][n]!=oldest_f["commands"][n]}=={"llvm-final"}
+    assert {n for n in new_f["commands"] if new_f["commands"][n]!=old_f["commands"][n]}=={"mesa-final"}
+    old_llvm,new_llvm=(f["commands"]["llvm-final"] for f in (oldest_f,new_f))
     assert old_llvm["environment"]==new_llvm["environment"]
     assert {k for k in new_llvm["steps"] if new_llvm["steps"][k]!=old_llvm["steps"][k]}=={"test","install"}
     assert "--shared-mode" not in new_llvm["steps"]["test"][0][-1]
     assert "--link-shared" in new_llvm["steps"]["install"][0][-1]
     assert "libLLVM-21.so" in new_llvm["steps"]["install"][0][-1]
     assert "readelf" in new_llvm["steps"]["test"][0][-1]
-    assert prep_report["inventory_identity"]=="f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38"
+    old_mesa,new_mesa=(f["commands"]["mesa-final"] for f in (old_f,new_f))
+    assert old_mesa["environment"]==new_mesa["environment"]
+    assert {k for k in new_mesa["steps"] if new_mesa["steps"][k]!=old_mesa["steps"][k]}=={"configure","test","install"}
+    configure=new_mesa["steps"]["configure"][0][-1]
+    for option in ("-Dgbm=enabled","-Dlibgbm-external=false","-Degl=enabled",
+                   "-Dglvnd=disabled","-Dgallium-drivers=llvmpipe","-Dshared-llvm=enabled",
+                   "-Dplatforms=x11","-Dglx=dri","-Dauto_features=disabled"):
+        assert option in configure
+    install=new_mesa["steps"]["install"][0][-1]
+    for check in ("dri/swrast_dri.so","dri/libdril_dri.so","__driDriverGetExtensions_swrast",
+                  "libgallium-25.3.0.so","libLLVM.so.21.1","libEGL.so.1","gbm/dri_gbm.so",
+                  "--inhibit-cache","--library-path","--list"):
+        assert check in install
+    # Byte-level inventory delta: no changes to source inputs, pins, licenses,
+    # other stage files, or other recipe output manifests.
+    before={row["path"]:row for row in inventory(prior_ref)}
+    after={row["path"]:row for row in inventory(reference)}
+    assert set(before)==set(after)
+    assert {n for n in after if after[n]!=before[n]}=={"mesa-final/build.py","mesa-final/produce-manifest.py"}
+    mesa=load_packages(reference)["mesa-final"]
+    assert {"usr/lib/dri/swrast_dri.so","usr/lib/dri/libdril_dri.so",
+            "usr/lib/libgallium-25.3.0.so","usr/lib/libgbm.so.1","usr/lib/gbm/dri_gbm.so",
+            "usr/lib/libEGL.so.1","usr/lib/pkgconfig/gbm.pc","usr/lib/pkgconfig/egl.pc"}<=set(mesa.outputs)
     assert prep_report["monthly_identity"]=="af13c69b3fbd0deb0e494ec4ff3c9724ec44080b50052431afb211c39f73fd98"
     assert prep_report["inherited_dependencies"]==C["MESA_INHERITED"]
     assert prep_report["inherited_dependency_suppliers"]==expected_suppliers
@@ -170,7 +204,7 @@ def test_mesa_recipe_custody_pr61(tmp_path, imported_base):
                  "--predecessor-manifest-sha256",manifest_sha]
     report=cli(*report_args)
     assert report["targets"]==C["MESA"] and report["jobs"]==2
-    assert report["preparation_revision"]=="c6fe8623a2e8f1dc42af9abc1bd849d35419d823"
+    assert report["preparation_revision"]=="7ffb0115ba2c01ca2b787c6112c3deba49585047"
     assert report["predecessor_package_count"]==len(members)
     assert report["successor_package_count"]==len(members)+len(C["MESA"])
     assert report["source_pins"]=="bb1ff5190e51c4e5c1fc19b96852072c2ad05827e85e740f788d6fc86914c4a4"
@@ -183,15 +217,26 @@ def test_mesa_recipe_custody_pr61(tmp_path, imported_base):
     assert "independently selected evidence digest differs" in cli(*report_args[:-1],"0"*64,success=False)
     # The previously accepted pair is still auditable at its exact revision,
     # but must never be re-labelled or substituted into corrected custody.
-    old_report,old_sha=evidence("prior-preparation.json",prior)
+    for old,old_ref,old_selected in ((prior,prior_ref,prior_selected),
+                                       (llvm_prior,llvm_prior_ref,llvm_prior_selected)):
+        old_report,old_sha=evidence("prior-preparation.json",old)
+        wrong=list(report_args)
+        for flag,value in (("--reference",old_ref),("--selected",old_selected),
+                           ("--preparation-report",old_report),("--preparation-report-sha256",old_sha)):
+            wrong[wrong.index(flag)+1]=value
+        assert "not exact corrected Mesa LLVM/GBM/EGL preparation" in cli(*wrong,success=False)
+        wrong=list(report_args)
+        wrong[wrong.index("--selected")+1]=old_selected
+        assert "selected recipe facts differ" in cli(*wrong,success=False)
+    # Even a report falsely relabelled with the new original fingerprint must
+    # not turn an old valid snapshot into corrected custody.
+    old=dict(prior,original_recipes=dict(prior["original_recipes"],**{"mesa-final":C["MESA_DRIVER_ORIGINAL"]}))
+    old_report,old_sha=evidence("relabelled-preparation.json",old)
     wrong=list(report_args)
     for flag,value in (("--reference",prior_ref),("--selected",prior_selected),
                        ("--preparation-report",old_report),("--preparation-report-sha256",old_sha)):
         wrong[wrong.index(flag)+1]=value
-    assert "not exact corrected Mesa LLVM preparation" in cli(*wrong,success=False)
-    wrong=list(report_args)
-    wrong[wrong.index("--selected")+1]=prior_selected
-    assert "selected recipe facts differ" in cli(*wrong,success=False)
+    assert "not exact corrected Mesa LLVM/GBM/EGL preparation" in cli(*wrong,success=False)
     # A freshly selected raw report digest alone does not make inconsistent
     # selector metadata true. Cross-check each new field against independent
     # manifest/pin/recipe facts, including refusal of the former report shape.
@@ -317,10 +362,11 @@ def test_mesa_recipe_custody_pr61(tmp_path, imported_base):
         snapshot=directory/"package"
         # The old (valid, previously approved) recipe must also be refused
         # even if somebody rewrites the stored inventory to match it.
-        shutil.rmtree(snapshot);shutil.copytree(prior_ref,snapshot)
-        record["recipes"]=inventory(snapshot)
-        (directory/"pipeline.json").write_text(json.dumps(record))
-        assert "selected recipe facts differ" in cli("resume",*args,"--state",state,success=False)
+        for old_ref in (prior_ref,llvm_prior_ref):
+            shutil.rmtree(snapshot);shutil.copytree(old_ref,snapshot)
+            record["recipes"]=inventory(snapshot)
+            (directory/"pipeline.json").write_text(json.dumps(record))
+            assert "selected recipe facts differ" in cli("resume",*args,"--state",state,success=False)
         shutil.rmtree(snapshot);shutil.copytree(other,snapshot)
         record["recipes"]=inventory(snapshot)
         (directory/"pipeline.json").write_text(json.dumps(record))

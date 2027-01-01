@@ -15,34 +15,52 @@ has all required inherited paths. The graphical preparer will refuse missing
 dependencies; if the exact order differs, stop for reconciliation rather than
 change the helper's scope.
 
-## Native failed-pipeline boundary — HOLD
+## Native failed-pipeline boundary — clean recompilation, separately authorized
 
-The corrected PR57 selection is new custody, not an amendment to the
-already approved failed pipeline. Retain its original PR62
-fc4de271ec0f583c2d5d3d157b57940bea082f48 and PR57
-029feb3fc10d7c26f24f6031a22e7272f87574d7 snapshots, plan, report,
-seven integrated packages, LLVM source/build tree and original receipts.
-Do not change its selected recipe snapshot, rewrite checkpoints or run
-the corrected install manually. Ordinary PR61 resume reads that exact
-snapshot and refuses a terminal failed canonical package result.
-A fresh pipeline is refused while the original is unfinished; explicit
-release forfeits continuation and makes the abandoned workspace eligible
-for reclamation. Neither route is a supported corrected-recipe recovery
-preserving those integrations and compiled objects. No native execution,
-release or cleanup is authorized by this source-only procedure. The fresh
-preparation below may be performed in separate directories without changing
-the active protected selection; submit/resume only after independent review
-and an authorized supported continuation/retry procedure.
+This is a new selection, not an amendment to either previous failed pipeline.
+The prior LLVM correction is preserved, but the Mesa 25.3.0 configure inputs
+now change. The previous 1,064 completed Mesa compilation steps cannot attest
+the new EGL/GBM options or staged closure. Preserve both original failed
+results, frozen recipe snapshots, plan/report associations and authentic
+controller records without relabelling or replaying them. The published
+66-member Fonts/XCB compiler is unchanged.
+
+Use the owner's existing clean-recompilation decision and the previously
+reviewed [release/retire/reclaim procedure](https://github.com/zog144/image-build/pull/62#issuecomment-8266784737)
+and [fresh plan/grant/build procedure](https://github.com/zog144/image-build/pull/62#issuecomment-8266804919),
+with the **actual current failed Mesa** pipeline, attempt, root and grant
+identities, not the previous failed LLVM pipeline IDs. Their earlier recipe
+pins/inventory constants are superseded for new preparation by this revision.
+Do not release or change selection before separately authorized native
+readback, including the completed LLVM integration timing. If a transport
+timeout correction is selected, follow [Host-deploy's protected configuration
+renewal](https://github.com/zog144/image-build/pull/62#issuecomment-8278179121):
+release under original policy, retire the original grant, prepare separate
+new controller configuration, renew exact protected evidence/reapproval
+without changing installed bytes, and only then publish a fresh plan/grant.
+The proposed 180-second transport timeout depends on actual observed timing
+and independent approval; finite job execution limits remain unchanged.
+Do not modify active or old configuration in place. No same-root retry,
+new installed runtime or native run is authorized by this source procedure.
 
 Corrected two-job inventory:
-`f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38`.
-LLVM resolved fingerprint:
+`e1ddc04bada6128c7e736a749ea2d65061efa4012fd35276162d838abd0c1f71`.
+Mesa resolved fingerprint:
+`25c488ed38540105107568d9c5a6c8c6cde92427810564f38e7c04cfc4ec3daa`.
+Original Mesa recipe fingerprint:
+`ca038e493588848cfbf74b9b994e4b8a8eee158b1f242cdd7ca55788950baafb`.
+Unchanged corrected LLVM resolved fingerprint:
 `36e2117c5188f7c1c9374b87860d21b6aac2c568cb9a1a771ad4af8bf009dcf6`.
-Original LLVM recipe fingerprint:
+Unchanged original LLVM recipe fingerprint:
 `13fb4dfad73ca3e6d4a3c18a9e63a9ab244554da7de95f1aa2e13118cd7f74bb`.
-The ten other stages, 17 source inputs, October pin, LLVM configure/build
-and capacity remain unchanged. Strict shared-linkage checks now execute
-on the staged installation; pre-install still verifies ELF/SONAME/link.
+Only Mesa's build.py and produce-manifest.py change from accepted PR57
+c6fe8623a2e8f1dc42af9abc1bd849d35419d823. The other ten stages, 17 source
+inputs, canonical October pin, capacity and corrected LLVM staged checks
+are unchanged. The Mesa configure enables in-tree GBM and EGL with
+llvmpipe/shared LLVM/X11/DRI GLX, GLVND and auto_features disabled. Staged
+checks require actual swrast/DRI entry point, GBM plugin, EGL, Gallium shared
+LLVM linkage, resolved library links and transitive loader closure, plus
+metadata. Actual renderer/window verification remains native-only.
 
 ## Prepare two independently selected snapshots
 
@@ -52,7 +70,7 @@ trees. No other writer from pre-plan verification through the producer snapshot
 or during continuation. Use the accepted installed Python with -I -B; do not
 install the recipe checkout into the runtime.
 
-- GRAPHICS_TREE: exact PR57 c6fe8623a2e8f1dc42af9abc1bd849d35419d823 (verify
+- GRAPHICS_TREE: exact PR57 7ffb0115ba2c01ca2b787c6112c3deba49585047 (verify
   detached revision and clean tracked recipe/preparer contents before use).
 - OCT_TREE: exact ff2d274b63e8ea631b1b538634d7e2adb6848309.
 - CUSTODY_TREE: exact independently accepted successor revision of this PR.
@@ -83,7 +101,7 @@ umask 022
 PIN="$OCT_TREE/project/pins/2026-10-01/commit-pin.py"
 PIN_SHA=64b3ad0d5b9e0ade2dc62f566d6aae67ea71e68225b2c6b3cc12ed225d8eb61e
 CUSTODY="$CUSTODY_TREE/project/bootstrap/verify-recipe-custody.py"
-test "$(git -C "$GRAPHICS_TREE" rev-parse HEAD)" = c6fe8623a2e8f1dc42af9abc1bd849d35419d823
+test "$(git -C "$GRAPHICS_TREE" rev-parse HEAD)" = 7ffb0115ba2c01ca2b787c6112c3deba49585047
 test "$(git -C "$OCT_TREE" rev-parse HEAD)" = ff2d274b63e8ea631b1b538634d7e2adb6848309
 test "$(sha256sum "$PIN" | cut -d' ' -f1)" = "$PIN_SHA"
 test "$(sha256sum "$MANIFEST" | cut -d' ' -f1)" = "$M"
@@ -95,6 +113,10 @@ prepare() {
     --destination "$1" --groups mesa --effective-processors 2 --jobs-limit 2
 }
 prepare "$REF" > "$PREP_REPORT"
+# Fresh empty target path only; if SELECTED currently exists, prepare a fresh
+# sibling NEXT_SELECTED, verify independent report, and replace only the
+# live selected directory as described in the reviewed clean-recompile
+# procedure after terminal release/retirement. Never edit pipeline/package.
 prepare "$SELECTED" > "$SELECTED_PREP"
 cmp "$PREP_REPORT" "$SELECTED_PREP"
 TARGETS=(xtrans-final libX11-final libXext-final libXfixes-final libXxf86vm-final libdrm-final libxshmfence-final llvm-final mako-final pyyaml-final mesa-final)
@@ -201,13 +223,15 @@ wrong manifest digest, missing or inconsistent selector report fields and
 supplier maps (even with reselected report digests), unowned/changed/dangling/
 non-executable supplier paths, duplicate owner rows, missing standalone
 dependency, and wrong predecessor identity in the plan;
-compares old and corrected exact fixture inventories and source pin identities,
-refuses re-labelling the old reference/report pair and substitution of the old
-selected or retained recipe snapshot; then
+compares all three exact fixture selections (original, LLVM-only correction,
+and GBM/EGL correction), their source pin identities, literal phase commands
+and byte-inventory delta; refuses re-labelling either old reference/report
+pair or substituting either old selected or retained pipeline recipe snapshot,
+even if original Mesa fingerprint is relabelled; then
 checks the retained producer snapshot, including refusal when both snapshot
 and stored inventory are changed. Historical PR52 tests remain unchanged.
 The actual private 66-package manifest passed independent offline supplier
-verification; the graphical reconciliation diagnostic matched the existing
-11-stage fingerprints and inventory. Work still independently selects the
+verification; the graphical reconciliation diagnostic reports the new exact inventory and
+Mesa fingerprints with the other ten fingerprints unchanged. Work still independently selects the
 actual retained manifest and reference/selected snapshots; the hosted fixtures
 are not a substitute for native authority, selection or compilation.
