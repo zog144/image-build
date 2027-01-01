@@ -74,6 +74,17 @@ INHERITED_PATHS = {
     "freetype-final": ("usr/include/freetype2/ft2build.h", "usr/lib/libfreetype.so",
                        "usr/lib/pkgconfig/freetype2.pc"),
     "fontconfig-final": ("usr/lib/libfontconfig.so", "usr/lib/pkgconfig/fontconfig.pc"),
+    "libXau-final": ("usr/lib/libXau.so", "usr/lib/pkgconfig/xau.pc"),
+    "libXdmcp-final": ("usr/lib/libXdmcp.so", "usr/lib/pkgconfig/xdmcp.pc"),
+    "xtrans-final": ("usr/share/pkgconfig/xtrans.pc",),
+    "libXext-final": ("usr/lib/libXext.so", "usr/lib/pkgconfig/xext.pc"),
+    "mesa-final": ("usr/lib/libGL.so", "usr/lib/libGL.so.1",
+                   "usr/lib/pkgconfig/gl.pc", "usr/lib/pkgconfig/dri.pc",
+                   "usr/include/GL/internal/dri_interface.h",
+                   "usr/lib/dri/swrast_dri.so", "usr/lib/dri/libdril_dri.so",
+                   "usr/lib/libgallium-25.3.0.so", "usr/lib/libgbm.so.1",
+                   "usr/lib/gbm/dri_gbm.so", "usr/lib/libEGL.so.1"),
+    "llvm-final": ("usr/bin/llvm-config", "usr/lib/libLLVM.so"),
     "libpng-final": ("usr/include/png.h", "usr/lib/libpng16.so"),
     "libX11-final": ("usr/lib/libX11.so", "usr/lib/libX11-xcb.so",
                      "usr/lib/pkgconfig/x11-xcb.pc"),
@@ -105,6 +116,9 @@ BASE_REQUIREMENTS = {
     "python-final": ("usr/bin/python3",),
     "expat-final": ("usr/include/expat.h", "usr/lib/libexpat.so", "usr/lib/pkgconfig/expat.pc"),
     "zlib-native-environment": ("usr/include/zlib.h", "usr/lib/libz.so", "usr/lib/pkgconfig/zlib.pc"),
+    "perl-native-environment": ("usr/bin/perl",),
+    "openssl-final": ("usr/include/openssl/ssl.h", "usr/lib/libssl.so",
+                      "usr/lib/libcrypto.so", "usr/lib/pkgconfig/openssl.pc"),
 }
 
 
@@ -203,6 +217,14 @@ def check_inherited(manifest, used, groups):
         (f"usr/include/xcb/{x}.h", f"usr/lib/libxcb-{x}.so", f"usr/lib/pkgconfig/xcb-{x}.pc"))
     if "xvnc" in groups:
         checks["xorgproto-final"] += ("usr/share/pkgconfig/glproto.pc", "usr/share/pkgconfig/kbproto.pc")
+        # Mesa is already published in the Xvnc-only batch. Its DRI loader
+        # dlopens the Gallium driver and shared LLVM; neither need appear
+        # directly in Xvnc's ELF NEEDED list. The originating package records
+        # must be inherited rather than synthesized into the next generation.
+        if "mesa-final" in used:
+            if "llvm-final" not in manifest["packages"]:
+                fail("inherited Mesa has no shared LLVM package")
+            used = set(used) | {"llvm-final"}
     if {"mesa", "llvm"} & set(groups):
         # These are actual command/configure requirements, not additions to
         # the inherited compiler's package set or a different toolchain.

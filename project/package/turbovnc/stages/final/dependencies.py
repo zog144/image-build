@@ -11,7 +11,6 @@
            'openssl-final',
            'zlib-native-environment',
            'libXext-final',
-           'libXrender-final',
            'xorgproto-final',
            'xkbcomp-final'],
  'runtime': ['libjpeg-turbo-final',
@@ -26,8 +25,8 @@
              'openssl-final',
              'zlib-native-environment',
              'libXext-final',
-             'libXrender-final',
              'xorgproto-final',
              'xkbcomp-final',
              'basic-font-final',
-             'terminus-final']}
+             'terminus-final'],
+ 'test': ['python-final']}

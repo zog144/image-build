@@ -181,7 +181,8 @@ class MesaOnly(unittest.TestCase):
             self.assertEqual(report["predecessor_package_count"], len(data["packages"]))
             self.assertEqual(report["successor_package_count"], len(data["packages"]) + 11)
             self.assertEqual({k for k, v in report["inherited_dependency_suppliers"].items()
-                              if v == "accepted-python-base"}, set(PREP["BASE_REQUIREMENTS"]))
+                              if v == "accepted-python-base"}, {"bison-native-environment", "flex-final",
+                              "python-final", "expat-final", "zlib-native-environment"})
             self.assertFalse(set(load_packages(dest)) & set(data["packages"]))
 
     def test_llvm_shared_library_verification_sequencing(self):

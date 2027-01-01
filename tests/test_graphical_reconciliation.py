@@ -107,7 +107,7 @@ def _no_unnecessary_i3_or_glu_in_xvnc(tmp_path):
     assert {"turbovnc-final", "mesa-demos-final", "terminus-final", "basic-font-final",
             "llvm-final","mesa-final"} <= set(report["targets"])
     assert not {"i3-final","pango-final","xterm-final","glu-final","virtualgl-final",
-                "xorg-server-final"} & set(report["targets"])
+                "xorg-server-final","libXrender-final"} & set(report["targets"])
     assert "glxgears.c" in load_packages(dest)["mesa-demos-final"].steps["build"][0][-1]
 
 
@@ -276,7 +276,7 @@ class GraphicalReconciliationTests(unittest.TestCase):
         combined, _ = PREP["plan"](CATALOGUE, inherited, ["xvnc", "xterm", "i3"])
         predecessor = inherited.copy()
         all_stages = []
-        for group, count in (("xvnc", 25), ("xterm", 7), ("i3", 14)):
+        for group, count in (("xvnc", 24), ("xterm", 7), ("i3", 15)):
             selected, used = PREP["plan"](CATALOGUE, predecessor, [group])
             self.assertEqual(len(selected), count)
             self.assertFalse(set(selected) & predecessor)
@@ -296,7 +296,7 @@ class GraphicalReconciliationTests(unittest.TestCase):
         actual, inputs = [], []
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for group, count in (("xvnc", 25), ("xterm", 7), ("i3", 14)):
+            for group, count in (("xvnc", 24), ("xterm", 7), ("i3", 15)):
                 step = root / group
                 step.mkdir()
                 report, dest = prepare(step, jobs=8, limit=2, inherited=sorted(inherited), groups=[group])
