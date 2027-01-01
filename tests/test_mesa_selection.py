@@ -4,6 +4,8 @@ import ast
 import json
 import os
 import runpy
+import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -40,11 +42,11 @@ EXPECTED_RECIPES = {
     "libxshmfence-final": "738c595828d83f783ca48cfaa3f9abf8cc6860ea0b7f9ea055ef3d8c4ca2cf64",
     "llvm-final": "36e2117c5188f7c1c9374b87860d21b6aac2c568cb9a1a771ad4af8bf009dcf6",
     "mako-final": "b50f5e0ad4376028bd44fbb08e76c94b20ac9a074cfc714d0f2ec12e891e5f4a",
-    "mesa-final": "8e8fe365358dfc4792be24a927da5faa407f8550283dcc7229eed115cbb3c394",
+    "mesa-final": "25c488ed38540105107568d9c5a6c8c6cde92427810564f38e7c04cfc4ec3daa",
     "pyyaml-final": "c9a69007293bc2458c2dfba1ad264fc590131cba12645f4e5d915b75060dee56",
     "xtrans-final": "6c055196595e7a6b9cffd9fb272d02fe2d7231a6c291172c114ad9be9e57e0c4",
 }
-EXPECTED_INVENTORY = "f7892da2267f060d3fc1f8dd858fcb6a7cea2bdac687f6b55fe7a411b5bb8b38"
+EXPECTED_INVENTORY = "e1ddc04bada6128c7e736a749ea2d65061efa4012fd35276162d838abd0c1f71"
 
 
 def fixture(directory, inherited, omit=None):
@@ -214,6 +216,77 @@ class MesaOnly(unittest.TestCase):
             mesa = packages["mesa-final"].steps["configure"][0][-1]
             self.assertIn("-Dshared-llvm=enabled", mesa)
             self.assertIn('test "$(llvm-config --shared-mode)" = shared', mesa)
+
+    def test_mesa_gbm_egl_configuration_and_staged_elf_closure(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _, dest = self.prepare(root, ["mesa"])
+            mesa = load_packages(dest)["mesa-final"]
+            configure = mesa.steps["configure"][0][-1]
+            for option in ("-Dgbm=enabled", "-Dlibgbm-external=false",
+                           "-Degl=enabled", "-Dglvnd=disabled", "-Dglx=dri",
+                           "-Dshared-llvm=enabled", "-Dgallium-drivers=llvmpipe",
+                           "-Dplatforms=x11", "-Dauto_features=disabled"):
+                self.assertIn(option, configure.split())
+            script = mesa.steps["install"][0][-1]
+            self.assertLess(script.index("meson install"), script.index("PYVERIFY"))
+            self.assertIn("--exists --static gl dri gbm egl", script)
+            verify = script.split("<<'PYVERIFY'\n", 1)[1].split("\nPYVERIFY", 1)[0]
+
+            # Hosted diagnostic ELF graph; never native Mesa evidence. Change only
+            # the inherited directory to the isolated fixture, use the real loader.
+            inherited = root / "inherited"
+            inherited.mkdir()
+            shutil.copyfile("/lib64/ld-linux-x86-64.so.2",
+                            inherited / "ld-linux-x86-64.so.2")
+            (inherited / "ld-linux-x86-64.so.2").chmod(0o755)
+            verify = verify.replace("Path('/usr/lib')", f"Path({str(inherited)!r})")
+            stage = root / "staged/usr/lib"
+            (stage / "dri").mkdir(parents=True)
+            (stage / "gbm").mkdir()
+            src = root / "fixture.c"
+            src.write_text("void *__driDriverGetExtensions_swrast(void) { return 0; }\n")
+
+            def dso(path, deps=()):
+                subprocess.run(["cc", "-shared", "-fPIC", "-nostdlib",
+                                "-Wl,--no-as-needed", "-Wl,-soname," + path.name,
+                                "-o", str(path), str(src), *map(str, deps)],
+                               check=True, capture_output=True)
+
+            base = inherited / "libfixture-base.so"
+            llvm = inherited / "libLLVM.so.21.1"
+            dso(base)
+            dso(llvm, [base])
+            gallium = stage / "libgallium-25.3.0.so"
+            dso(gallium, [llvm])
+            for library in ("libGL.so.1", "libgbm.so.1", "libEGL.so.1",
+                            "dri/libdril_dri.so", "gbm/dri_gbm.so"):
+                dso(stage / library, [gallium])
+            for link, target in (("libGL.so", "libGL.so.1"),
+                                 ("libgbm.so", "libgbm.so.1"),
+                                 ("libEGL.so", "libEGL.so.1"),
+                                 ("dri/swrast_dri.so", "libdril_dri.so")):
+                (stage / link).symlink_to(target)
+
+            def check():
+                return subprocess.run([sys.executable, "-I", "-c", verify],
+                                      env=dict(os.environ, DESTDIR=str(root / "staged")),
+                                      capture_output=True, text=True)
+
+            good = check()
+            self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+            for path in (stage / "dri/swrast_dri.so", stage / "libEGL.so.1",
+                         stage / "gbm/dri_gbm.so", base):
+                with self.subTest(missing=path.name):
+                    hidden = path.with_name(path.name + ".missing")
+                    path.rename(hidden)
+                    try:
+                        self.assertNotEqual(check().returncode, 0)
+                    finally:
+                        hidden.rename(path)
+            # The presence of LLVM alone is not proof that Gallium links to it.
+            dso(gallium, [base])
+            self.assertNotEqual(check().returncode, 0)
 
     def test_imported_base_requires_owned_matching_resolved_outputs(self):
         for defect in ("not-owned", "not-in-root", "changed-link", "dangling-link",

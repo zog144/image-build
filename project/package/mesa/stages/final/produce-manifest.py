@@ -8,4 +8,16 @@
               'usr/include/GL/glx.h',
               'usr/lib/pkgconfig/gl.pc',
               'usr/include/GL/internal/dri_interface.h',
-              'usr/lib/pkgconfig/dri.pc']}
+              'usr/lib/pkgconfig/dri.pc',
+              'usr/lib/libGL.so.1',
+              'usr/lib/dri/libdril_dri.so',
+              'usr/lib/libgallium-25.3.0.so',
+              'usr/lib/libgbm.so',
+              'usr/lib/libgbm.so.1',
+              'usr/lib/gbm/dri_gbm.so',
+              'usr/lib/libEGL.so',
+              'usr/lib/libEGL.so.1',
+              'usr/include/gbm.h',
+              'usr/include/EGL/egl.h',
+              'usr/lib/pkgconfig/gbm.pc',
+              'usr/lib/pkgconfig/egl.pc']}

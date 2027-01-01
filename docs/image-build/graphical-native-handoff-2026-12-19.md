@@ -342,3 +342,62 @@ frozen snapshot to force continuation; Regular and Work must reconcile
 the exact new recipe/custody with the retained failed attempt under existing
 authority. Preserve the already built LLVM objects and seven integrations
 pending that recovery decision.
+
+## Mesa 25.3.0 DRI loader, GBM and EGL correction (January 1)
+
+Work reports that all 1,064 Mesa build steps completed, but staged installation
+failed the swrast_dri.so check. This is a missing configuration-selected
+target, not a missing GBM source package. At upstream exact commit
+[f7aeb0d677e71b68bf2ea04b07c0b7274451deab](https://github.com/chaotic-cx/mesa-mirror/tree/f7aeb0d677e71b68bf2ea04b07c0b7274451deab),
+[src/meson.build](https://github.com/chaotic-cx/mesa-mirror/blob/f7aeb0d677e71b68bf2ea04b07c0b7274451deab/src/meson.build)
+selects dril only with Gallium and GBM; the llvmpipe selection makes
+with_gallium_swrast true. The
+[dril target](https://github.com/chaotic-cx/mesa-mirror/blob/f7aeb0d677e71b68bf2ea04b07c0b7274451deab/src/gallium/targets/dril/meson.build)
+installs swrast_dri.so as an alias of the actual libdril_dri.so.
+[dril_target.c](https://github.com/chaotic-cx/mesa-mirror/blob/f7aeb0d677e71b68bf2ea04b07c0b7274451deab/src/gallium/targets/dril/dril_target.c)
+also dynamically opens libEGL.so.1, so ELF DT_NEEDED alone cannot establish
+that EGL exists.
+
+Enable gbm and egl expressly with libgbm-external=false. Keep GLVND disabled
+(the direct libEGL.so.1 provider is needed), desktop OpenGL, X11, DRI GLX,
+llvmpipe, shared LLVM, expat/xmlconfig, auto_features=disabled and no fallback.
+The upstream EGL branch requires existing X11/XCB/GLX, libdrm and the in-tree
+GBM; the backend's extra Wayland requirements only apply with Wayland
+selected. Existing libdrm, X11/XCB randr/xfixes/shm/present/dri3,
+xshmfence, expat, zlib (explicit enabled default), libc and LLVM satisfy the
+necessary source dependency closure. GLES, Wayland, Vulkan, hardware
+drivers, GLVND, zstd and display-info are not required; libudev and
+xcb-keysyms are optional probes (do not add additional stages).
+No GPU, /dev/dri device or new runtime prerequisite is introduced.
+
+Fedora [25.3.6 DRI outputs](https://packages.fedoraproject.org/pkgs/mesa/mesa-dri-drivers/fedora-43-updates.html)
+include the DRI loader, swrast alias, GBM backend and Gallium DSO; its
+separate GBM and EGL binary RPMs are built from the same Mesa source.
+openSUSE [Mesa-dri 26.2.5](https://www.rpmfind.net/linux/RPM/opensuse/tumbleweed/x86_64/Mesa-dri-26.2.5-1.1.x86_64.html)
+likewise provides libdril_dri.so and versioned libgallium; that later
+version is a comparison, not validation of the exact 25.3.0 pin.
+
+Before integration require actual staged libGL.so.1, dri/swrast_dri.so
+resolving to dri/libdril_dri.so (with defined swrast driver entry point),
+libgallium-25.3.0.so, libgbm.so.1, gbm/dri_gbm.so, libEGL.so.1 and their
+development links, headers and metadata. Require ELF DYN, Gallium's actual
+DT_NEEDED libLLVM.so.21.1 and in-root dynamic-loader --list closure for all
+seven DSOs: staged Mesa plus inherited /usr/lib, no ambient LD_* or cache,
+no missing library, no substituted Mesa or LLVM. Explicitly check EGL
+and GBM backend separately because dlopen paths are not DT_NEEDED.
+The existing renderer/runtime smoke remains native validation, not claimed
+from these checks.
+
+Actual 66-package predecessor offline preparation reproduces 11 stages,
+17 sources, two jobs, 66→77. Only mesa-final/build.py and
+mesa-final/produce-manifest.py differ from the accepted LLVM correction.
+New inventory e1ddc04bada6128c7e736a749ea2d65061efa4012fd35276162d838abd0c1f71;
+original Mesa fingerprint ca038e493588848cfbf74b9b994e4b8a8eee158b1f242cdd7ca55788950baafb;
+resolved Mesa fingerprint 25c488ed38540105107568d9c5a6c8c6cde92427810564f38e7c04cfc4ec3daa.
+Nine focused Mesa and fourteen broader source tests pass, including a hosted
+synthetic ELF graph with a real loader and negative missing-driver, EGL,
+GBM plugin, transitive dependency and missing shared-LLVM-link tests.
+No corrected native configure/build/install or actual renderer acceptance.
+Do not modify the previously frozen failed selection. Regular must reconcile
+exact custody and Work must preserve retained completed package integrations
+and native evidence under the existing supported recovery authority.
