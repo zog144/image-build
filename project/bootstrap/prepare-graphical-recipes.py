@@ -43,7 +43,7 @@ EDGES = {
     "libXext-final": ("libX11-final", "xorgproto-final"),
     "llvm-final": ("cmake-final", "ninja-final"),
     "mesa-final": ("meson-final", "ninja-final", "pkgconf-final"),
-    "turbovnc-final": ("cmake-final", "ninja-final", "pkgconf-final"),
+    "turbovnc-final": ("cmake-final", "ninja-final", "pkgconf-final", "llvm-final"),
     "i3-final": ("meson-final", "ninja-final", "pkgconf-final"),
     "xcb-util-image-final": ("libxcb-final",),
     "xcb-util-keysyms-final": ("libxcb-final",),

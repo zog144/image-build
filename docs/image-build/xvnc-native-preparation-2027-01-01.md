@@ -1,5 +1,30 @@
 # Post-Mesa virtual-display server recipe preparation — 2027-01-01
 
+## Exact original predecessor readback (supersedes initial missing-manifest HOLD)
+
+The original 17,416,327-byte 77-package manifest was delivered privately by
+Work and independently verified by Regular: generation
+`34e70673a7dd02a10d32e1ec5f14b92d13e8293274c385168baa88f43d112baf`,
+raw SHA-256 `244ad4847c373b2ff6600736cc637abdfc1799c28fbe0f8913668107040b47dc`,
+logical manifest identity `caa6328ff1e57c06b0120b3588d63f8c7f43a1f66e23f062122c9666510090eb`.
+Two independent Xvnc-only preparations of those original bytes with the
+canonical October pin and two jobs produce precisely the previously diagnostic
+13 targets, now an actual-manifest selection (90 packages projected).
+Inventory `9e60e0375abc33cf9ff0061fd42c736a708aaf4cad768e68a54778f7fe83a938`,
+source snapshot identity `11762af46c9330c53c7da5f774728dc4663f3cd167752582e4224bc2ded081be`,
+mount modes tmp 0755 and absent X11 mount target default 01777.
+The preparation edge explicitly includes the already published llvm-final as
+an inherited supplier (llvm-config and Mesa's shared LLVM driver); no rebuild.
+Only the report's inherited dependencies and supplier mapping change compared
+to the original candidate on the same genuine manifest. All original/resolved
+recipe fingerprints, literal commands, source entries and inventory are unchanged.
+Perl, OpenSSL, Python and zlib remain supplied by accepted-python-base.
+The historical comparison and conditional fixture below are retained as
+source review evidence. Native admission remains HOLD until independent
+protected custody acceptance and fresh Work opening authorization; no runtime
+or native compilation was executed here.
+
+
 **Source review candidate; native submission HOLD.** The owner selects Xvnc
 rather than standalone Xorg following the published 77-package generation
 `34e70673a7dd02a10d32e1ec5f14b92d13e8293274c385168baa88f43d112baf`.
